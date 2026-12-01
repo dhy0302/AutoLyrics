@@ -184,6 +184,84 @@ object Http {
             null
         }
 
+    /**
+     * 流式下载到文件，返回写入字节数。
+     *
+     * ## 为什么不能复用 [get]
+     *
+     * [get] 把 body 读成 `String` —— 插件包是 ZIP，按文本读会直接毁掉内容。
+     * 也不能先读成 `ByteArray` 再写：包体上限 30MB，全量驻留内存没有必要。
+     *
+     * ## 取消
+     *
+     * 与 [execute] 同理走 `enqueue()`：`execute()` 看不见协程取消，
+     * 用户退订或切换页面时那条连接会一直霸着直到超时。
+     * 这里在 `invokeOnCancellation` 里 `call.cancel()`，socket 立刻释放。
+     *
+     * 失败或取消都会删掉半截文件 —— 半截 ZIP 交给安装器只会得到一个
+     * 莫名其妙的「压缩包不完整」，不如在这里就清干净。
+     */
+    suspend fun downloadTo(
+        url: String,
+        dest: java.io.File,
+        maxBytes: Long = 32L * 1024 * 1024,
+        headers: Map<String, String> = emptyMap(),
+    ): Long = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url).header("User-Agent", UA_PC)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        val request = builder.build()
+
+        suspendCancellableCoroutine<Long> { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isCancelled) return
+                    cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!cont.isActive) {
+                        response.close()
+                        return
+                    }
+                    val written = try {
+                        response.use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code} @ $url")
+                            val body = resp.body ?: error("empty body @ $url")
+                            val declared = body.contentLength()
+                            if (declared > maxBytes) {
+                                error("文件过大（$declared 字节，上限 $maxBytes）")
+                            }
+                            var total = 0L
+                            dest.parentFile?.mkdirs()
+                            dest.outputStream().buffered().use { out ->
+                                body.byteStream().use { input ->
+                                    val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        total += n
+                                        if (total > maxBytes) {
+                                            error("文件过大（超过上限 $maxBytes 字节）")
+                                        }
+                                        out.write(buf, 0, n)
+                                    }
+                                }
+                            }
+                            total
+                        }
+                    } catch (e: Throwable) {
+                        dest.delete()
+                        if (cont.isActive) cont.resumeWithException(e)
+                        return
+                    }
+                    if (cont.isActive) cont.resume(written) else dest.delete()
+                }
+            })
+        }
+    }
+
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
     /**

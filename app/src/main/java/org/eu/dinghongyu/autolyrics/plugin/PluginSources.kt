@@ -8,6 +8,7 @@
 
 package org.eu.dinghongyu.autolyrics.plugin
 
+import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import java.io.File
 
@@ -32,6 +33,9 @@ object PluginSources {
     /** 插件安装根目录（`filesDir/plugins`）。 */
     private const val DIR = "plugins"
 
+    /** 插件安装根目录。安装器、注册表、订阅更新都必须用同一个，不要各写一份。 */
+    fun root(appContext: android.content.Context): File = File(appContext.filesDir, DIR)
+
     /**
      * 读取「已安装且已启用」的插件，包装成歌词源。
      *
@@ -43,7 +47,7 @@ object PluginSources {
      * [org.eu.dinghongyu.autolyrics.lyric.LyricRepository.setPluginSources]。
      */
     fun load(appContext: android.content.Context): List<PluginLyricSource> {
-        val root = File(appContext.filesDir, DIR)
+        val root = root(appContext)
         val enabled = SettingsStore.current().enabledSources
         if (enabled.isEmpty()) return emptyList()
 
@@ -54,10 +58,21 @@ object PluginSources {
     }
 
     /**
+     * 装、卸、启用、停用插件之后调用：重扫目录并回填回退链。
+     *
+     * 把这两步包在一起是有原因的：只刷列表不回填，症状是
+     * **「插件明明启用了却完全没反应」**，而且不报任何错。
+     * 与其让每个调用点自己记得写两行，不如只留一个入口。
+     */
+    fun reload(appContext: android.content.Context) {
+        LyricRepository.setPluginSources(load(appContext))
+    }
+
+    /**
      * 已安装的全部插件（不论启用与否）。
      *
      * 给设置页用：关掉的插件也得显示出来，否则用户永远没法把它打开。
      */
     fun installed(appContext: android.content.Context): List<InstalledPlugin> =
-        PluginRegistry.scan(File(appContext.filesDir, DIR))
+        PluginRegistry.scan(root(appContext))
 }
