@@ -1,0 +1,63 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.plugin
+
+import org.eu.dinghongyu.autolyrics.util.SettingsStore
+import java.io.File
+
+/**
+ * 已安装插件的登记入口。
+ *
+ * ## 只交出「能被回退链使用」的插件
+ *
+ * 一个插件要能被当成歌词源，必须同时具备两个能力：
+ * `searchSongs` 与 `getLyrics` —— 少任何一个都跑不完「先搜候选、再取词」
+ * 这条链。只声明了搜索的插件（比如纯封面源）不在这里返回，
+ * 否则它会进入回退链、每次都白跑一次搜索。
+ *
+ * ## 默认关闭
+ *
+ * 插件 id 不在用户启用集合里就不进回退链。理由不只是省流量：
+ * 这些源的版权状态与合规责任各不相同，应当是用户自己选择的，
+ * 而不是升级 App 之后凭空多出几次网络请求。
+ */
+object PluginSources {
+
+    /** 插件安装根目录（`filesDir/plugins`）。 */
+    private const val DIR = "plugins"
+
+    /**
+     * 读取「已安装且已启用」的插件，包装成歌词源。
+     *
+     * 每次调用都重新扫目录：插件目录只有几十个文件，扫一次是毫秒级，
+     * 而缓存会引入「装了但列表里没有」这种最难查的状态
+     * （与 [PluginRegistry] 不缓存的理由相同）。
+     *
+     * 在 `App.onCreate` 里调用一次；装/卸插件后需要再调一次并回填
+     * [org.eu.dinghongyu.autolyrics.lyric.LyricRepository.setPluginSources]。
+     */
+    fun load(appContext: android.content.Context): List<PluginLyricSource> {
+        val root = File(appContext.filesDir, DIR)
+        val enabled = SettingsStore.current().enabledSources
+        if (enabled.isEmpty()) return emptyList()
+
+        return PluginRegistry.scan(root)
+            .filter { it.manifest.canSearch && it.manifest.canLyrics }
+            .filter { it.id in enabled }
+            .map { PluginLyricSource(it) }
+    }
+
+    /**
+     * 已安装的全部插件（不论启用与否）。
+     *
+     * 给设置页用：关掉的插件也得显示出来，否则用户永远没法把它打开。
+     */
+    fun installed(appContext: android.content.Context): List<InstalledPlugin> =
+        PluginRegistry.scan(File(appContext.filesDir, DIR))
+}
