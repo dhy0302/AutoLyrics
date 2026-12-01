@@ -20,6 +20,10 @@ jobs:
   verify:
     name: 编译与单测
     runs-on: ubuntu-latest
+    # 单测里有一条「死循环必须被超时掐断」，若超时机制失效会留下
+    # 一个空转的线程把测试 JVM 拖住。给整条作业设上限，
+    # 免得出问题时卡满 6 小时才失败。
+    timeout-minutes: 25
     env:
       GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
 

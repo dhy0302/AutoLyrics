@@ -24,6 +24,7 @@ import org.eu.dinghongyu.autolyrics.media.LyricsForegroundService
 import org.eu.dinghongyu.autolyrics.media.MediaNotificationListener
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
+import org.eu.dinghongyu.autolyrics.plugin.PluginRuntime
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
@@ -35,6 +36,8 @@ class App : Application() {
         // 顺序有讲究：设置 → 缓存目录 → 引擎（依赖前两者）
         SettingsStore.init(this)
         LyricRepository.init(this)
+        // 插件运行时只需要一个 Context 去读版本号，不碰任何启动链路
+        PluginRuntime.init(this)
         // v1.18.5：这两处从 `AppScope.main` 改为 `AppScope.io`。
         //
         // 关键在于「后台无可见窗口时主线程消息队列会被限制处理时机」。

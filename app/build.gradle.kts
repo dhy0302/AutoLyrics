@@ -28,6 +28,13 @@ android {
         compose = true
     }
 
+    testOptions {
+        // 单元测试要跑插件 JS 运行时，它内部会用 android.util.Log 打日志。
+        // android.jar 里的实现是「方法体直接抛异常」的桩，不开这个开关
+        // 就会在第一次 log 时炸掉 —— 而那跟被测逻辑毫无关系。
+        unitTests.isReturnDefaultValues = true
+    }
+
     // 发布签名：密钥库与密码均不纳入版本控制，需在本地 gradle.properties 中提供：
     //   密钥库文件（放在项目根目录），文件名可用 RELEASE_STORE_FILE 覆盖：
     //     · autolyrics-release.p12  ← 当前使用（PKCS#12）
@@ -138,6 +145,18 @@ android {
     implementation("androidx.palette:palette-ktx:1.0.0")
 
     // ── 插件子系统 ────────────────────────────────────────────────
+    // 插件是 JS（上游 Lyrico-Plugins 生态），宿主用 Rhino 解释执行。
+    //
+    // 为什么是 1.9.1 而不是 1.7.x：上游 17 个插件里有一批用了块级作用域
+    // 同名遮蔽、对象方法缩写+默认参数这类语法，1.7.15 / 1.8.0 只能解析 12 个，
+    // 1.9.1 能到 15 个（对照 V8 是 17 个）。剩余 2 个是 Rhino 的永久缺口
+    // （Apple Music / Musixmatch 的 const 遮蔽），已接受。
+    //
+    // 体积：debug APK 约 +1.1MB，D8 能正常打包，不引 native 库。
+    // 解释执行会特意关掉优化器（见 SandboxContextFactory）—— 优化器会生成
+    // JVM 字节码再 defineClass，ART 上跑不通。
+    implementation("org.mozilla:rhino:1.9.1")
+
     // 单元测试跑在纯 JVM 上：manifest 校验、ZIP 安全解压这类东西
     // 不需要安卓设备就能验证 —— 而本机没有 JDK，CI 是唯一能跑它们的地方。
     testImplementation("junit:junit:4.13.2")
