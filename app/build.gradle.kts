@@ -137,4 +137,12 @@ android {
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")
 
+    // ── 插件子系统 ────────────────────────────────────────────────
+    // 单元测试跑在纯 JVM 上：manifest 校验、ZIP 安全解压这类东西
+    // 不需要安卓设备就能验证 —— 而本机没有 JDK，CI 是唯一能跑它们的地方。
+    testImplementation("junit:junit:4.13.2")
+    // android.jar 里的 org.json 是「方法体全抛异常」的桩，
+    // 单元测试必须显式引入真实实现，否则 JSONObject 一 new 就炸。
+    testImplementation("org.json:json:20240303")
+
 }
