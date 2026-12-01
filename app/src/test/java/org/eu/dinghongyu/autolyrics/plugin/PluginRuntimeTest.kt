@@ -80,10 +80,11 @@ class PluginRuntimeTest {
             """.trimIndent(),
         )
 
-        val json = PluginRuntime.call(plugin, "searchSongs", """{"title":"夜曲","n":2}""")
+        val json = PluginRuntime.call(plugin, "searchSongs", """{"title":"夜曲","n":21}""")
 
         assertTrue("返回值里应包含请求带来的标题", json.contains("夜曲"))
-        assertTrue("返回值里应包含计算结果", json.contains("8"))
+        // 用 42 而不是 8：单个数字容易在别处（时间戳、id）撞上，断言会假通过
+        assertTrue("返回值里应包含计算结果，实际：$json", json.contains("42"))
     }
 
     @Test
