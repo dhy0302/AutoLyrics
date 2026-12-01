@@ -137,4 +137,10 @@ android {
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")
 
+    // ⚠️ P0 临时依赖（p0/rhino-compat 分支专用，验证完删除）
+    // 目的：确认 Rhino 1.9.1 能否被 D8 编进 APK。
+    // 不能只看 jar 里的 class 版本 —— 它有 164 个类带 invokedynamic，
+    // 能否被 desugar 只有真编一次才知道。
+    implementation("org.mozilla:rhino:1.9.1")
+
 }
