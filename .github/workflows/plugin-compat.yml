@@ -1,0 +1,77 @@
+# P0：验证 Rhino 能否解析 Lyrico-Plugins 的 17 个插件脚本
+#
+# 这个工作流**只做验证**，不产出 APK、不改版本号、不碰 app 代码。
+# 它故意挂在 p0/** 分支上：build.yml 只监听 master 推送，
+# 所以在这里反复试不会误发 Release。
+#
+# 用法：推送 p0/** 分支，或 Actions 页面手动 Run workflow。
+
+name: P0 Plugin Compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p0/**']
+    paths:
+      - 'tools/plugin-compat/**'
+      - '.github/workflows/plugin-compat.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compat:
+    name: Rhino ${{ matrix.engine }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ['1.7.15', '1.8.0', '1.9.1']
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 拉取插件源码（不含任何二进制分发）
+        run: |
+          set -e
+          curl -sSL -o plugins.zip \
+            https://codeload.github.com/Replica0110/Lyrico-Plugins/zip/refs/heads/main
+          unzip -q plugins.zip -d upstream
+          echo "插件目录数：$(find upstream -name manifest.json | wc -l)"
+
+      - name: 拉取 Rhino ${{ matrix.engine }}
+        id: jar
+        run: |
+          V="${{ matrix.engine }}"
+          URL="https://repo1.maven.org/maven2/org/mozilla/rhino/$V/rhino-$V.jar"
+          if curl -fsSL -o rhino.jar "$URL"; then
+            echo "found=1" >> "$GITHUB_OUTPUT"
+            ls -lh rhino.jar
+          else
+            echo "found=0" >> "$GITHUB_OUTPUT"
+            echo "::warning::Rhino $V 在 Maven Central 上取不到，跳过"
+          fi
+
+      - name: 探测
+        if: steps.jar.outputs.found == '1'
+        run: |
+          set -o pipefail
+          java --source 17 -cp rhino.jar tools/plugin-compat/Compat.java \
+            upstream/Lyrico-Plugins-main "Rhino ${{ matrix.engine }}" | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-${{ matrix.engine }}
+          path: report.md
+          retention-days: 30
+          if-no-files-found: ignore
