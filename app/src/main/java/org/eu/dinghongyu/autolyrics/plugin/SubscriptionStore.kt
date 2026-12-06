@@ -70,6 +70,17 @@ object SubscriptionStore {
     private const val PREF = "plugin_subscriptions"
     private const val KEY_LIST = "list"
 
+    /**
+     * 上游官方目录。
+     *
+     * 从 v0.6.0 起这个地址才是真的 —— 之前的版本 README 写着它，
+     * 但 release 里从来没有 catalog.json（一直 404）。
+     */
+    const val OFFICIAL_CATALOG =
+        "https://github.com/Replica0110/Lyrico-Plugins/releases/latest/download/catalog.json"
+
+    private const val OFFICIAL_NAME = "Lyrico 官方源"
+
     /** 订阅数量上限。挡住「粘贴 500 个地址」把设置文件撑爆。 */
     const val MAX_SUBSCRIPTIONS = 20
 
@@ -81,11 +92,38 @@ object SubscriptionStore {
 
     private var prefs: android.content.SharedPreferences? = null
 
+    /**
+     * 初始化。
+     *
+     * ## 首次运行预置官方目录
+     *
+     * 判断依据是「有没有写过这个键」，而不是「列表是不是空的」——
+     * 用户如果把订阅全删了，`commit(emptyList())` 会写入 `[]`，
+     * 下次启动就不会再冒出来一个他刚删掉的东西。
+     *
+     * 预置的只是**目录**，不装任何插件：不点刷新就不会产生网络请求，
+     * 点进去看到的是 7 个源可选。这符合「插件默认关闭」的约定。
+     */
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         prefs = p
-        _subscriptions.value = SubscriptionCodec.decode(p.getString(KEY_LIST, null).orEmpty())
+
+        val existing = p.getString(KEY_LIST, null)
+        if (existing == null) {
+            val seeded = PluginSubscription(
+                url = OFFICIAL_CATALOG,
+                effectiveUrl = "",
+                name = OFFICIAL_NAME,
+                enabled = true,
+                fetchedAt = 0L,
+                cachedJson = "",
+            )
+            _subscriptions.value = listOf(seeded)
+            p.edit().putString(KEY_LIST, SubscriptionCodec.encode(_subscriptions.value)).apply()
+        } else {
+            _subscriptions.value = SubscriptionCodec.decode(existing)
+        }
     }
 
     fun list(): List<PluginSubscription> = _subscriptions.value

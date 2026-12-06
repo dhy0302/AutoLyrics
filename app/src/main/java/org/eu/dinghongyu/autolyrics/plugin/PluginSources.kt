@@ -8,6 +8,9 @@
 
 package org.eu.dinghongyu.autolyrics.plugin
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import java.io.File
@@ -33,6 +36,16 @@ object PluginSources {
     /** 插件安装根目录（`filesDir/plugins`）。 */
     private const val DIR = "plugins"
 
+    /**
+     * 插件集合的版本号。
+     *
+     * 设置页的两个地方要看插件列表：「插件」页本身，以及「歌词源」页的
+     * 排序列表。后者只在进入页面时扫一次目录，若不用这个信号，
+     * 会出现「刚装完插件，切到歌词源页却看不到它」—— 而目录确实已经变了。
+     */
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
     /** 插件安装根目录。安装器、注册表、订阅更新都必须用同一个，不要各写一份。 */
     fun root(appContext: android.content.Context): File = File(appContext.filesDir, DIR)
 
@@ -51,9 +64,16 @@ object PluginSources {
         val enabled = SettingsStore.current().enabledSources
         if (enabled.isEmpty()) return emptyList()
 
+        // 同一 id 在目录里理论上只会有一个版本（安装器升级时会清掉旧的），
+        // 但「理论上」不值得赌：多版本会产出两个同 id 的源，回退链里
+        // 就会出现两条一模一样的条目，而且哪个生效取决于扫描顺序。
         return PluginRegistry.scan(root)
             .filter { it.manifest.canSearch && it.manifest.canLyrics }
             .filter { it.id in enabled }
+            .groupBy { it.id }
+            .map { group -> group.value.maxByOrNull { it.manifest.versionCode } }
+            .filterNotNull()
+            .sortedBy { it.id }
             .map { PluginLyricSource(it) }
     }
 
@@ -66,6 +86,7 @@ object PluginSources {
      */
     fun reload(appContext: android.content.Context) {
         LyricRepository.setPluginSources(load(appContext))
+        _revision.value++
     }
 
     /**
@@ -75,4 +96,8 @@ object PluginSources {
      */
     fun installed(appContext: android.content.Context): List<InstalledPlugin> =
         PluginRegistry.scan(root(appContext))
+            .groupBy { it.id }
+            .map { group -> group.value.maxByOrNull { it.manifest.versionCode } }
+            .filterNotNull()
+            .sortedBy { it.manifest.name }
 }

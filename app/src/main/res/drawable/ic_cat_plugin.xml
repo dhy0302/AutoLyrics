@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 插头：两根引脚 + 插座主体，表达「可插拔的扩展」 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M8,3.2 A1,1 0 0,1 10,3.2 L10,8.6 A1,1 0 0,1 8,8.6 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M14,3.2 A1,1 0 0,1 16,3.2 L16,8.6 A1,1 0 0,1 14,8.6 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M6.6,8.4 L17.4,8.4 A1.8,1.8 0 0,1 19.2,10.2 L19.2,18 A1.8,1.8 0 0,1 17.4,19.8 L6.6,19.8 A1.8,1.8 0 0,1 4.8,18 L4.8,10.2 A1.8,1.8 0 0,1 6.6,8.4 Z" />
+</vector>

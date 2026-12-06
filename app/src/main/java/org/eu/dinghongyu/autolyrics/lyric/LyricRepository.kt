@@ -92,6 +92,14 @@ object LyricRepository {
         get() = if (pluginSources.isEmpty()) BUILTIN_SOURCES else BUILTIN_SOURCES + pluginSources
 
     /**
+     * 内置源的 id。
+     *
+     * 设置页要区分「内置源」和「插件源」：[org.eu.dinghongyu.autolyrics.util.Settings.sourceOrder]
+     * 里可能残留已卸载插件的 id，判断一个 id 还值不值得显示需要这份名单。
+     */
+    val builtinIds: List<String> get() = BUILTIN_SOURCES.map { it.id }
+
+    /**
      * 换掉插件源列表。传空列表即「一个插件都不启用」。
      *
      * 只接收**已启用**的插件：插件默认是关的，用户手动打开后才进回退链
