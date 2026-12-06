@@ -28,6 +28,11 @@ android {
         compose = true
     }
 
+    testOptions {
+        // 单测在纯 JVM 跑，android.jar 里的 Log 等方法体是抛异常的桩。
+        unitTests.isReturnDefaultValues = true
+    }
+
     // 发布签名：密钥库与密码均不纳入版本控制，需在本地 gradle.properties 中提供：
     //   密钥库文件（放在项目根目录），文件名可用 RELEASE_STORE_FILE 覆盖：
     //     · autolyrics-release.p12  ← 当前使用（PKCS#12）
@@ -154,5 +159,4 @@ android {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
-    testOptions { unitTests.isReturnDefaultValues = true }
 }
