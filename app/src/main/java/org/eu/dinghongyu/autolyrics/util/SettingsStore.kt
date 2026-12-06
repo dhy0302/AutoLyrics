@@ -34,13 +34,19 @@ import org.json.JSONObject
 private val REMOVED_SOURCES = emptySet<String>()
 
 /**
- * v1.8.1：默认顺序从「网易云 → 酷狗 → Lrclib」改为「酷狗 → 网易云 → Lrclib」。
+ * v1.19.1：默认顺序改为「QQ → 网易云 → 酷狗 → 酷我 → Lrclib」。
  *
- * 老用户磁盘里已经存着旧的 `order`，光改 [Settings.DEFAULT_ORDER] 对他们无效。
- * 用一个一次性标记强制重排一次：如果用户当前的顺序正好等于**旧默认值**
- * （说明他从没手动调过），就跟随新默认；否则保留用户自己的排序。
+ * 与 v1.8.1 同一套逻辑：只有当磁盘里的顺序**恰好等于某个历史默认值**
+ * （说明用户从没手动调过）才重排；自己拖过的顺序一概保留。
  */
-private const val KEY_ORDER_MIGRATED_V181 = "orderMigratedV181"
+private const val KEY_ORDER_MIGRATED_V1191 = "orderMigratedV1191"
+
+/** 出现过的历史默认顺序；命中任一即视为「用户没手动调过」。 */
+private val HISTORICAL_DEFAULT_ORDERS = listOf(
+    listOf("netease", "kugou", "lrclib"),
+    listOf("kugou", "netease", "lrclib"),
+    listOf("kugou", "netease", "lrclib", "kuwo", "qq"),
+)
 
 /**
  * v1.11.5：默认主题从夜间改为白天。
@@ -241,8 +247,14 @@ data class Settings(
          *
          * v1.6.0 曾移除 QQ 音乐：官方网关对匿名请求有 IP 级限流，取词稳定性不足。
          */
-        // v1.18.18：酷我与 QQ 追加在末尾当兜底（用户要求）。
-        val DEFAULT_ORDER = listOf("kugou", "netease", "lrclib", "kuwo", "qq")
+        /**
+         * 默认回退顺序（用户 2026-12-06 指定）：
+         * QQ → 网易云 → 酷狗 → 酷我 → Lrclib。
+         *
+         * 依据是实测命中率：QQ 与网易云的逐字覆盖最好，放前面；
+         * 酷狗次之；酷我按录音版本给词，命中不稳定；Lrclib 只做海外兜底。
+         */
+        val DEFAULT_ORDER = listOf("qq", "netease", "kugou", "kuwo", "lrclib")
     }
 }
 
@@ -369,7 +381,7 @@ object SettingsStore {
      * （v1.8.1 之前），或者有但值是旧默认的 true。两者都归为「无偏好」。
      *
      * 这个函数是幂等的：返回 false 之后即便磁盘上仍是 true，下次读还是 false，
-     * 所以不需要额外的「已迁移」标记（不像 [KEY_ORDER_MIGRATED_V181] 那样
+     * 所以不需要额外的「已迁移」标记（不像 [KEY_ORDER_MIGRATED_V1191] 那样
      * 需要写回，因为这里的结果只取决于 touched 这一个布尔量）。
      */
     private fun resolveDarkMode(jo: JSONObject): Boolean {
@@ -390,17 +402,15 @@ object SettingsStore {
                 ?.takeIf { it.isNotEmpty() }
             // v1.8.1：旧默认顺序（网易云打头）。用户若从未手动调过顺序，
             // 就把它重排为新的默认；自己动过的保留。
-            val oldDefault = listOf("netease", "kugou", "lrclib")
+            val looksUntouched = storedOrder != null && storedOrder in HISTORICAL_DEFAULT_ORDERS
+            val orderMigrated = prefs.getBoolean(KEY_ORDER_MIGRATED_V1191, false)
             val order = when {
                 storedOrder == null -> fallback.sourceOrder
-                storedOrder == oldDefault && !prefs.getBoolean(KEY_ORDER_MIGRATED_V181, false) ->
-                    fallback.sourceOrder
+                looksUntouched && !orderMigrated -> fallback.sourceOrder
                 else -> storedOrder
             }
-            val migrated = prefs.getBoolean(KEY_ORDER_MIGRATED_V181, false) ||
-                (storedOrder != null && storedOrder == oldDefault)
-            if (!migrated) {
-                prefs.edit().putBoolean(KEY_ORDER_MIGRATED_V181, true).apply()
+            if (!orderMigrated && (looksUntouched || storedOrder == null)) {
+                prefs.edit().putBoolean(KEY_ORDER_MIGRATED_V1191, true).apply()
             }
             val enabled = jo.optJSONArray("enabled")?.toStringList()
                 ?.filterNot { it in REMOVED_SOURCES }

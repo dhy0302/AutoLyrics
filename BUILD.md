@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.0-build78`。
+每个版本一个独立 Release，tag 形如 `v1.19.1-build79`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.0-build78-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.0-build78-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.1-build79-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.1-build79-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 78 / versionName 1.19.0
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 79 / versionName 1.19.1
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2122,3 +2122,38 @@ Compose 的 `Icon` 默认 `tint = LocalContentColor.current`（这里是
 
 README / BUILD / CHANGELOG 全量核对：版本示例、APK 文件名、体积、
 源数量（原「三个源都是内置实现」已改「五个源」）、致谢表、许可页条目。
+
+
+## v1.19.1 build79：封面取图窗口、源按钮换行、默认顺序
+
+### 封面「偶发取不到」
+
+`rememberAlbumCover` 的取图阶段走完 `[300,800,1500,3000,5000]` 就 `return`，
+失败后**不再尝试**；而阶段二（观察占位图被真图顶掉）只在「已经拿到一张图」
+时才进入。于是「音乐 App 上报封面晚于 10 秒」或「那几次请求赶上抖动」
+就表现为封面永久空白。
+
+用户给的两个恢复方式恰好印证了这一点：切后台再回来、切歌再切回，
+都会重新触发一次取图。
+
+改法：快阶梯用尽后每 3 秒继续试，总窗口 60 秒。不无限重试是为了省电，
+60 秒足够覆盖播放器解析音频后再补图的情况。
+
+### 歌词源页按钮被裁
+
+`LyricRepository.allSources.forEach { AssistChip(...) }` 全塞在一个 `Row` 里。
+五个源（含「Lrclib（海外兜底）」这种长名）横向必然溢出，Compose 直接裁掉，
+用户看到的就是「只显示三四个」。改成 `FlowRow` 换行排。
+
+⚠️ `FlowRow` 在 Compose 1.7.x 仍是 `ExperimentalLayoutApi`，需要 `@OptIn`。
+
+### 默认顺序
+
+`Settings.DEFAULT_ORDER` 改为 `qq → netease → kugou → kuwo → lrclib`，
+`LyricRepository.allSources` 同步调整（调试页按钮和 sourceName 都读它，
+两边顺序不一致会让人对不上号）。
+
+迁移：新增 `KEY_ORDER_MIGRATED_V1191`，只有当磁盘里的顺序**恰好等于**
+某个历史默认（`netease,kugou,lrclib` / `kugou,netease,lrclib` /
+`kugou,netease,lrclib,kuwo,qq`）才重排；用户手动调过的一概保留。
+旧的 `KEY_ORDER_MIGRATED_V181` 已被取代并删除。

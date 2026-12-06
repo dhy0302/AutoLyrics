@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +69,7 @@ import kotlinx.coroutines.launch
  * 每轮都从第一个源重新扫一遍。所以「候选得分」这一列的意义变了：
  * 它决定了这个候选能在第几轮被试到，而不是像从前那样「够 0.55 就用」。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DebugScreen(modifier: Modifier = Modifier) {
     val state by LyricEngine.state.collectAsState()
@@ -134,7 +137,14 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(8.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 必须换行排：五个源连同「Lrclib（海外兜底）」这类长名字，
+        // 塞在单个 Row 里会横向溢出、后半截直接被裁掉（用户看到的
+        // 「只显示三四个」就是这个）。用户要求默认顺序改为
+        // QQ → 网易云 → 酷狗 → 酷我 → Lrclib，见 SettingsStore.DEFAULT_ORDER。
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             LyricRepository.allSources.forEach { source ->
                 AssistChip(
                     onClick = { sourceId = source.id },

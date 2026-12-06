@@ -77,8 +77,10 @@ data class LyricResult(
 object LyricRepository {
 
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
+    // 顺序与 Settings.DEFAULT_ORDER 保持一致（QQ → 网易云 → 酷狗 → 酷我 → Lrclib）：
+    // 调试页的源按钮、sourceName 查找都直接读这个列表，两边顺序不一致会让人对不上号。
     val allSources: List<LyricSource> = listOf(
-        NeteaseSource, KugouSource, LrclibSource, KuwoSource, QQSource,
+        QQSource, NeteaseSource, KugouSource, KuwoSource, LrclibSource,
     )
 
     /**
