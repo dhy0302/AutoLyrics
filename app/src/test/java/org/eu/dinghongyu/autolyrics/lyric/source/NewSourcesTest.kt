@@ -35,16 +35,19 @@ class NewSourcesTest {
         assertFalse("酷我搜索不应报失败", search.failed)
         assertTrue("酷我应有候选", search.candidates.isNotEmpty())
 
-        // 优先挑标题与歌手都对得上的候选，避免同名 Live 版
-        val candidate = search.candidates.firstOrNull {
-            it.title.contains("夜曲") && it.artist.contains("周杰伦")
-        } ?: search.candidates.first()
-
-        val fetched = KuwoSource.fetch(candidate)
-        assertFalse("酷我取词不应报失败", fetched.failed)
-        val lyric = fetched.lyric ?: throw AssertionError("酷我取词返回空")
-        assertTrue("酷我歌词应非空", lyric.main.isNotBlank())
-        assertTrue("酷我歌词应有时间轴", lyric.main.contains("]:"))
+        // 酷我移动端接口是「一个 musicId 对应一次具体录音」，多数 id 没有歌词。
+        // 回退链本来就会逐个试候选，这里照同样的方式找第一个有词的。
+        var found: String? = null
+        for (c in search.candidates) {
+            val f = KuwoSource.fetch(c)
+            assertFalse("酷我取词不应报失败（${c.id}）", f.failed)
+            if (f.lyric?.main?.isNotBlank() == true) {
+                found = f.lyric!!.main
+                break
+            }
+        }
+        val lyric = found ?: throw AssertionError("酷我所有候选都没有歌词")
+        assertTrue("酷我歌词应有时间轴", lyric.contains("[00:") || lyric.contains("[01:"))
     }
 
     @Test
@@ -61,7 +64,8 @@ class NewSourcesTest {
         assertFalse("QQ 取词不应报失败", fetched.failed)
         val lyric = fetched.lyric ?: throw AssertionError("QQ 取词返回空")
         assertTrue("QQ 歌词应非空", lyric.main.isNotBlank())
-        assertTrue("QQ 歌词应有时间轴", lyric.main.contains("]:"))
+        // 明文 LRC 的时间标签形如 [00:12.34]，注意不是 "]:" 结尾
+        assertTrue("QQ 歌词应有时间轴", lyric.main.contains("[00:"))
     }
 
     @Test
