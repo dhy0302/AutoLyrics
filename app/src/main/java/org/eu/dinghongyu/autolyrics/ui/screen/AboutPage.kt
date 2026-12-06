@@ -608,9 +608,8 @@ fun OssLicensesPage(onBack: () -> Unit) {
         HintText(
             "上述参考仅用于理解协议与格式，各解析器均为本应用独立实现。" +
                 "各库完整许可证文本均在其仓库内：" +
-                "依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与" +
-                "带附加限制条款的 Apache-2.0；本应用自身遵循 GPL-3.0，" +
-                "两者互相独立。"
+                "依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与 Apache-2.0；" +
+                "本应用自身遵循 GPL-3.0，两者互相独立。"
         )
     }
 }

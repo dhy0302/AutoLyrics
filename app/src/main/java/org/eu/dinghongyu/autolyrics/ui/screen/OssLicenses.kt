@@ -231,7 +231,7 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         name = "lx-music-desktop",
         artifact = "lyswhut/lx-music-desktop",
         version = null,
-        license = "Apache License 2.0（附加限制条款）",
+        license = "Apache License 2.0",
         url = "https://github.com/lyswhut/lx-music-desktop",
         usage = "KRC 解密流程参考：base64 → 去 krc1 头 → 16 字节密钥循环异或 → zlib",
     ),
