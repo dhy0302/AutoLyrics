@@ -11,6 +11,26 @@
 
 ---
 
+## v1.19.4 · build82
+
+### 新增：关于页「个人博客」
+
+「交流」分组里加入 <https://blog.dinghongyu.eu.org/>：
+
+- **单击**用系统默认浏览器打开；
+- **长按**复制地址到剪贴板，并弹提示确认。
+
+### 维护：GitHub Actions 升到 Node 24
+
+GitHub 提示 `checkout@v4`、`setup-java@v4`、`upload-artifact@v4`、
+`setup-gradle@v4` 仍在 Node 20 上运行。现在不报错（被强制用 Node 24 跑），
+但 Node 20 彻底移除后会失效，因此统一升到「最低达标版本」：
+
+`checkout@v5` · `setup-java@v5` · `upload-artifact@v6`（v5 仍是 node20）·
+`cache@v5` · `setup-gradle@v5` · `action-gh-release@v3`
+
+没有跳到最新大版本（如 checkout@v7），以减少无关的破坏性变更风险。
+
 ## v1.19.3 · build81
 
 ### 修复：QQ 音乐逐字歌词每行少第一个字

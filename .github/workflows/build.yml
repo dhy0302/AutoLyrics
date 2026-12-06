@@ -92,13 +92,13 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0   # 完整历史，用于取短commit hash 命名
 
       # JDK 17 —— 必须与 app/build.gradle.kts 中 JavaVersion.VERSION_17 一致
       - name: 配置 JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -114,12 +114,12 @@ jobs:
       # ────────────────────────────────────────────────────────
 
       - name: 配置 Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.7'
 
       - name: 缓存 Gradle 依赖
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -320,7 +320,7 @@ jobs:
       # artifact 可匿名下载，绕开了「Actions 日志必须登录」的限制。
       - name: 上传编译日志（失败时也能下载）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: build-log
           path: build-log.txt
@@ -384,7 +384,7 @@ jobs:
           echo "::notice::传给 Release 的 files = $COLLECTED"
 
       - name: 上传构建产物（Actions 页面备份）
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AutoLyrics-${{ steps.artifact.outputs.version }}-${{ steps.artifact.outputs.sha }}
           path: dist/*.apk
@@ -469,7 +469,7 @@ jobs:
       # 每次 versionCode 递增都会产生全新 tag，因此不需要靠 pre-release
       # 来区分新旧——历史版本各自独立，Latest 天然落在最新的那个上。
       - name: 创建或更新 GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
