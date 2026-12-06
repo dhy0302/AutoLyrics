@@ -184,5 +184,138 @@ object Http {
             null
         }
 
+    /**
+     * 流式下载到文件，返回写入字节数。
+     *
+     * ## 为什么不能复用 [get]
+     *
+     * [get] 把 body 读成 `String` —— 插件包是 ZIP，按文本读会直接毁掉内容。
+     * 也不能先读成 `ByteArray` 再写：包体上限 30MB，全量驻留内存没有必要。
+     *
+     * ## 取消
+     *
+     * 与 [execute] 同理走 `enqueue()`：`execute()` 看不见协程取消，
+     * 用户退订或切换页面时那条连接会一直霸着直到超时。
+     * 这里在 `invokeOnCancellation` 里 `call.cancel()`，socket 立刻释放。
+     *
+     * 失败或取消都会删掉半截文件 —— 半截 ZIP 交给安装器只会得到一个
+     * 莫名其妙的「压缩包不完整」，不如在这里就清干净。
+     */
+    suspend fun downloadTo(
+        url: String,
+        dest: java.io.File,
+        maxBytes: Long = 32L * 1024 * 1024,
+        headers: Map<String, String> = emptyMap(),
+    ): Long = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url).header("User-Agent", UA_PC)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        val request = builder.build()
+
+        suspendCancellableCoroutine<Long> { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isCancelled) return
+                    cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!cont.isActive) {
+                        response.close()
+                        return
+                    }
+                    val written = try {
+                        response.use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code} @ $url")
+                            val body = resp.body ?: error("empty body @ $url")
+                            val declared = body.contentLength()
+                            if (declared > maxBytes) {
+                                error("文件过大（$declared 字节，上限 $maxBytes）")
+                            }
+                            var total = 0L
+                            dest.parentFile?.mkdirs()
+                            dest.outputStream().buffered().use { out ->
+                                body.byteStream().use { input ->
+                                    val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        total += n
+                                        if (total > maxBytes) {
+                                            error("文件过大（超过上限 $maxBytes 字节）")
+                                        }
+                                        out.write(buf, 0, n)
+                                    }
+                                }
+                            }
+                            total
+                        }
+                    } catch (e: Throwable) {
+                        dest.delete()
+                        if (cont.isActive) cont.resumeWithException(e)
+                        return
+                    }
+                    if (cont.isActive) cont.resume(written) else dest.delete()
+                }
+            })
+        }
+    }
+
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+    /**
+     * 阻塞式 GET —— **只给插件脚本用**。
+     *
+     * 插件是 JS，而 JS 是同步的：脚本里写不出 `await`，宿主也只能给它一个
+     * 「调用即返回」的函数。所以这里不能复用上面的挂起通道，必须真的把
+     * 当前线程挡住直到响应回来。
+     *
+     * 调用方（`PluginRuntime`）保证自己在 IO 线程上，所以挡住的不是主线程。
+     * 仍然共用同一个 `OkHttpClient`，连接池与调度器都是同一份。
+     *
+     * @param readTimeoutMs > 0 时单独放宽读超时（插件可配，例如 15 秒）；
+     *   不传则沿用默认 10 秒。`newBuilder()` 共享连接池，只是换了个超时值。
+     */
+    fun getBlocking(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        readTimeoutMs: Long = 0,
+    ): String {
+        val c = if (readTimeoutMs > 0) {
+            client.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build()
+        } else {
+            client
+        }
+        val builder = Request.Builder().url(url).header("User-Agent", UA_PC)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        return c.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} @ $url")
+            resp.body?.string() ?: error("empty body @ $url")
+        }
+    }
+
+    /** 阻塞式 POST，用途与约束同 [getBlocking]。 */
+    fun postBlocking(
+        url: String,
+        body: String,
+        contentType: String = "application/json; charset=utf-8",
+        headers: Map<String, String> = emptyMap(),
+        readTimeoutMs: Long = 0,
+    ): String {
+        val c = if (readTimeoutMs > 0) {
+            client.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build()
+        } else {
+            client
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA_PC)
+            .post(body.toRequestBody(contentType.toMediaType()))
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        return c.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} @ $url")
+            resp.body?.string() ?: error("empty body @ $url")
+        }
+    }
 }

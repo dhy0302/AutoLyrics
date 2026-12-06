@@ -17,15 +17,15 @@
 | --- | --- |
 | 系统要求 | Android 8.0（API 26）+ |
 | 架构 | 通用单包，无 native 库，全平台可装 |
-| 体积 | release 约 2.9 MB / debug 约 14.6 MB |
+| 体积 | release 约 3.4 MB / debug 约 14.2 MB（含插件引擎） |
 
 首次安装需允许「安装未知来源应用」。仓库采用 GitHub Actions 自动构建：推送代码即自动编译并发布，无需本地打包。
 
 ### 版本与历史
 
-每个版本对应一个独立 Release，tag 形如 `v1.18.10-build67`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+每个版本对应一个独立 Release，tag 形如 `v1.18.13-build70`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
 
-APK 文件名格式：`AutoLyrics-1.18.10-build67-{提交短SHA}-release.apk`
+APK 文件名格式：`AutoLyrics-1.18.13-build70-{提交短SHA}-release.apk`
 （版本名 - 构建号 - 提交短 SHA - 签名类型）
 
 > 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
@@ -108,8 +108,17 @@ search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
 | **酷狗音乐** | KRC | ✅ 真逐字 | 默认首位。每字带起止时间，逐字体验最好；匿名取词稳定 |
 | **网易云音乐** | LRC / YRC-JSON | ⚠️ 部分 | 公开接口的 `lrc.lyric` 常只是整行；真正的 YRC 需登录，故逐字覆盖率有限 |
 | **Lrclib** | LRC | ❌ | 社区开源库，末位兜底 |
+| **插件源** | 依插件而定 | 依插件而定 | v1.18.13 新增，**默认关闭**；需自行安装并启用 |
 
 > **QQ 音乐已于 v1.6.0 移除**：官方网关对匿名请求有 IP 级限流，取词稳定性不足。
+
+**插件歌词源**（v1.18.13 起）：设置 → 插件，可以装本地 ZIP 或填订阅链接。
+装好的插件要在这个页面手动打开才会参与取词，也可以拖到「歌词源」排序里的任意位置。
+订阅链接指向插件目录 JSON；上游写的 `catalog.json` 实际是 404，
+App 会自动回退到 `release-manifest.json`。下载包先校验 SHA-256 再安装。
+
+> 插件来自第三方，版权与稳定性由来源负责；本应用只是执行它们提供的取词脚本。
+> 引擎是 Rhino 解释执行，不引 native 库，因此包体积略增。
 
 ### 逐字与整行
 
@@ -160,6 +169,9 @@ search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
 
 磁盘缓存**只存原始文本**而非解析结果——解析器的改进会自动应用到旧缓存上。
 缓存文件带格式版本号，格式变更时旧缓存会自动失效一次。
+
+插件源走同一套缓存规则：它拿到结构化歌词后写成 YRC 文本再落盘，
+所以同样享受 30 天命中 / 3 天负缓存，以及「没查成不写负缓存」的保护。
 
 ### 显示
 
@@ -356,13 +368,26 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 │       ├── KugouSource.kt          酷狗
 │       ├── NeteaseSource.kt        网易云
 │       └── LrclibSource.kt         Lrclib
+├── plugin/                         插件歌词源（v1.18.13 新增，默认关闭）
+│   ├── PluginManifest.kt           manifest 解析与路径校验
+│   ├── PluginInstaller.kt          ZIP 安全解压、版本切换
+│   ├── PluginRegistry.kt           已安装插件扫描
+│   ├── PluginRuntime.kt            Rhino 解释执行、沙箱、超时中断
+│   ├── PluginHostApi.kt            cache / http / log / i18n 等宿主 API
+│   ├── PluginLyricSource.kt        插件 → LyricSource 契约，载荷绕回 YRC 文本
+│   ├── PluginSources.kt            启用插件加载与回退链回填
+│   ├── Catalog.kt                  两种订阅目录格式解析与相对地址拼装
+│   ├── CatalogFetcher.kt           抓取 + 404 换文件名回退
+│   ├── SubscriptionStore.kt        订阅持久化（独立 SharedPreferences）
+│   ├── PluginUpdates.kt            版本比对、下载校验、安装
+│   └── Checksums.kt                SHA-256
 ├── ui/
 │   ├── MainActivity.kt             Compose 外壳 + 权限引导
 │   ├── Theme.kt                    夜间/白天主题
 │   ├── components/                 AlbumBackdrop / LyricText / ColorWheel / KaraokeClock / PlayerBar
 │   ├── notify/NotifyLyrics.kt      通知栏播放信息 + 桌面歌词开关 + 点通知跳歌词页
 │   ├── overlay/                    OverlayController / OverlayWindow / OverlayContent
-│   └── screen/                     HomeScreen / SettingsScreen / SettingsPages / AboutPage / DebugScreen
+│   └── screen/                     HomeScreen / SettingsScreen / SettingsPages / PluginPage / AboutPage / DebugScreen
 └── util/
     ├── SettingsStore.kt            全部偏好（StateFlow，改动即时落盘）
     ├── TextMatch.kt                归一化 + 编辑距离 + token 重合 + 时长校验

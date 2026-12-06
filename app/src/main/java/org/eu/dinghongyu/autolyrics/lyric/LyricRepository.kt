@@ -74,8 +74,44 @@ data class LyricResult(
  */
 object LyricRepository {
 
+    /** 编译期就存在的三个源。 */
+    private val BUILTIN_SOURCES: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
+
+    /**
+     * 用户安装并启用的插件源。
+     *
+     * 用 `@Volatile` + 整体替换而不是可变列表：读取方（[allSources]）
+     * 在后台协程里，写入方在设置变更时，整体替换能保证读到的永远是
+     * 一份完整列表，不会出现「读到一半被清空」。
+     */
+    @Volatile
+    private var pluginSources: List<LyricSource> = emptyList()
+
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
-    val allSources: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
+    val allSources: List<LyricSource>
+        get() = if (pluginSources.isEmpty()) BUILTIN_SOURCES else BUILTIN_SOURCES + pluginSources
+
+    /**
+     * 内置源的 id。
+     *
+     * 设置页要区分「内置源」和「插件源」：[org.eu.dinghongyu.autolyrics.util.Settings.sourceOrder]
+     * 里可能残留已卸载插件的 id，判断一个 id 还值不值得显示需要这份名单。
+     */
+    val builtinIds: List<String> get() = BUILTIN_SOURCES.map { it.id }
+
+    /**
+     * 换掉插件源列表。传空列表即「一个插件都不启用」。
+     *
+     * 只接收**已启用**的插件：插件默认是关的，用户手动打开后才进回退链
+     * （默认开会让所有用户凭空多出若干次网络请求，而版权与合规责任
+     * 也应当由用户自己选择承担）。
+     */
+    fun setPluginSources(sources: List<LyricSource>) {
+        // 插件 id 与内置源撞车时以内置为准：否则用户装一个同名插件
+        // 就能顶掉一个已审核过的源，行为难以预料。
+        pluginSources = sources.filter { s -> BUILTIN_SOURCES.none { it.id == s.id } }
+    }
+
 
     /**
      * v1.13.8：八轮递降阈值，取代原先单一的 [MIN_ACCEPT_SCORE]。
@@ -593,7 +629,15 @@ object LyricRepository {
      */
     private suspend fun fetchFromNetwork(track: TrackInfo, order: List<String>): LyricResult {
         val attempts = ArrayList<SourceAttempt>()
-        val sources = order.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
+        // 插件源追加在末尾：`sourceOrder` 是用户排过的内置源顺序，
+        // 插件 id 从来没进去过（设置页还没做完），不补这一步
+        // 它们永远排不上号 —— 「装了插件却毫无反应」就是漏了这里。
+        val effectiveOrder = if (pluginSources.isEmpty()) {
+            order
+        } else {
+            order + pluginSources.map { it.id }.filter { it !in order }
+        }
+        val sources = effectiveOrder.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
 
         // ---------- 阶段一：各源**并发**检索一次，候选留池 ----------
         //

@@ -12,8 +12,8 @@ android {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 69
-        versionName = "1.18.12"
+        versionCode = 70
+        versionName = "1.18.13"
     }
 
     compileOptions {
@@ -26,6 +26,13 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        // 单元测试要跑插件 JS 运行时，它内部会用 android.util.Log 打日志。
+        // android.jar 里的实现是「方法体直接抛异常」的桩，不开这个开关
+        // 就会在第一次 log 时炸掉 —— 而那跟被测逻辑毫无关系。
+        unitTests.isReturnDefaultValues = true
     }
 
     // 发布签名：密钥库与密码均不纳入版本控制，需在本地 gradle.properties 中提供：
@@ -68,6 +75,18 @@ android {
     }
 
     buildTypes {
+        // 有正式签名凭据时，debug 包也用同一套签名。
+        //
+        // 目的只有一个：能**直接覆盖安装**到已经装了正式版的手机上。
+        // 否则为了试一个新功能就得先卸载，把几十项设置和缓存一起丢掉 ——
+        // 而「试一下」本来应该是最轻的动作。
+        //
+        // 没有凭据时（本地开发机）仍是默认 debug 签名，行为不变。
+        debug {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.findByName("release")
+            }
+        }
         release {
             // ---- v1.13.10：开启混淆与资源压缩（原先 isMinifyEnabled = false）----
             //
@@ -136,5 +155,25 @@ android {
     implementation("io.github.moriafly:salt-ui-android:2.0.10")
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")
+
+    // ── 插件子系统 ────────────────────────────────────────────────
+    // 插件是 JS（上游 Lyrico-Plugins 生态），宿主用 Rhino 解释执行。
+    //
+    // 为什么是 1.9.1 而不是 1.7.x：上游 17 个插件里有一批用了块级作用域
+    // 同名遮蔽、对象方法缩写+默认参数这类语法，1.7.15 / 1.8.0 只能解析 12 个，
+    // 1.9.1 能到 15 个（对照 V8 是 17 个）。剩余 2 个是 Rhino 的永久缺口
+    // （Apple Music / Musixmatch 的 const 遮蔽），已接受。
+    //
+    // 体积：debug APK 约 +1.1MB，D8 能正常打包，不引 native 库。
+    // 解释执行会特意关掉优化器（见 SandboxContextFactory）—— 优化器会生成
+    // JVM 字节码再 defineClass，ART 上跑不通。
+    implementation("org.mozilla:rhino:1.9.1")
+
+    // 单元测试跑在纯 JVM 上：manifest 校验、ZIP 安全解压这类东西
+    // 不需要安卓设备就能验证 —— 而本机没有 JDK，CI 是唯一能跑它们的地方。
+    testImplementation("junit:junit:4.13.2")
+    // android.jar 里的 org.json 是「方法体全抛异常」的桩，
+    // 单元测试必须显式引入真实实现，否则 JSONObject 一 new 就炸。
+    testImplementation("org.json:json:20240303")
 
 }

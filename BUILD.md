@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.12-build69`。
+每个版本一个独立 Release，tag 形如 `v1.18.13-build70`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.12-build69-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.12-build69-*-debug.apk` | 调试版 | 约 14.6 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.13-build70-*-release.apk` | 发布版 | 约 3.4 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.13-build70-*-debug.apk` | 调试版 | 约 14.2 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 69 / versionName 1.18.12
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 70 / versionName 1.18.13
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1718,3 +1718,96 @@ JetBrains 版，还把它说成了界面基础。
 
 ⚠️ 复刻脚本放`scripts/fluid_probe.py`，在**仓库外的父目录**，
 不受版本控制、不会推上去（同 `check_kotlin.py`）。
+
+
+## v1.18.13 build70：插件歌词源接入（feat/plugin-runtime 合并）
+
+本节记录这次从调研到落地的取舍。分支 `feat/plugin-runtime` 共 9 个提交，
+`p1-build.yml` 每轮全绿，最后一轮 67+ 条单测 0 失败（ES 模块去壳与设置页另计）。
+
+### 上游事实：文档与产物脱节
+
+Lyrico-Plugins 的 README 与每个插件 manifest 的 `updateUrl` 都指向 `catalog.json`，
+而 v0.1.0~v0.5.0 的 Release **从未发布过这个文件** —— 用户照文档粘贴订阅链接，
+第一次就是 404。仓库里新脚本 `package-release.mjs` 确实会生成它（schemaVersion 1，
+带 downloadUrl / sha256 / size），但发出来的却是旧脚本的 `release-manifest.json`
+（只有 root + asset 文件名）。
+
+⇒ `CatalogFetcher` 在同目录换文件名重试，并把**实际生效地址**记进订阅：
+拼相对下载链接必须用生效地址，否则又拼回那个 404。
+
+目录层还做了两件事：
+- 订阅单独一份 SharedPreferences。`SettingsStore` 每次保存全量序列化，
+  拖校准滑块能触发几十次，挂几 KB 目录缓存等于让拖滑块重写几十 KB JSON。
+- 缓存存**原文**不存解析结果：规则改了老缓存仍能读，刷新失败还能显示上次列表。
+
+### 引擎：Rhino 1.9.1，解释执行
+
+P0 实测（CI 跑 JVM 测试，仓库快照 17 个插件）：
+
+| 引擎 | 语法解析通过 |
+| --- | --- |
+| Rhino 1.7.15 / 1.8.0 | 12/17 |
+| Rhino 1.9.1 | 15/17 |
+| V8（≈上游 QuickJS） | 17/17 |
+
+永久缺口是 Apple Music / Musixmatch 的 `const` 块级遮蔽（Rhino 至今不支持）。
+国内 5 源（QQ / 酷我 / 汽水 / 酷狗 / 网易云）在 1.9.1 全部可解析。
+P0.5 实测 `assembleDebug` 通过，debug 13.9MB → 15MB（+约 1.1MB），
+D8 能打包，不引 native 库。
+
+四条硬约束：
+1. `setOptimizationLevel(-1)`：优化器生成 JVM 字节码再 defineClass，ART 跑不通。
+2. 超时抛 `Error` 不抛 `Exception`：Rhino 内部大量 `catch(Exception)` 会吞成普通脚本错误。
+3. 中断靠 `ContextFactory.observeInstructionCount` + `ThreadLocal` 截止时间，
+   因为多个插件可能同时在不同 IO 线程上跑。
+4. 沙箱两层：`initSafeStandardObjects()` + `ClassShutter` 全拒；只做一层都有绕过手法。
+
+每次调用重建 Context 与作用域，不复用编译结果：复用要么加每插件一把锁（并发搜索串行化），
+要么踩 Rhino 跨线程状态（症状是「偶尔少几行歌词」，最难查的那类）。
+而一次 search 是百毫秒级网络往返，脚本解析才几十毫秒，不值当。
+
+ES 模块插件（上游 QQ 0.6.0 起 `scriptType: module`）走去壳拼接：
+只接受相对路径静态 import、只有命名 import/export、跨文件顶层声明不重名；
+不满足就报错，**绝不硬拼** —— 硬拼的结果是「能解析但语义变了」，
+真机表现为「歌词少两行」，从现象追不回 import 语义。
+
+### 歌词载荷：绕回 YRC 文本，核心零改动
+
+插件给结构化载荷 `[行起, 行止, 内容]`，内容是字符串或 `[字起, 字止, 文字]`。
+本可直接构造 `Lyric`，但那要动 `FetchOutcome`、`LyricRepository` 两个取词分支、
+以及磁盘缓存序列化 —— 缓存存的是**文本**，结构化结果没法落盘，
+等于插件源天生没缓存。
+
+项目已有 YRC 解析器，格式恰好是这个形状。写成 YRC 文本后，
+解析 / 缓存 / 偏移 / 去重全部照旧，核心代码一行没改。
+
+⚠️ 逐字时长**不能**写「结束-起始」。YRC 解析器从行首一路累加，
+插件给的字之间有停顿，累加会把停顿吃掉、越往后越偏。
+必须用「下一个字的起点减本字起点」，停顿并进本字的持续时间。
+这条单独有往返测试钉住（真过一遍 YrcParser 比对）。
+
+### 两个排查类教训
+
+**Kotlin 块注释可嵌套。** `PluginInstaller.kt` 的 KDoc 画目录树时写了 `/lib/` 紧跟星号通配，
+拼出「斜杠+星号」，词法器当成嵌套注释开始，整份文件后半段未闭合。
+`check_kotlin.py` 当时只表现为「三个 import 都未被使用」—— 下游假象。
+已给脚本加「块注释未闭合」显式检测并跳过该文件其余检查。
+
+**Edit 工具反复把 Kotlin 文件写成 CRLF**（`app/build.gradle.kts`、`Http.kt` 各一次），
+会让 git diff 把几行新增显示成整文件重写。每次提交前都要按 HEAD 字节比对，
+不能只看 `git diff`。本机无 JDK，CI 是唯一编译验证途径；
+`check_kotlin.py` 只查文本级问题，拦不住 API 签名错误，所以 Rhino 互操作
+是先用 jar 字节码解析器（`D:/tmp_lyrico/jarpoke.py`）逐个核实签名后才写的。
+
+### 真机验证的配套
+
+feat 分支的 debug 包改用正式签名（debuggable 仍为 true），
+这样能直接覆盖手机上已装的正式版，不必先卸载丢光设置和缓存。
+`p1-build.yml` 上传 `autolyrics-debug` artifact 供真机验证。
+build.yml 本来就同时产出 debug 与 release，debug 从来不是可发布产物。
+
+### 遗留
+
+#20「不兼容插件标红禁用」未做：Apple Music / Musixmatch 这类插件装得上，
+启用后取词失败并自动回退到下一个源，不会崩溃，但设置页不会明确提示原因。

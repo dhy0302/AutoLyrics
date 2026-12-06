@@ -70,6 +70,17 @@ enum class SettingsPage(val title: String, val summary: String, @DrawableRes val
         "启用顺序与回退",
         R.drawable.ic_cat_source,
     ),
+    /**
+     * 插件：从订阅目录或本地 ZIP 安装的 JS 歌词源。
+     *
+     * 紧挨着「歌词源」放，因为这两个是同一件事的两面 ——
+     * 那边管内置源的顺序，这边管能多出哪些源。
+     */
+    PLUGINS(
+        "插件",
+        "订阅与本地安装",
+        R.drawable.ic_cat_plugin,
+    ),
     APPS(
         "监听范围",
         "不监听的应用",
@@ -107,6 +118,11 @@ fun SettingsScreen(
 ) {
     val settings by SettingsStore.settings.collectAsState()
     val ctx = LocalContext.current
+    // 插件列表要扫目录，别在每次重组时都扫一遍；插件集合变了才重扫。
+    val pluginRevision by org.eu.dinghongyu.autolyrics.plugin.PluginSources.revision.collectAsState()
+    val pluginCount = androidx.compose.runtime.remember(pluginRevision) {
+        org.eu.dinghongyu.autolyrics.plugin.PluginSources.installed(ctx.applicationContext).size
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -141,7 +157,7 @@ fun SettingsScreen(
                     if (index > 0) SettingDivider()
                     NavigationRow(
                         title = page.title,
-                        subtitle = summaryOf(page, settings, ctx),
+                        subtitle = summaryOf(page, settings, ctx, pluginCount),
                         icon = page.icon,
                         onClick = { onOpenPage(page) },
                     )
@@ -194,6 +210,7 @@ private fun summaryOf(
     page: SettingsPage,
     s: org.eu.dinghongyu.autolyrics.util.Settings,
     ctx: Context,
+    pluginCount: Int,
 ): String = when (page) {
     // v1.18.7：「通知栏歌词」功能已删，摘要里只剩桌面歌词一项。
     // 原来还要带「通知栏 开/关」，那个开关没有了。
@@ -218,7 +235,27 @@ private fun summaryOf(
         val names = s.sourceOrder
             .filter { it in s.enabledSources }
             .map { org.eu.dinghongyu.autolyrics.lyric.LyricRepository.sourceName(it) }
-        if (names.isEmpty()) "全部已禁用" else names.joinToString(" → ")
+        // 插件不在 sourceOrder 里（那是内置源的顺序），单独数一下
+        val pluginOn = s.enabledSources.count {
+            it !in org.eu.dinghongyu.autolyrics.lyric.LyricRepository.builtinIds
+        }
+        when {
+            names.isEmpty() && pluginOn == 0 -> "全部已禁用"
+            pluginOn == 0 -> names.joinToString(" → ")
+            names.isEmpty() -> "插件 $pluginOn 个"
+            else -> names.joinToString(" → ") + " → +$pluginOn 插件"
+        }
+    }
+
+    // 插件默认是关的，所以光看数量不够 —— 要把「装了但没开」和「装了并启用」
+    // 区分开，否则用户会以为装完就生效了。
+    SettingsPage.PLUGINS -> {
+        val enabledPlugins = s.enabledSources.count { it !in org.eu.dinghongyu.autolyrics.lyric.LyricRepository.builtinIds }
+        when {
+            pluginCount == 0 -> "未安装"
+            enabledPlugins == 0 -> "已装 $pluginCount 个，全部禁用"
+            else -> "已启用 $enabledPlugins / 共 $pluginCount 个"
+        }
     }
 
     SettingsPage.APPS -> if (s.blockedPackages.isEmpty()) "全部监听" else "${s.blockedPackages.size} 个已屏蔽"
@@ -266,6 +303,7 @@ private fun PageBody(page: SettingsPage, permTick: Int) {
             SettingsPage.LYRIC_PAGE -> LyricPageSettings()
             SettingsPage.OVERLAY -> OverlaySettings()
             SettingsPage.SOURCES -> SourceSettings()
+            SettingsPage.PLUGINS -> PluginPage()
             SettingsPage.APPS -> BlockedAppsPage(permTick)
             SettingsPage.ALIASES -> ArtistAliasesPage()
             SettingsPage.ENGINE -> EngineSettings()
