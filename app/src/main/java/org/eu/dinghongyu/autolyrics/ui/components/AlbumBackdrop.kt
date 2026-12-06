@@ -192,9 +192,9 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
         // 用户实测「切到后台再回来」「切歌再切回」就能恢复，正是因为那会
         // 触发一次新的取图。也就是说**不是取不到，是放弃得太早**。
         var first: Bitmap? = null
-        var waited = 0L
+        var acquireWait = 0L
         var attempt = 0
-        while (waited < COVER_ACQUIRE_WINDOW_MS) {
+        while (acquireWait < COVER_ACQUIRE_WINDOW_MS) {
             val bmp = AlbumArt.fromUri(context, uri)
             if (bmp != null) {
                 first = bmp
@@ -203,7 +203,7 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
             val step = COVER_RETRY_DELAYS_MS.getOrNull(attempt) ?: COVER_SLOW_RETRY_MS
             attempt++
             delay(step)
-            waited += step
+            acquireWait += step
         }
         if (first == null) return@LaunchedEffect
         loaded = first
