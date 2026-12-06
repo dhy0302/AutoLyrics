@@ -132,6 +132,17 @@ object PluginRuntime {
     /** 合并后的脚本体上限，挡住病态大包（安装阶段已有 5MB 限制，这里是二次防线）。 */
     private const val MAX_SOURCE_BYTES = 2L * 1024 * 1024
 
+    /** 行首是 `import`（后面跟空格 / `{` / `*` / 引号），避免误吃 `importantVar`。 */
+    private val IMPORT_HEAD = Regex("""^import(?:\s|\{|['"])""")
+
+    /** `from "路径"`；`\b` 防止匹配到 `transform` 之类的标识符尾部。 */
+    private val FROM_PATTERN = Regex("""\bfrom\s*["']([^"']+)["']""")
+
+    /** `import "路径"`：纯副作用引入，没有 from。 */
+    private val SIDE_IMPORT = Regex("""^\s*import\s*["']([^"']+)["']""")
+
+    private const val EXPORT_PREFIX = "export "
+
     /**
      * 应用 Context。
      *
@@ -230,8 +241,11 @@ object PluginRuntime {
         }
     }
 
+    private fun assemble(plugin: InstalledPlugin): String =
+        if (plugin.manifest.isEsm) assembleEsm(plugin) else assembleClassic(plugin)
+
     /**
-     * 拼出一个插件要执行的完整脚本。
+     * 传统脚本的拼装。
      *
      * 上游宿主的做法是 `includeDirs` 里每个 `.js` 按**文件名排序**、
      * 再拼入口文件，全部塞进同一个全局作用域。插件依赖这个顺序
@@ -242,7 +256,7 @@ object PluginRuntime {
      * 可能让下一段的首行被上一段吃掉（`...= f()(function(){})` 这种）。
      * 补在**同一行行尾**，因此合并前后的行号一一对应 —— 报错行号还能用。
      */
-    private fun assemble(plugin: InstalledPlugin): String {
+    private fun assembleClassic(plugin: InstalledPlugin): String {
         val dir = plugin.dir
         val parts = mutableListOf<String>()
 
@@ -257,7 +271,190 @@ object PluginRuntime {
         parts += readScript(File(dir, plugin.manifest.entry))
 
         if (parts.isEmpty()) throw PluginRuntimeException("插件没有任何脚本文件")
-        val merged = parts.joinToString("") { it.trimEnd() + ";\n" }
+        return finish(parts)
+    }
+
+    /**
+     * ES 模块的去壳拼接。
+     *
+     * ## 为什么可以这么做
+     *
+     * Rhino 没有 ES Modules 实现，`import` 在它眼里就是语法错误。
+     * 但 ESM 插件声明的是 `"scriptType": "module"` + `minHostApiVersion ≥ 5`，
+     * 而模块之间的依赖关系是**纯相对路径的静态 import**，没有动态 `import()`、
+     * 没有包名解析、没有循环依赖 —— 本质上就是「按依赖顺序把文件摊平到一个作用域」。
+     *
+     * 这正是传统插件的 `includeDirs` 拼装在做的事，只差一步去壳：
+     * 删掉 `import` 行（依赖已经按顺序拼进来了）、去掉 `export` 前缀
+     * （导出名在拼接后本来就是全局的）。
+     *
+     * ## 做不到的就拒绝，不猜
+     *
+     * 语义上无法用拼接表达的写法一律报错，而不是硬拼出一份能解析但行为
+     * 诡异的脚本 —— 后者会以「歌词少了几行」「翻译莫名错位」的形式出现，
+     * 排查成本远高于一句明确的报错。拒绝清单：
+     *  - `export default` / `import x from`（默认导入导出）
+     *  - `import * as ns`（命名空间导入）
+     *  - 非相对路径的 import（包名、URL）
+     *  - 循环 import
+     *  - 跨行书写的 `export { ... }` 列表
+     *
+     * ## 行号
+     *
+     * 删掉的 import 行用**等量空行**占位，所以单个文件内的报错行号仍然准确；
+     * 跨文件时是合并后的行号（与传统拼装的行为一致）。
+     */
+    private fun assembleEsm(plugin: InstalledPlugin): String {
+        val root = plugin.dir
+        val entry = File(root, plugin.manifest.entry)
+        if (!entry.isFile) throw PluginRuntimeException("缺少入口脚本：${plugin.manifest.entry}")
+
+        // 依赖先于依赖者，深度优先后序
+        val ordered = mutableListOf<File>()
+        val cache = HashMap<String, EsmSource>()
+        collectEsm(
+            file = entry,
+            root = root,
+            ordered = ordered,
+            cache = cache,
+            done = HashSet(),
+            stack = HashSet(),
+        )
+
+        val parts = ordered.map { file ->
+            cache[file.canonicalPath]?.text
+                ?: throw PluginRuntimeException("脚本没有读入：${file.name}")
+        }
+        return finish(parts)
+    }
+
+    /** 一段去壳后的脚本，以及它 import 了哪些相对路径。 */
+    private class EsmSource(val text: String, val deps: List<String>)
+
+    /**
+     * 深度优先收集依赖，后序写进 [ordered]（被依赖的文件排在前面）。
+     *
+     * [stack] 用来发现环：`a → b → a` 在 ESM 里靠「绑定提升 + 惰性求值」
+     * 能跑通，摊平成一个作用域后语义就变了，只能拒绝。
+     */
+    private fun collectEsm(
+        file: File,
+        root: File,
+        ordered: MutableList<File>,
+        cache: MutableMap<String, EsmSource>,
+        done: MutableSet<String>,
+        stack: MutableSet<String>,
+    ) {
+        val key = file.canonicalPath
+        if (key in done) return
+        if (!stack.add(key)) {
+            throw PluginRuntimeException("不支持循环 import：${file.name}")
+        }
+
+        val source = stripEsm(readScript(file), file.name)
+        cache[key] = source
+        source.deps.forEach { spec ->
+            collectEsm(
+                file = resolveEsmDep(file, spec, root),
+                root = root,
+                ordered = ordered,
+                cache = cache,
+                done = done,
+                stack = stack,
+            )
+        }
+
+        stack.remove(key)
+        done.add(key)
+        ordered += file
+    }
+
+    /** `./lib/x.js` 这类相对路径 → 插件目录内的真实文件。越界一律拒绝。 */
+    private fun resolveEsmDep(importer: File, spec: String, root: File): File {
+        if (!spec.startsWith("./") && !spec.startsWith("../")) {
+            throw PluginRuntimeException("只支持相对路径的 import：$spec")
+        }
+        val target = File(importer.parentFile, spec)
+        val canonical = target.canonicalPath
+        val rootCanonical = root.canonicalPath
+        val inside = canonical == rootCanonical ||
+            canonical.startsWith(rootCanonical + File.separator)
+        if (!inside) throw PluginRuntimeException("import 越出插件目录：$spec")
+        if (!target.isFile) throw PluginRuntimeException("import 的文件不存在：$spec")
+        return target
+    }
+
+    /**
+     * 去壳：删 `import`、剥 `export` 前缀。
+     *
+     * 逐行处理而不是正则整段替换，是为了让删掉的行能用空行占位 ——
+     * 行号对齐对插件作者排查问题很有用，而整段正则会悄悄改变行数。
+     */
+    private fun stripEsm(text: String, fileName: String): EsmSource {
+        val lines = text.split("\n")
+        val out = StringBuilder(text.length)
+        val deps = mutableListOf<String>()
+
+        var i = 0
+        while (i < lines.size) {
+            val raw = lines[i]
+            val trimmed = raw.trimStart()
+
+            if (IMPORT_HEAD.containsMatchIn(trimmed)) {
+                // import 可能跨行（`import {\n a,\n b\n} from "x"`），累积到出现引号为止
+                val block = StringBuilder(raw)
+                while (FROM_PATTERN.find(block) == null && SIDE_IMPORT.find(block) == null &&
+                    i + 1 < lines.size
+                ) {
+                    i++
+                    block.append('\n').append(lines[i])
+                }
+                val full = block.toString()
+
+                val side = SIDE_IMPORT.find(full)?.groupValues?.get(1)
+                if (side != null) {
+                    // import "x"; 纯副作用引入，摊平后就是「把 x 拼进来」，无额外语义
+                    deps += side
+                } else {
+                    val spec = FROM_PATTERN.find(full)?.groupValues?.get(1)
+                        ?: throw PluginRuntimeException("无法解析 import 语句（$fileName）：${full.take(80)}")
+                    val head = full.substringBefore("from").trim()
+                    if (head.contains('*')) {
+                        throw PluginRuntimeException("暂不支持 import * as（$fileName）：$spec")
+                    }
+                    if (!head.contains('{')) {
+                        throw PluginRuntimeException("暂不支持默认导入（$fileName）：$spec")
+                    }
+                    deps += spec
+                }
+                repeat(block.count { it == '\n' } + 1) { out.append('\n') }
+            } else if (trimmed.startsWith("export default")) {
+                throw PluginRuntimeException("暂不支持 export default（$fileName）")
+            } else if (trimmed.startsWith("export *")) {
+                FROM_PATTERN.find(raw)?.groupValues?.get(1)?.let { deps += it }
+                out.append('\n')
+            } else if (trimmed.startsWith("export {")) {
+                if (!trimmed.contains('}')) {
+                    throw PluginRuntimeException("暂不支持跨行 export 列表（$fileName）")
+                }
+                FROM_PATTERN.find(raw)?.groupValues?.get(1)?.let { deps += it }
+                out.append('\n')
+            } else if (trimmed.startsWith("export ")) {
+                val at = raw.indexOf("export")
+                out.append(raw, 0, at)
+                out.append(raw, at + EXPORT_PREFIX.length, raw.length)
+                out.append('\n')
+            } else {
+                out.append(raw).append('\n')
+            }
+            i++
+        }
+        return EsmSource(out.toString(), deps)
+    }
+
+    /** 拼接 + 同样的大小上限检查。 */
+    private fun finish(parts: List<String>): String {
+        val merged = parts.joinToString("") { it.trimEnd() + "\n;\n" }
         if (merged.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES) {
             throw PluginRuntimeException("插件脚本过大（上限 ${MAX_SOURCE_BYTES / 1024 / 1024} MB）")
         }

@@ -54,6 +54,15 @@ data class PluginManifest(
     val description: String,
     val apiVersion: Int,
     val minHostApiVersion: Int,
+    /**
+     * `script`（传统脚本，缺省）或 `module`（ES 模块）。
+     *
+     * 上游从 QQ 0.6.0 起引入 ESM，manifest 里写 `"scriptType": "module"`，
+     * 并且约定这种情况 `minHostApiVersion` 必须 ≥ 5。ES 模块用
+     * `import` 代替 `includeDirs`，两者的拼装方式完全不同
+     * （见 [PluginRuntime] 的去壳拼接）。
+     */
+    val scriptType: String,
     val entry: String,
     val includeDirs: List<String>,
     val capabilities: Set<String>,
@@ -64,6 +73,9 @@ data class PluginManifest(
     val locales: Map<String, String>,
     val defaultLocale: String?,
 ) {
+
+    /** 是否是 ES 模块。Rhino 本身不支持 ESM，运行时靠去壳拼接兜住。 */
+    val isEsm: Boolean get() = scriptType == "module"
 
     val canSearch: Boolean get() = CAP_SEARCH in capabilities
     val canLyrics: Boolean get() = CAP_LYRICS in capabilities
@@ -123,6 +135,16 @@ object PluginManifests {
             throw PluginFormatException("插件要求宿主 API 版本 $minHost，本应用只支持到 ${PluginManifest.HOST_API_VERSION}")
         }
 
+        val scriptType = jo.optString("scriptType", "script").trim().ifEmpty { "script" }
+        if (scriptType != "script" && scriptType != "module") {
+            throw PluginFormatException("scriptType 只能是 script 或 module：$scriptType")
+        }
+        // 上游 devkit 的同款校验：ES 模块是新宿主能力，声明周期得跟上。
+        // 这条不满足说明 manifest 自相矛盾，装进去也跑不动。
+        if (scriptType == "module" && minHost < 5) {
+            throw PluginFormatException("ES 模块插件要求 minHostApiVersion ≥ 5（当前 $minHost）")
+        }
+
         val entry = jo.optString("entry", "source.js").trim().ifEmpty { "source.js" }
         if (!entry.endsWith(".js")) throw PluginFormatException("入口文件必须是 .js：$entry")
         requireSafePath(entry, "入口文件")
@@ -170,6 +192,7 @@ object PluginManifests {
             description = jo.optString("description", ""),
             apiVersion = apiVersion,
             minHostApiVersion = minHost,
+            scriptType = scriptType,
             entry = entry,
             includeDirs = includeDirs,
             capabilities = caps,
