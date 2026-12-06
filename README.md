@@ -1,7 +1,7 @@
 # AutoLyrics — 安卓自动歌词
 
 读系统播放状态，自动抓取歌词并在桌面悬浮窗 / App 内实时逐字高亮。
-不指定播放器：任何暴露 MediaSession 的播放器（Spotify、Apple Music、YouTube Music、网易云、QQ 音乐、本地播放器等）都能用。
+不指定播放器：任何暴露 MediaSession 的播放器（Spotify、Apple Music、YouTube Music、本地播放器等）都能用。
 
 <p align="center">
   <img src="assets/logo-192.png" alt="logo" width="96">
