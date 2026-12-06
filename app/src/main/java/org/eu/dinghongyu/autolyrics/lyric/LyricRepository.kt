@@ -20,6 +20,8 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import org.eu.dinghongyu.autolyrics.lyric.source.KuwoSource
+import org.eu.dinghongyu.autolyrics.lyric.source.QQSource
 import org.eu.dinghongyu.autolyrics.lyric.source.KugouSource
 import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
 import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
@@ -75,7 +77,9 @@ data class LyricResult(
 object LyricRepository {
 
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
-    val allSources: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
+    val allSources: List<LyricSource> = listOf(
+        NeteaseSource, KugouSource, LrclibSource, KuwoSource, QQSource,
+    )
 
     /**
      * v1.13.8：八轮递降阈值，取代原先单一的 [MIN_ACCEPT_SCORE]。

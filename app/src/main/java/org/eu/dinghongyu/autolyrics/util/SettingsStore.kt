@@ -25,10 +25,13 @@ import org.json.JSONObject
 
 /** 全部用户偏好。改任何一项都会立即落盘并通知所有观察者。 */
 /**
- * v1.6.0 已下线的歌词源。读回旧配置时按此过滤，
+ * 已下线的歌词源。读回旧配置时按此过滤，
  * 避免歌词源页出现不存在的幽灵条目。
+ *
+ * v1.18.18：QQ 音乐重新接入（改用明文 LRC 路径），从名单中移除。
+ * 若将来再下线某个源，把它的 id 加回来即可。
  */
-private val REMOVED_SOURCES = setOf("qq")
+private val REMOVED_SOURCES = emptySet<String>()
 
 /**
  * v1.8.1：默认顺序从「网易云 → 酷狗 → Lrclib」改为「酷狗 → 网易云 → Lrclib」。
@@ -238,7 +241,8 @@ data class Settings(
          *
          * v1.6.0 曾移除 QQ 音乐：官方网关对匿名请求有 IP 级限流，取词稳定性不足。
          */
-        val DEFAULT_ORDER = listOf("kugou", "netease", "lrclib")
+        // v1.18.18：酷我与 QQ 追加在末尾当兜底（用户要求）。
+        val DEFAULT_ORDER = listOf("kugou", "netease", "lrclib", "kuwo", "qq")
     }
 }
 
@@ -380,8 +384,7 @@ object SettingsStore {
         return try {
             val jo = JSONObject(raw)
             val fallback = Settings()
-            // v1.6.0 移除了 QQ 音乐源。老配置里仍存着 "qq"，
-            // 必须过滤掉，否则歌词源页会出现一个已不存在的幽灵条目。
+            // 过滤已下线源的 id（见 REMOVED_SOURCES）。
             val storedOrder = jo.optJSONArray("order")?.toStringList()
                 ?.filterNot { it in REMOVED_SOURCES }
                 ?.takeIf { it.isNotEmpty() }

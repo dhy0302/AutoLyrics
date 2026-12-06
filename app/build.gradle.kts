@@ -12,8 +12,8 @@ android {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 74
-        versionName = "1.18.17"
+        versionCode = 75
+        versionName = "1.18.18"
     }
 
     compileOptions {
@@ -26,6 +26,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        // 单测在纯 JVM 跑，android.jar 里的 Log 等方法体是抛异常的桩。
+        unitTests.isReturnDefaultValues = true
     }
 
     // 发布签名：密钥库与密码均不纳入版本控制，需在本地 gradle.properties 中提供：
@@ -149,4 +154,9 @@ android {
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")
 
+    // 歌词源端到端验证：CI 是唯一能跑单测的地方（本机无 JDK）。
+    // 只加测试期依赖，不进 APK。
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

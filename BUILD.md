@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.17-build74`。
+每个版本一个独立 Release，tag 形如 `v1.18.18-build75`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.17-build74-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.17-build74-*-debug.apk` | 调试版 | 约 14.6 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.18-build75-*-release.apk` | 发布版 | 约 3.0 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.18-build75-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 74 / versionName 1.18.17
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 75 / versionName 1.18.18
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1946,3 +1946,47 @@ AndroidManifest 与 AboutPage 的引用）、debug 包用正式签名
 ### 体积
 
 release 约 4.9 → 2.9MB，debug 约 17.3 → 14.6MB，回到 v1.18.12 水平。
+
+
+## v1.18.18 build75：新增酷我与 QQ 内置源
+
+### 调研纠正了规划里的两个错误假设
+
+规划阶段以为「酷我明文 LRC 无需解密、QQ 的 QRC 解析器已存在可直接产出」。
+实测上游代码与真实接口后发现：
+- 酷我主通道 `newlyric.kuwo.cn` 是**加密的**（rid XOR+base64，响应
+  deflate+base64+XOR+GB18030）；明文只在移动端接口 `m.kuwo.cn/.../songinfoandlrc`。
+- QQ 的 `crypt=1&qrc=1` 返回的是 **3DES+zlib 加密**的 QRC，
+  上游用一整套位运算 DES 表格解密；本项目的 `QrcParser` 只是解析器，
+  并不产出 QRC，也不会解密。
+
+⇒ 结论：两个源都走**明文整行 LRC**，明确放弃逐字。
+用复杂度换逐字不划算，且接口一变就静默失效。
+
+### 两个源的实际接口（本机 Python 实测通过）
+
+- 酷我搜索：`search.kuwo.cn/r.s?all=...&pcjson=1`，取 `abslist` 的
+  `DC_TARGETID` / `MUSICRID`（只留数字）。歌词：
+  `m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=<id>`，
+  取 `data.lrclist` 的 `time`（秒）+ `lineLyric`，拼成 `[mm:ss.xx]text`。
+- QQ 搜索：`c.y.qq.com/soso/fcgi-bin/search_for_qq_cp`，可能是 JSONP
+  包装，要截取首尾大括号。歌词：`shu6.y.qq.com/cgi-bin/musicu.fcg` POST
+  `music.musichallSong.PlayLyricInfo/GetPlayLyricInfo`，
+  **关键参数 `crypt=0&qrc=0&lrc_t=1`**，`data.lyric` 是 base64，
+  解出来就是标准 LRC。
+
+### 与现有模块的集成
+
+- `LyricRepository.allSources` 注册两源，放在 Lrclib 之后（用户要求末尾兜底）。
+- `SettingsStore.DEFAULT_ORDER` 追加 `kuwo` / `qq`。
+- **`REMOVED_SOURCES` 必须清空**：里面有 v1.6.0 留下的 `"qq"`，
+  不清的话老用户升级后新默认顺序里的 qq 会被迁移逻辑过滤掉 ——
+  症状是「设置里根本没有这个源」，很难联想到几年前的移除记录。
+- 不需要新 `RawFormat`、不需要动 `FMT_*` 缓存常量：
+  两源都产出 LRC，复用 `LyricParser` 与既有缓存路径。
+
+### 验证
+
+`NewSourcesTest` 三条 JVM 单测**直接打真实公开接口**，
+走完 search → fetch → 时间轴校验。这一轮吸取插件时代的教训：
+不再满足于「JSON 能解析」，必须真取到歌词才算通过。
