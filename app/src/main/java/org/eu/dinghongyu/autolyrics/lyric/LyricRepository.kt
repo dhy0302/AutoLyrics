@@ -16,13 +16,13 @@ package org.eu.dinghongyu.autolyrics.lyric
 import android.content.Context
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
-import org.eu.dinghongyu.autolyrics.lyric.source.KugouSource
-import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
-import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import org.eu.dinghongyu.autolyrics.lyric.source.KugouSource
+import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
+import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.ChineseConverter
 import org.eu.dinghongyu.autolyrics.util.TextMatch
@@ -74,51 +74,8 @@ data class LyricResult(
  */
 object LyricRepository {
 
-    /**
-     * 内置源（v1.18.16 恢复，作为兜底）。
-     *
-     * v1.18.14 曾把它们全部下线，真机暴露出一个事实：用户此前能取到歌词，
-     * 一直是内置源在起作用，插件源排在最后从未真正成功过。
-     * 移除后「所有歌都没歌词」。现在插件仍排在前面优先尝试，
-     * 内置源兜底 —— 插件哪天能用了自然顶上，不能用也不至于没歌词。
-     */
-    private val BUILTIN_SOURCES: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
-
-    /**
-     * 用户安装并启用的插件源。
-     *
-     * 用 `@Volatile` + 整体替换而不是可变列表：读取方（[allSources]）
-     * 在后台协程里，写入方在设置变更时，整体替换能保证读到的永远是
-     * 一份完整列表，不会出现「读到一半被清空」。
-     */
-    @Volatile
-    private var pluginSources: List<LyricSource> = emptyList()
-
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
-    val allSources: List<LyricSource>
-        get() = (pluginSources + BUILTIN_SOURCES).distinctBy { it.id }
-
-    /**
-     * 内置源的 id。
-     *
-     * 设置页要区分「内置源」和「插件源」：[org.eu.dinghongyu.autolyrics.util.Settings.sourceOrder]
-     * 里可能残留已卸载插件的 id，判断一个 id 还值不值得显示需要这份名单。
-     */
-    val builtinIds: List<String> get() = BUILTIN_SOURCES.map { it.id }
-
-    /**
-     * 换掉插件源列表。传空列表即「一个插件都不启用」。
-     *
-     * 只接收**已启用**的插件：插件默认是关的，用户手动打开后才进回退链
-     * （默认开会让所有用户凭空多出若干次网络请求，而版权与合规责任
-     * 也应当由用户自己选择承担）。
-     */
-    fun setPluginSources(sources: List<LyricSource>) {
-        // 插件 id 与内置源撞车时以内置为准：否则用户装一个同名插件
-        // 就能顶掉一个已审核过的源，行为难以预料。
-        pluginSources = sources.filter { s -> BUILTIN_SOURCES.none { it.id == s.id } }
-    }
-
+    val allSources: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
 
     /**
      * v1.13.8：八轮递降阈值，取代原先单一的 [MIN_ACCEPT_SCORE]。
@@ -636,15 +593,7 @@ object LyricRepository {
      */
     private suspend fun fetchFromNetwork(track: TrackInfo, order: List<String>): LyricResult {
         val attempts = ArrayList<SourceAttempt>()
-        // 插件在前、内置源兜底。
-        // 两段各自按用户 order 排；order 里没有的（新装插件、或旧配置里被
-        // v1.18.14 清掉的内置源）补在各自段落末尾，保证它们仍会被尝试。
-        val pluginIds = pluginSources.map { it.id }.toSet()
-        val builtinIds = BUILTIN_SOURCES.map { it.id }.toSet()
-        val effectiveOrder =
-            order.filter { it in pluginIds } + pluginIds.filterNot { it in order } +
-            order.filter { it in builtinIds } + builtinIds.filterNot { it in order }
-        val sources = effectiveOrder.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
+        val sources = order.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
 
         // ---------- 阶段一：各源**并发**检索一次，候选留池 ----------
         //

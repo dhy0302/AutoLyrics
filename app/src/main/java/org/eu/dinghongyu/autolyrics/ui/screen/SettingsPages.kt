@@ -319,36 +319,17 @@ fun OverlaySettings() {
 @Composable
 fun SourceSettings() {
     val s by SettingsStore.settings.collectAsState()
-    val appCtx = LocalContext.current.applicationContext
-    val revision by org.eu.dinghongyu.autolyrics.plugin.PluginSources.revision.collectAsState()
-
-    // 插件名要单独取：LyricRepository.sourceName 只认识**已启用**的源，
-    // 而这里要显示的恰恰包括还没启用的插件。
-    val pluginNames = remember(revision) {
-        org.eu.dinghongyu.autolyrics.plugin.PluginSources.installed(appCtx)
-            .associate { it.id to it.displayName }
-    }
-    // 展示顺序 = 存储顺序里仍有效的条目 + 尚未进过存储的插件。
-    // 不过滤的话，卸载过的插件会在列表里留下一个点了没反应的幽灵行。
-    val builtinIds = remember { LyricRepository.builtinIds }
-    val order = remember(s.sourceOrder, pluginNames, builtinIds) {
-        val valid = builtinIds + pluginNames.keys
-        val kept = s.sourceOrder.filter { it in valid }
-        kept + valid.filterNot { it in kept }
-    }
-
     Column {
         GroupHeader("启用与顺序")
         HintText("从上到下依次尝试，前一个拿不到就自动回退到下一个。")
         SettingCard {
-            order.forEachIndexed { i, sourceId ->
+            s.sourceOrder.forEachIndexed { i, sourceId ->
                 if (i > 0) SettingDivider()
                 SourceRow(
-                    title = pluginNames[sourceId] ?: LyricRepository.sourceName(sourceId),
-                    isPlugin = sourceId in pluginNames,
+                    sourceId = sourceId,
                     enabled = sourceId in s.enabledSources,
                     canMoveUp = i > 0,
-                    canMoveDown = i < order.lastIndex,
+                    canMoveDown = i < s.sourceOrder.lastIndex,
                     onToggle = { on ->
                         SettingsStore.update { st ->
                             st.copy(
@@ -359,32 +340,22 @@ fun SourceSettings() {
                                 },
                             )
                         }
-                        // 启停插件必须回填回退链，否则「开了却毫无反应」
-                        if (sourceId in pluginNames) {
-                            org.eu.dinghongyu.autolyrics.plugin.PluginSources.reload(appCtx)
-                            LyricEngine.refresh()
-                        }
                     },
                     onMove = { delta ->
                         SettingsStore.update { st ->
-                            st.copy(sourceOrder = order.move(i, i + delta))
+                            st.copy(sourceOrder = st.sourceOrder.move(i, i + delta))
                         }
                     },
                 )
             }
         }
-        HintText("插件排在前面优先尝试；内置源排在后面兜底。顺序可用右侧箭头调整。")
-        if (pluginNames.isEmpty()) {
-            HintText("还没有安装插件。可以只靠内置源取词，也可以到「插件」页安装更多源。")
-        }
-        HintText("全部禁用将拿不到任何歌词。")
+        HintText("至少保留一个源，全部禁用将拿不到任何歌词。")
     }
 }
 
 @Composable
 private fun SourceRow(
-    title: String,
-    isPlugin: Boolean,
+    sourceId: String,
     enabled: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
@@ -400,16 +371,13 @@ private fun SourceRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = LyricRepository.sourceName(sourceId),
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (enabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             )
             Text(
-                text = buildString {
-                    if (isPlugin) append("插件 · ")
-                    append(if (enabled) "已启用" else "已禁用")
-                },
+                text = if (enabled) "已启用" else "已禁用",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )

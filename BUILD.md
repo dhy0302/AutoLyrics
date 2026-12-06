@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.16-build73`。
+每个版本一个独立 Release，tag 形如 `v1.18.17-build74`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.16-build73-*-release.apk` | 发布版 | 约 4.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.16-build73-*-debug.apk` | 调试版 | 约 17.3 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.17-build74-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.17-build74-*-debug.apk` | 调试版 | 约 14.6 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 73 / versionName 1.18.16
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 74 / versionName 1.18.17
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1899,3 +1899,50 @@ order 里没有的（新装插件、或 v1.18.14 迁移时被清掉的内置 id�
 旧代码用 `R.drawable.ic_launcher_foreground`（矢量图）且带 tint，
 换成 `R.mipmap.ic_launcher_app` 后必须**去掉 tint**：
 彩色 PNG 被 `onPrimaryContainer` 染色会变成单色剪影。
+
+
+## v1.18.17 build74：移除插件系统，回到内置源（用户决策）
+
+### 决定
+
+用户原话：「我不想用链接订阅了，你直接把上游的歌词源写进本地，
+不要插件了，我以后手动维护更新歌词源，就像之前添加插件前一样。」
+
+### 做法
+
+最干净的办法不是逐个删补丁，而是**整体恢复插件前的源码**：
+从 v1.18.12（45fa475）恢复 6 个被插件改动过的文件：
+`App.kt` / `LyricRepository.kt` / `SettingsStore.kt` /
+`SettingsPages.kt` / `SettingsScreen.kt` / `Http.kt`。
+这样不会留下一星半点的插件残留（开关、状态流、空列表判断都是最容易
+漏的，而漏掉的症状全是「界面上有东西但点了没反应」）。
+
+然后删除：
+- `plugin/` 包全部 13 个源文件
+- `app/src/test/` 全部 7 个插件单测
+- `assets/bundled/` 七个插件 ZIP（1.7MB）
+- `PluginPage.kt`、`ic_cat_plugin.xml`
+- `p1-build.yml`（feat 分支专用 CI）
+- gradle 里的 Rhino 依赖、junit / org.json 测试依赖、testOptions
+- proguard-rules.pro 里的 `-dontwarn java.beans.**`
+
+**保留**：用户要求换的新图标（`ic_launcher_app` 五档 mipmap、
+AndroidManifest 与 AboutPage 的引用）、debug 包用正式签名
+（真机覆盖安装不丢设置）。
+
+### 为什么整体回退而不是留着插件只是隐藏入口
+
+插件系统牵涉启动链、设置存储、回退链、签名规则、CI 五处。
+只藏 UI 的话，这些代码仍在每次启动和每次取词时运行 ——
+出问题时排查的人会先以为「插件都删了，不可能 related」。
+物理删除最省事，也最符合「就像之前添加插件前一样」。
+
+### 一个被问到的现象
+
+用户问「为什么关掉所有歌词源还能取到歌词」。
+答案：切歌先查本地缓存（命中 30 天），命中就不发网络请求。
+关源只阻止新的联网取词，不清除已缓存歌词。这是既有设计，不是 bug。
+
+### 体积
+
+release 约 4.9 → 2.9MB，debug 约 17.3 → 14.6MB，回到 v1.18.12 水平。
