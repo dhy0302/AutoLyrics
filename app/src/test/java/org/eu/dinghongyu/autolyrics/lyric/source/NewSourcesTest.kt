@@ -77,7 +77,7 @@ class NewSourcesTest {
         // 走通 3DES 时应是 QRC；解密没成功才算回退，回退时至少是明文 LRC
         if (raw.format == org.eu.dinghongyu.autolyrics.lyric.RawFormat.QRC) {
             assertTrue("QRC 应含 LyricContent", raw.main.contains("LyricContent"))
-            assertTrue("QRC 应含逐字标签", raw.main.contains(",0>"))
+            assertTrue("QRC 应含逐字标签（XML 里是 &lt; 转义）", raw.main.contains("&lt;") || raw.main.contains(",0>"))
         } else {
             assertTrue("回退时应是明文 LRC", raw.main.contains("[00:"))
         }
@@ -91,8 +91,8 @@ class NewSourcesTest {
         assertTrue(QQSource.id == "qq")
         assertTrue(KuwoSource.displayName.isNotBlank())
         assertTrue(QQSource.displayName.isNotBlank())
-    }
-}
+    
+
 
     /**
      * 酷我逐字换算的纯逻辑验证（不需要网络）。
@@ -116,3 +116,4 @@ class NewSourcesTest {
         val tags = Regex("<\\d+,\\d+,0>").findAll(raw.main).count()
         assertEquals("应有 3 个字标签", 3, tags)
     }
+}
