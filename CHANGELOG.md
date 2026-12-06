@@ -27,8 +27,8 @@
 所以缓存、偏移、逐字染色这些行为跟内置源完全一致。
 
 引擎用 Rhino 1.9.1（不引 native 库），上游从 QQ 0.6.0 起采用的 ES 模块
-（`import` / `export`）也能跑。代价是包体积增加：release 约 +0.5 MB，
-debug 约 +1.1 MB。
+（`import` / `export`）也能跑。代价是包体积增加：release 约 +0.3 MB，
+debug 约 +0.9 MB。
 
 > 部分上游插件用了当前引擎解释不了的语法（Apple Music、Musixmatch）。
 > 它们装得上，但启用后会取词失败并自动回退到下一个源，不会导致崩溃。

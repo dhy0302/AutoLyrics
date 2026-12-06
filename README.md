@@ -17,7 +17,7 @@
 | --- | --- |
 | 系统要求 | Android 8.0（API 26）+ |
 | 架构 | 通用单包，无 native 库，全平台可装 |
-| 体积 | release 约 3.4 MB / debug 约 14.2 MB（含插件引擎） |
+| 体积 | release 约 3.2 MB / debug 约 15.5 MB（含插件引擎） |
 
 首次安装需允许「安装未知来源应用」。仓库采用 GitHub Actions 自动构建：推送代码即自动编译并发布，无需本地打包。
 
@@ -441,6 +441,8 @@ RELEASE_KEY_PASSWORD=<你的密码>
 凭据齐备才配置 release 签名，缺失时会warn 并退回未签名——这是**有意设计**，防止密码被硬编码进源码。详见 [`BUILD.md`](BUILD.md)。
 
 CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 17 + Gradle 8.7 云端构建，同时产出 debug 与 release 包并发布到 Releases。
+有签名凭据时 **debug 包也用正式签名**（`debuggable` 仍为 true），可以直接覆盖安装到
+已装正式版的手机上，不必先卸载丢掉设置和缓存。
 
 ---
 
