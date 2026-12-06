@@ -27,6 +27,16 @@ package org.eu.dinghongyu.autolyrics.lyric.source
  *
  * 密钥 `!@#)(*$%123ZXC!@!@#)(NHL`（24 字节）是 QQ 公开接口的固定常量，
  * 三段子密钥按 **K3 解密 → K2 加密 → K1 解密** 的顺序应用。
+ *
+ * ## 同族实现与许可
+ *
+ * LDDC（GPL-3.0）的 `core/decryptor/tripledes.py` 是同一算法的 GPL-3.0 实现，
+ * 其注释注明可追溯到 WXRIW/QQMusicDecoder 的 C# 版本。本仓库同为 GPL-3.0，
+ * 若该实现确属这条来源链，则**本项目只能维持 GPL-3.0**，不能改为 Apache-2.0
+ * （GPL 代码无法反向以更宽松协议分发）。
+ *
+ * 另外：实测用**标准** DES 表（含多种字节序变换）解不出 `789c` 头，
+ * 说明这是私有变体 —— 不能用 `javax.crypto.DESede` 替代。
  */
 object QqQrcCodec {
 
