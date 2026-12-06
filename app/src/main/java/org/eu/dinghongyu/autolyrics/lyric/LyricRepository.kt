@@ -16,6 +16,9 @@ package org.eu.dinghongyu.autolyrics.lyric
 import android.content.Context
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
+import org.eu.dinghongyu.autolyrics.lyric.source.KugouSource
+import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
+import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
@@ -72,12 +75,14 @@ data class LyricResult(
 object LyricRepository {
 
     /**
-     * 内置源已整体下线（v1.18.14）：歌词源全部由插件提供。
+     * 内置源（v1.18.16 恢复，作为兜底）。
      *
-     * 保留这个空列表而不是删掉引用，是为了让「内置 vs 插件」这条判断链
-     * 在整个代码库里还能编译 —— 将来若恢复某个内置源，只需在这里加回去。
+     * v1.18.14 曾把它们全部下线，真机暴露出一个事实：用户此前能取到歌词，
+     * 一直是内置源在起作用，插件源排在最后从未真正成功过。
+     * 移除后「所有歌都没歌词」。现在插件仍排在前面优先尝试，
+     * 内置源兜底 —— 插件哪天能用了自然顶上，不能用也不至于没歌词。
      */
-    private val BUILTIN_SOURCES: List<LyricSource> = emptyList()
+    private val BUILTIN_SOURCES: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
 
     /**
      * 用户安装并启用的插件源。
@@ -91,7 +96,7 @@ object LyricRepository {
 
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
     val allSources: List<LyricSource>
-        get() = pluginSources
+        get() = (pluginSources + BUILTIN_SOURCES).distinctBy { it.id }
 
     /**
      * 内置源的 id。
@@ -99,7 +104,7 @@ object LyricRepository {
      * 设置页要区分「内置源」和「插件源」：[org.eu.dinghongyu.autolyrics.util.Settings.sourceOrder]
      * 里可能残留已卸载插件的 id，判断一个 id 还值不值得显示需要这份名单。
      */
-    val builtinIds: List<String> get() = emptyList()
+    val builtinIds: List<String> get() = BUILTIN_SOURCES.map { it.id }
 
     /**
      * 换掉插件源列表。传空列表即「一个插件都不启用」。
@@ -631,12 +636,14 @@ object LyricRepository {
      */
     private suspend fun fetchFromNetwork(track: TrackInfo, order: List<String>): LyricResult {
         val attempts = ArrayList<SourceAttempt>()
-        // 内置源下线后，回退链完全由插件构成。
-        // order 是用户排过的插件顺序；尚未进过存储的插件补到末尾，
-        // 否则刚装好的插件永远不会排上号。
+        // 插件在前、内置源兜底。
+        // 两段各自按用户 order 排；order 里没有的（新装插件、或旧配置里被
+        // v1.18.14 清掉的内置源）补在各自段落末尾，保证它们仍会被尝试。
         val pluginIds = pluginSources.map { it.id }.toSet()
-        val effectiveOrder = order.filter { it in pluginIds } +
-            pluginIds.filterNot { it in order }
+        val builtinIds = BUILTIN_SOURCES.map { it.id }.toSet()
+        val effectiveOrder =
+            order.filter { it in pluginIds } + pluginIds.filterNot { it in order } +
+            order.filter { it in builtinIds } + builtinIds.filterNot { it in order }
         val sources = effectiveOrder.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
 
         // ---------- 阶段一：各源**并发**检索一次，候选留池 ----------

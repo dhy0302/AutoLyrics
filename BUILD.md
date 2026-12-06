@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.15-build72`。
+每个版本一个独立 Release，tag 形如 `v1.18.16-build73`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.15-build72-*-release.apk` | 发布版 | 约 4.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.15-build72-*-debug.apk` | 调试版 | 约 17.3 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.16-build73-*-release.apk` | 发布版 | 约 4.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.16-build73-*-debug.apk` | 调试版 | 约 17.3 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 72 / versionName 1.18.15
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 73 / versionName 1.18.16
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1859,3 +1859,43 @@ release 约 3.2 → 4.9MB，debug 约 15.6 → 17.3MB。
 七个包都能过 PluginInstaller、ZIP 名与 manifest.id 一致、
 显示名不是 `@plugin.name` 占位符、单包不超过安装器上限。
 这类打包错误 debug 编译完全看不出来，必须真走一遍安装链路。
+
+
+## v1.18.16 build73：恢复内置源兜底（一次基于真机事实的回退）
+
+### 发生了什么
+
+v1.18.14 按「全面插件化」的要求把内置源全部下线。真机反馈是
+**所有歌都显示「没找到歌词」**。
+
+根因不是代码 bug，而是一个被掩盖的事实：用户此前能取到歌词，
+一直是内置源在起作用。插件排在 `sourceOrder` 末尾，从没成功命中过 ——
+CI 的单测只验证「脚本能解析、函数能调用、JSON 能往返」，
+并不验证「真能从一个真实 API 取到歌词」。所以三条 CI 全绿，
+真机一上线就暴露。
+
+### 现在的顺序
+
+插件在前、内置源兜底，两段各自按用户 order 排：
+
+```
+effectiveOrder = 插件(按order) + 内置源(按order)
+```
+
+order 里没有的（新装插件、或 v1.18.14 迁移时被清掉的内置 id）
+补在各自段落末尾 —— 否则旧配置升上来会永久漏掉内置源。
+
+设置页提示也改成「插件排在前面优先尝试；内置源排在后面兜底」。
+
+### 教训
+
+**「功能在列表里」不等于「功能实际跑通过」。**
+插件接进回退链时只验证了契约与解析，没有一条端到端的真实取词验证。
+以后再移除任何兜底路径前，必须先确认上层路径真的能独立工作 ——
+最直接的办法就是把它单独启用、关掉兜底，真机跑一次。
+
+### 关于页图标
+
+旧代码用 `R.drawable.ic_launcher_foreground`（矢量图）且带 tint，
+换成 `R.mipmap.ic_launcher_app` 后必须**去掉 tint**：
+彩色 PNG 被 `onPrimaryContainer` 染色会变成单色剪影。

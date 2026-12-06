@@ -330,9 +330,11 @@ fun SourceSettings() {
     }
     // 展示顺序 = 存储顺序里仍有效的条目 + 尚未进过存储的插件。
     // 不过滤的话，卸载过的插件会在列表里留下一个点了没反应的幽灵行。
-    val order = remember(s.sourceOrder, pluginNames) {
-        val kept = s.sourceOrder.filter { it in pluginNames }
-        kept + pluginNames.keys.filterNot { it in kept }
+    val builtinIds = remember { LyricRepository.builtinIds }
+    val order = remember(s.sourceOrder, pluginNames, builtinIds) {
+        val valid = builtinIds + pluginNames.keys
+        val kept = s.sourceOrder.filter { it in valid }
+        kept + valid.filterNot { it in kept }
     }
 
     Column {
@@ -371,10 +373,11 @@ fun SourceSettings() {
                 )
             }
         }
+        HintText("插件排在前面优先尝试；内置源排在后面兜底。顺序可用右侧箭头调整。")
         if (pluginNames.isEmpty()) {
-            HintText("还没有可用的歌词源。先到「插件」页安装并启用至少一个带有取词能力的插件。")
+            HintText("还没有安装插件。可以只靠内置源取词，也可以到「插件」页安装更多源。")
         }
-        HintText("全部禁用将拿不到任何歌词；顺序可用右侧箭头调整。")
+        HintText("全部禁用将拿不到任何歌词。")
     }
 }
 
