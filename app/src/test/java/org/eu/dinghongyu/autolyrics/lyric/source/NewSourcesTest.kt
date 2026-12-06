@@ -91,6 +91,7 @@ class NewSourcesTest {
         assertTrue(QQSource.id == "qq")
         assertTrue(KuwoSource.displayName.isNotBlank())
         assertTrue(QQSource.displayName.isNotBlank())
+    }
     
 
 
