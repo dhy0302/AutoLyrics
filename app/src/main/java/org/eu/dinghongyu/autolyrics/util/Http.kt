@@ -184,5 +184,53 @@ object Http {
             null
         }
 
+    /**
+     * POST 空 body 并拿**原始字节**。
+     *
+     * 酷我歌词接口返回的是二进制容器（响应头 + zlib 流），按文本读会毁掉数据。
+     * 取消语义与 [execute] 完全一致：`enqueue` + `invokeOnCancellation` 断连。
+     */
+    suspend fun postBytesOrNull(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): ByteArray? = try {
+        suspendCancellableCoroutine<ByteArray> { cont ->
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA_PC)
+                .post(ByteArray(0).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            val call = client.newCall(builder.build())
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isCancelled) return
+                    cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!cont.isActive) {
+                        response.close()
+                        return
+                    }
+                    val bytes = try {
+                        response.use {
+                            if (!it.isSuccessful) error("HTTP ${it.code} @ ${url}")
+                            it.body?.bytes() ?: error("empty body @ ${url}")
+                        }
+                    } catch (e: Throwable) {
+                        cont.resumeWithException(e)
+                        return
+                    }
+                    cont.resume(bytes)
+                }
+            })
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }

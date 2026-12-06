@@ -10,6 +10,7 @@ package org.eu.dinghongyu.autolyrics.lyric.source
 
 import kotlinx.coroutines.runBlocking
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -37,17 +38,26 @@ class NewSourcesTest {
 
         // 酷我移动端接口是「一个 musicId 对应一次具体录音」，多数 id 没有歌词。
         // 回退链本来就会逐个试候选，这里照同样的方式找第一个有词的。
-        var found: String? = null
+        // 酷我移动端接口是「一个 musicId 对应一次具体录音」，多数 id 没有歌词。
+        // 回退链本来就会逐个试候选，这里照同样的方式找第一个**逐字**结果。
+        var wordLevel: org.eu.dinghongyu.autolyrics.lyric.RawLyric? = null
         for (c in search.candidates) {
             val f = KuwoSource.fetch(c)
             assertFalse("酷我取词不应报失败（${c.id}）", f.failed)
-            if (f.lyric?.main?.isNotBlank() == true) {
-                found = f.lyric!!.main
+            val raw = f.lyric ?: continue
+            if (raw.main.isNotBlank()) {
+                wordLevel = raw
                 break
             }
         }
-        val lyric = found ?: throw AssertionError("酷我所有候选都没有歌词")
-        assertTrue("酷我歌词应有时间轴", lyric.contains("[00:") || lyric.contains("[01:"))
+        val raw = wordLevel ?: throw AssertionError("酷我所有候选都没有歌词")
+        assertEquals(
+            "酷我应走加密通道产出逐字",
+            org.eu.dinghongyu.autolyrics.lyric.RawFormat.KRC,
+            raw.format,
+        )
+        assertTrue("酷我逐字应含行头 [起始,时长]", raw.main.contains("["))
+        assertTrue("酷我逐字应含字标签 <起,长,0>", raw.main.contains(",0>"))
     }
 
     @Test
@@ -62,10 +72,15 @@ class NewSourcesTest {
 
         val fetched = QQSource.fetch(candidate)
         assertFalse("QQ 取词不应报失败", fetched.failed)
-        val lyric = fetched.lyric ?: throw AssertionError("QQ 取词返回空")
-        assertTrue("QQ 歌词应非空", lyric.main.isNotBlank())
-        // 明文 LRC 的时间标签形如 [00:12.34]，注意不是 "]:" 结尾
-        assertTrue("QQ 歌词应有时间轴", lyric.main.contains("[00:"))
+        val raw = fetched.lyric ?: throw AssertionError("QQ 取词返回空")
+        assertTrue("QQ 歌词应非空", raw.main.isNotBlank())
+        // 走通 3DES 时应是 QRC；解密没成功才算回退，回退时至少是明文 LRC
+        if (raw.format == org.eu.dinghongyu.autolyrics.lyric.RawFormat.QRC) {
+            assertTrue("QRC 应含 LyricContent", raw.main.contains("LyricContent"))
+            assertTrue("QRC 应含逐字标签", raw.main.contains(",0>"))
+        } else {
+            assertTrue("回退时应是明文 LRC", raw.main.contains("[00:"))
+        }
     }
 
     @Test
@@ -78,3 +93,26 @@ class NewSourcesTest {
         assertTrue(QQSource.displayName.isNotBlank())
     }
 }
+
+    /**
+     * 酷我逐字换算的纯逻辑验证（不需要网络）。
+     *
+     * `[kuwo:xxx]` 是八进制 `first=xxx/10, second=xxx%10`，
+     * 字起点 = 行起点 + |(p1+p2)/(first*2)|，时长 = |(p1-p2)/(second*2)|。
+     * 这一段一旦算错，整行字会整体错位，而界面看起来「有逐字」，
+     * 极难从现象反推 —— 所以单独立一条。
+     */
+    @Test
+    fun kuwoWordConversionIsWordLevel() {
+        val text = "[kuwo:22]\n" +
+            "[00:12.34]<0,200>一<200,200>群<400,200>人\n"
+        val raw = KuwoLyricCodec.toRawLyric(text)
+        assertEquals(
+            "应产出逐字 KRC",
+            org.eu.dinghongyu.autolyrics.lyric.RawFormat.KRC,
+            raw.format,
+        )
+        assertTrue("应有行头 [12340,时长]", raw.main.startsWith("[12340,"))
+        val tags = Regex("<\\d+,\\d+,0>").findAll(raw.main).count()
+        assertEquals("应有 3 个字标签", 3, tags)
+    }

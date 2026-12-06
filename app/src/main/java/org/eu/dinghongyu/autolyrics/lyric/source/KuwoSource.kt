@@ -102,20 +102,37 @@ object KuwoSource : LyricSource {
     }
 
     override suspend fun fetch(candidate: Candidate): FetchOutcome = withContext(Dispatchers.IO) {
+        // 先走加密通道：它带逐字时间
+        val encrypted = KuwoLyricCodec.fetchEncrypted(candidate.id)
+        if (encrypted != null && encrypted.isNotBlank()) {
+            val raw = KuwoLyricCodec.toRawLyric(encrypted)
+            if (raw.main.isNotBlank()) return@withContext FetchOutcome.of(raw)
+        }
+        // 加密通道没走通或没有可用内容 ⇒ 回退移动端明文（整行）
+        fetchPlain(candidate)
+    }
+
+    /**
+     * 移动端明文接口：`data.lrclist` 是逐行 JSON，没有逐字。
+     *
+     * 它是兜底，只有加密通道拿不到东西时才走这里 ——
+     * 例如部分歌曲在加密通道里确实没有歌词（纯音乐、无版权）。
+     */
+    private suspend fun fetchPlain(candidate: Candidate): FetchOutcome {
         val body = Http.getOrNull("$LYRIC_URL?musicId=${candidate.id}", HEADERS)
-            ?: return@withContext FetchOutcome.failed()
+            ?: return FetchOutcome.failed()
 
         val lyric = try {
             val root = JSONObject(body)
             val arr = root.optJSONObject("data")?.optJSONArray("lrclist")
-                ?: return@withContext FetchOutcome.none()
+                ?: return FetchOutcome.none()
             buildLrc(arr)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            return@withContext FetchOutcome.failed()
+            return FetchOutcome.failed()
         }
-        if (lyric.isBlank()) FetchOutcome.none() else FetchOutcome.of(RawLyric(lyric))
+        return if (lyric.isBlank()) FetchOutcome.none() else FetchOutcome.of(RawLyric(lyric))
     }
 
     /**
