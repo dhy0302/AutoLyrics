@@ -374,7 +374,6 @@ object LyricRepository {
             displayName = source.displayName,
             ok = true,
             note = "锁定来源 · 《${cand.title}》",
-            wordLevel = lyric.wordLevel,
         )
         return LyricResult(lyric, source.id, attempts)
     }
