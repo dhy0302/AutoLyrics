@@ -184,9 +184,57 @@ fun PluginPage() {
                         enabled = plugin.id in settings.enabledSources,
                         // 只有同时声明了搜索与取词，才能真的进回退链
                         usable = plugin.manifest.canSearch && plugin.manifest.canLyrics,
+                        isBundled = org.eu.dinghongyu.autolyrics.plugin.BundledPlugins.isBundled(appCtx, plugin.id),
                         onToggle = { on -> enable(plugin.id, on) },
                         onRemove = { removeTarget = plugin },
                     )
+                }
+            }
+        }
+
+        val restorable = remember(revision) {
+            org.eu.dinghongyu.autolyrics.plugin.BundledPlugins.assetIds(appCtx)
+                .filter { org.eu.dinghongyu.autolyrics.plugin.BundledPlugins.isRemoved(appCtx, it) }
+        }
+        if (restorable.isNotEmpty()) {
+            GroupHeader("可恢复的内置插件")
+            ExplainBlock("这些插件随应用自带，之前被你卸载过。恢复后会重新装回并启用。")
+            SettingCard {
+                restorable.forEachIndexed { index, id ->
+                    if (index > 0) SettingDivider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = id.removePrefix("com.").removeSuffix(".source"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DialogAction("恢复", primary = false) {
+                            scope.launch {
+                                busy = true
+                                val restored = withContext(Dispatchers.IO) {
+                                    org.eu.dinghongyu.autolyrics.plugin.BundledPlugins.restore(appCtx, id)
+                                }
+                                busy = false
+                                if (restored != null) {
+                                    SettingsStore.update { st ->
+                                        st.copy(
+                                            enabledSources = st.enabledSources + id,
+                                            sourceOrder = listOf(id) + st.sourceOrder.filterNot { it == id },
+                                        )
+                                    }
+                                    settle()
+                                    notice = "已恢复 ${restored.displayName}"
+                                } else {
+                                    notice = "恢复失败：$id"
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -317,6 +365,8 @@ fun PluginPage() {
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             PluginRegistry.remove(PluginSources.root(appCtx), target.id)
+                            // 内置插件卸载后必须留下标记，否则下次启动会原样装回来。
+                            org.eu.dinghongyu.autolyrics.plugin.BundledPlugins.markRemoved(appCtx, target.id)
                         }
                         SettingsStore.update { st ->
                             st.copy(enabledSources = st.enabledSources - target.id)
@@ -408,6 +458,7 @@ private fun PluginRow(
     plugin: InstalledPlugin,
     enabled: Boolean,
     usable: Boolean,
+    isBundled: Boolean,
     onToggle: (Boolean) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -436,6 +487,10 @@ private fun PluginRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 )
+                if (isBundled) {
+                    Spacer(Modifier.width(6.dp))
+                    TinyTag("内置")
+                }
                 if (m.isEsm) {
                     Spacer(Modifier.width(6.dp))
                     TinyTag("ES 模块")

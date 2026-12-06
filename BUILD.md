@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.14-build71`。
+每个版本一个独立 Release，tag 形如 `v1.18.15-build72`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.14-build71-*-release.apk` | 发布版 | 约 3.2 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.14-build71-*-debug.apk` | 调试版 | 约 15.5 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.15-build72-*-release.apk` | 发布版 | 约 4.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.15-build72-*-debug.apk` | 调试版 | 约 17.3 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 71 / versionName 1.18.14
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 72 / versionName 1.18.15
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1811,3 +1811,51 @@ build.yml 本来就同时产出 debug 与 release，debug 从来不是可发布�
 
 #20「不兼容插件标红禁用」未做：Apple Music / Musixmatch 这类插件装得上，
 启用后取词失败并自动回退到下一个源，不会崩溃，但设置页不会明确提示原因。
+
+
+## v1.18.15 build72：常用歌词源随包分发
+
+本节记这次把七个插件搬进 assets 的取舍。
+
+### 为什么内置
+
+插件原本只能从 GitHub Releases 下载，而国内网络下 Releases 经常连不上 ——
+用户装了 App 却一个歌词源都没有。把常用源放进 assets，
+首次启动直接装进 `filesDir/plugins`，之后它们就是**普通插件**，
+走同一套启停、卸载、订阅更新逻辑，不是特殊的内置路径。
+
+### 三条硬约束
+
+1. **ZIP 文件名必须等于 manifest.id**。
+   `BundledPlugins` 靠文件名判断「用户有没有卸载过这个内置插件」，
+   文件名和 id 对不上，卸载标记就会写到错误的 id 上 ——
+   症状是「卸载后重启又回来了」。单测里逐包校验了这一点。
+
+2. **已装插件一律不动**。
+   只要目录里有同 id 的插件，不管它来自订阅更新还是手动安装，
+   都不用包里的旧版本覆盖 —— 否则用户升级过的版本会被静默降级。
+
+3. **卸载必须留标记**。
+   `markRemoved(id)` 写进独立 SharedPreferences。
+   没有这一步，卸载 → 重启 → 又装回来，用户会以为卸载功能是坏的。
+   页面底部提供「可恢复的内置插件」入口，清标记并重装。
+
+### 默认启用的变化
+
+此前插件一律默认关闭（用户 2026-10 拍板）。但这次用户同时要求
+「移除内置源、全面用插件源」又要求「内置防断网」——
+若内置插件仍默认关闭，新用户装完 App 一首歌都取不到。
+所以**只有本次新装的内置插件**默认加入 `enabledSources`，
+已存在的插件（可能是用户主动关掉的）一律不擅自打开。
+
+### 包体
+
+七个 ZIP 合计 1,765,235 字节（1.7MB），本身已压缩，放进 APK 几乎不能再压。
+release 约 3.2 → 4.9MB，debug 约 15.6 → 17.3MB。
+
+### 验证
+
+`BundledPluginsTest` 三条 JVM 单测（不需要设备）：
+七个包都能过 PluginInstaller、ZIP 名与 manifest.id 一致、
+显示名不是 `@plugin.name` 占位符、单包不超过安装器上限。
+这类打包错误 debug 编译完全看不出来，必须真走一遍安装链路。

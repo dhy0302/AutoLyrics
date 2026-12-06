@@ -25,6 +25,7 @@ import org.eu.dinghongyu.autolyrics.media.MediaNotificationListener
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.plugin.PluginRuntime
+import org.eu.dinghongyu.autolyrics.plugin.BundledPlugins
 import org.eu.dinghongyu.autolyrics.plugin.PluginSources
 import org.eu.dinghongyu.autolyrics.plugin.SubscriptionStore
 import org.eu.dinghongyu.autolyrics.util.AppScope
@@ -43,6 +44,16 @@ class App : Application() {
         // 订阅列表：读一次磁盘，之后靠 StateFlow 通知。与 SettingsStore 分开存，
         // 避免目录缓存跟着「拖滑块」被反复全量序列化。
         SubscriptionStore.init(this)
+        // 内置插件随包分发：首次启动装进插件目录，并默认启用。
+        // 必须在 SettingsStore.init 之后（要写启用集合）、
+        // PluginSources.reload 之前（要让它们进回退链）。
+        // 断网用户也能直接拿到歌词源，不必先去 GitHub 下载。
+        val bundledInstalled = BundledPlugins.installAll(this)
+        if (bundledInstalled.isNotEmpty()) {
+            SettingsStore.updateNow { st ->
+                st.copy(enabledSources = st.enabledSources + bundledInstalled)
+            }
+        }
         // 已启用插件并进回退链。必须在 SettingsStore.init 之后 —— 要读启用集合。
         PluginSources.reload(this)
         // v1.18.5：这两处从 `AppScope.main` 改为 `AppScope.io`。
