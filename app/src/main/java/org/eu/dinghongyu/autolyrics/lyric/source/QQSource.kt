@@ -15,6 +15,7 @@ import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.Candidate
 import org.eu.dinghongyu.autolyrics.lyric.FetchOutcome
 import org.eu.dinghongyu.autolyrics.lyric.LyricSource
+import org.eu.dinghongyu.autolyrics.lyric.RawFormat
 import org.eu.dinghongyu.autolyrics.lyric.RawLyric
 import org.eu.dinghongyu.autolyrics.lyric.SearchOutcome
 import org.eu.dinghongyu.autolyrics.util.Http
@@ -22,17 +23,16 @@ import org.json.JSONObject
 import java.util.Base64
 
 /**
- * QQ 音乐（内置源，v1.18.18 新增）。
+ * QQ 音乐（内置源，v1.18.18 新增；v1.18.19 起支持逐字）。
  *
- * ## 为什么不照搬上游插件的 QRC 解密
+ * ## 两条通道
  *
- * 上游脚本走 `crypt=1&qrc=1`，拿到的是 3DES + zlib 加密的 QRC，
- * 解密要移植一整套位运算 DES 表格。本项目**不做这件事**：
- * 那是以高复杂度换逐字歌词，而接口一变就会静默失效。
- *
- * 实测公开网关在 `crypt=0&qrc=0` 下返回 **base64 的明文 LRC**，
- * 解码后是标准 `[mm:ss.xx]text`，直接喂给既有 `LyricParser`。
- * 所以本源产出整行歌词（不逐字），定位为兜底源。
+ * 1. **逐字（首选）**：`crypt=1&qrc=1` 返回 3DES+zlib 加密的 QRC。
+ *    解密由 [QqQrcCodec] 完成（忠实移植上游位运算 DES —— 不能用 Java 的
+ *    `DESede`，因为上游 SBOX 有一格与标准 DES 不同，标准库解出来是乱码）。
+ *    解出的 QRC XML 直接交给既有 `QrcParser`，**不新增格式解析**。
+ * 2. **整行（回退）**：`crypt=0&qrc=0` 返回 base64 明文 LRC。
+ *    逐字通道没走通时用它，至少保证「有歌词」。
  *
  * ## 风控
  *
@@ -51,6 +51,10 @@ object QQSource : LyricSource {
     private val HEADERS = mapOf("Referer" to "https://y.qq.com/")
 
     private const val MAX_RESULTS = 10
+
+    private val LYRIC_CONTENT = Regex("LyricContent\\s*=\\s*\"([^\"]*)\"")
+    private val QRC_LINE = Regex("""^\[(\d+),(\d+)](.*)$""")
+    private val WORD_TAG = Regex("""<[^>]*>""")
 
     override suspend fun search(track: TrackInfo): SearchOutcome = withContext(Dispatchers.IO) {
         val keyword = listOf(track.title.trim(), track.artist.trim())
@@ -97,8 +101,71 @@ object QQSource : LyricSource {
     }
 
     override suspend fun fetch(candidate: Candidate): FetchOutcome = withContext(Dispatchers.IO) {
+        // 先走逐字通道：crypt=1&qrc=1 返回 3DES+zlib 的 QRC
+        val qrc = fetchQrc(candidate)
+        if (qrc != null) return@withContext qrc
+
+        // 逐字拿不到再退明文 LRC（crypt=0&qrc=0 → base64 LRC）
+        fetchPlain(candidate)
+    }
+
+    /** QRC 逐字通道。返回 null 表示这条通道没走通，应继续回退。 */
+    private suspend fun fetchQrc(candidate: Candidate): FetchOutcome? {
+        val body = Http.postJsonOrNull(
+            LYRIC_URL,
+            buildPayload(candidate, crypt = 1, qrc = 1),
+            HEADERS,
+        ) ?: return null
+
+        val data = runCatching {
+            JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
+        }.getOrNull() ?: return null
+
+        val hex = data.optString("lyric")
+        if (hex.isBlank()) return null
+
+        // 解密失败 ⇒ 这条通道不可用，交给明文回退；不要误报「没歌词」
+        val xml = QqQrcCodec.decryptHex(hex) ?: return null
+        if (!xml.contains("LyricContent")) return null
+
+        val translation = data.optString("trans").takeIf { it.isNotBlank() }
+            ?.let { QqQrcCodec.decryptHex(it) }
+            ?.let { qrcToLrc(it) }
+
+        return FetchOutcome.of(
+            RawLyric(
+                main = xml,
+                translation = translation,
+                format = RawFormat.QRC,
+            ),
+        )
+    }
+
+    /** 明文 LRC 回退通道。 */
+    private suspend fun fetchPlain(candidate: Candidate): FetchOutcome {
+        val body = Http.postJsonOrNull(
+            LYRIC_URL,
+            buildPayload(candidate, crypt = 0, qrc = 0),
+            HEADERS,
+        ) ?: return FetchOutcome.failed()
+
+        val lyric = try {
+            val data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
+                ?: return FetchOutcome.none()
+            val encoded = data.optString("lyric")
+            if (encoded.isBlank()) return FetchOutcome.none()
+            String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return FetchOutcome.failed()
+        }
+        return if (lyric.isBlank()) FetchOutcome.none() else FetchOutcome.of(RawLyric(lyric))
+    }
+
+    private fun buildPayload(candidate: Candidate, crypt: Int, qrc: Int): String {
         val intervalSec = (candidate.durationMs / 1000).coerceAtLeast(0L)
-        val payload = JSONObject().apply {
+        return JSONObject().apply {
             put("comm", JSONObject().apply {
                 put("ct", "19")
                 put("cv", "1873")
@@ -112,14 +179,13 @@ object QQSource : LyricSource {
                     put("songName", b64(candidate.title))
                     put("albumName", b64(candidate.album))
                     put("singerName", b64(candidate.artist))
-                    // 明文 LRC：这是不引入 3DES 的关键
-                    put("crypt", 0)
-                    put("qrc", 0)
-                    put("trans", 0)
+                    put("crypt", crypt)
+                    put("qrc", qrc)
+                    put("trans", 1)
                     put("roma", 0)
                     put("cv", 2111)
                     put("ct", 19)
-                    put("lrc_t", 1)
+                    put("lrc_t", if (crypt == 0) 1 else 0)
                     put("qrc_t", 0)
                     put("roma_t", 0)
                     put("trans_t", 0)
@@ -128,24 +194,41 @@ object QQSource : LyricSource {
                 })
             })
         }.toString()
+    }
 
-        val body = Http.postJsonOrNull(LYRIC_URL, payload, HEADERS)
-            ?: return@withContext FetchOutcome.failed()
-
-        val lyric = try {
-            val root = JSONObject(body)
-            val data = root.optJSONObject("req_0")?.optJSONObject("data")
-                ?: return@withContext FetchOutcome.none()
-            val encoded = data.optString("lyric")
-            if (encoded.isBlank()) return@withContext FetchOutcome.none()
-            String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // 若上游哪天改回只给加密 QRC，这里会解码失败 —— 报「没查成」而不是「没歌词」
-            return@withContext FetchOutcome.failed()
+    /**
+     * QRC 译文 → LRC 译文。
+     *
+     * 译文体和原文同构（`[行起,行长]<字起,字长,0>字`），
+     * 而翻译索引只认 `[mm:ss.xx]文本`，所以这里取每行的纯文本重排一次。
+     */
+    private fun qrcToLrc(xml: String): String? {
+        val content = LYRIC_CONTENT.find(xml)?.groupValues?.get(1) ?: xml
+        val text = content
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+            .replace("\\n", "\n")
+        val sb = StringBuilder()
+        text.replace("\r\n", "\n").lines().forEach { line ->
+            val m = QRC_LINE.find(line.trim()) ?: return@forEach
+            val start = m.groupValues[1].toLongOrNull() ?: return@forEach
+            val plain = m.groupValues[3].replace(WORD_TAG, "").trim()
+            if (plain.isEmpty()) return@forEach
+            sb.append('[').append(fmt(start)).append(']').append(plain).append('\n')
         }
-        if (lyric.isBlank()) FetchOutcome.none() else FetchOutcome.of(RawLyric(lyric))
+        return sb.toString().ifBlank { null }
+    }
+
+    private fun fmt(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val m = safe / 60_000
+        val s = (safe % 60_000) / 1000
+        val c = (safe % 1000) / 10
+        return buildString {
+            append(m.toString().padStart(2, '0')).append(':')
+            append(s.toString().padStart(2, '0')).append('.')
+            append(c.toString().padStart(2, '0'))
+        }
     }
 
     /** 搜索接口有时套 `callback(...)`，有时直接是 JSON。 */

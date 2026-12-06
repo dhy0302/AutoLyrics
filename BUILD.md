@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.18-build75`。
+每个版本一个独立 Release，tag 形如 `v1.18.19-build76`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.18-build75-*-release.apk` | 发布版 | 约 3.0 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.18-build75-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.19-build76-*-release.apk` | 发布版 | 约 3.1 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.19-build76-*-debug.apk` | 调试版 | 约 14.8 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 75 / versionName 1.18.18
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 76 / versionName 1.18.19
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -1990,3 +1990,48 @@ release 约 4.9 → 2.9MB，debug 约 17.3 → 14.6MB，回到 v1.18.12 水平�
 `NewSourcesTest` 三条 JVM 单测**直接打真实公开接口**，
 走完 search → fetch → 时间轴校验。这一轮吸取插件时代的教训：
 不再满足于「JSON 能解析」，必须真取到歌词才算通过。
+
+
+## v1.18.19 build76：酷我 / QQ 改为逐字
+
+### 两条加密通道的实情
+
+- **酷我**：`newlyric.kuwo.cn/newlyric.lrc`，参数是 `rid` 明文按 "yeelion"
+  XOR 后 base64；响应是「`tp=content` 头 + CRLFCRLF + zlib」，
+  解压后是 base64 文本，再解码、再 XOR、最后 GB18030。
+  逐字格式 `[mm:ss.mmm]<p1,p2>字`，`<p1,p2>` 要按 `[kuwo:xxx]`（八进制）
+  换算：`first=xxx/10, second=xxx%10`，起点 `p1+p2/(first*2)`，
+  时长 `p1-p2/(second*2)`（都取绝对值）。
+- **QQ**：`crypt=1&qrc=1` 返回 hex，**3DES + zlib**，解出 QRC XML。
+
+### ⚠️ 为什么不能直接用 Java 的 DESede
+
+QRC 的 3DES 用的是上游自定义实现，其第 2 个 S 盒里有一格与标准 DES 不同
+（`[3,13,4,7,15,2,8,15,...]` 的第 23 项是 15，标准 DES 是 14）。
+本机实测：用标准 DES 表格解出来的数据**没有 `789c` 头**，zlib 直接
+`incorrect header check`。所以 Kotlin 里是**忠实移植**上游的位运算实现
+（`QqQrcCodec`），包括它那套「4 字节一组、组内倒序、字节内 MSB 在前」的
+取位方式 —— 这段看着啰嗦，但那是唯一能与真实接口对上的写法。
+
+移植前先用 Python 复刻同一套位运算验证过：解出 `789c` 开头、zlib 成功、
+得到 `<QrcInfos>` XML。确认算法无误后才写 Kotlin。
+
+### 接口与格式
+
+- 酷我加密通道失败（返回非 `tp=content`、解压失败等）⇒ 回退移动端明文整行。
+- QQ 解密失败 ⇒ 回退 `crypt=0` 的 base64 明文 LRC。
+- 两者都不新增 `RawFormat`：酷我产出 **KRC 文本**（`KrcParser` 解析），
+  QQ 产出 **QRC XML**（`QrcParser` 已有 `LyricContent` 解包），
+  缓存、偏移、逐字染色全部复用。
+- 酷我逐字写入 KRC 时，字的起始必须是**相对行首**毫秒 —— `KrcParser`
+  会做 `行首 + 起始`，写绝对值会让整行字错位。
+
+### 一个自查脚本的坑（再次踩到）
+
+`QQSource` 里的 `LYRIC_CONTENT` 一开始写成 raw string
+`"""LyricContent\s*=\s*"([^"]*)""""`（内容里含引号）。
+自查脚本的注释剥离器无法正确配对，把文件后半段整段吞掉，
+于是报出 4 个「未使用 import」的假结论 —— 与项目记录过的
+「块注释未闭合导致所有 import 都未使用」是同一类下游假象。
+改成普通转义字符串 `"LyricContent\\s*=\\s*\"([^\"]*)\""` 后恢复正常。
+⇒ **Kotlin 里不要用含 `"""` 的 raw string**，尤其正则。
