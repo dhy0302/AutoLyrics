@@ -326,14 +326,12 @@ fun SourceSettings() {
     // 而这里要显示的恰恰包括还没启用的插件。
     val pluginNames = remember(revision) {
         org.eu.dinghongyu.autolyrics.plugin.PluginSources.installed(appCtx)
-            .associate { it.id to it.manifest.name }
+            .associate { it.id to it.displayName }
     }
-    val builtinIds = remember { LyricRepository.builtinIds }
-
     // 展示顺序 = 存储顺序里仍有效的条目 + 尚未进过存储的插件。
     // 不过滤的话，卸载过的插件会在列表里留下一个点了没反应的幽灵行。
     val order = remember(s.sourceOrder, pluginNames) {
-        val kept = s.sourceOrder.filter { it in builtinIds || it in pluginNames }
+        val kept = s.sourceOrder.filter { it in pluginNames }
         kept + pluginNames.keys.filterNot { it in kept }
     }
 
@@ -373,10 +371,10 @@ fun SourceSettings() {
                 )
             }
         }
-        if (pluginNames.isNotEmpty()) {
-            HintText("排在前面的是内置源，插件排在后面 —— 想让它优先，用右侧箭头往上移。")
+        if (pluginNames.isEmpty()) {
+            HintText("还没有可用的歌词源。先到「插件」页安装并启用至少一个带有取词能力的插件。")
         }
-        HintText("至少保留一个源，全部禁用将拿不到任何歌词。")
+        HintText("全部禁用将拿不到任何歌词；顺序可用右侧箭头调整。")
     }
 }
 

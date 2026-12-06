@@ -28,7 +28,9 @@ import org.json.JSONObject
  * v1.6.0 已下线的歌词源。读回旧配置时按此过滤，
  * 避免歌词源页出现不存在的幽灵条目。
  */
-private val REMOVED_SOURCES = setOf("qq")
+// v1.18.14 起内置源整体下线。老配置里存着这几个 id，迁移时清掉，
+// 否则歌词源页会出现三行点了没反应的幽灵条目。
+private val REMOVED_SOURCES = setOf("qq", "kugou", "netease", "lrclib")
 
 /**
  * v1.8.1：默认顺序从「网易云 → 酷狗 → Lrclib」改为「酷狗 → 网易云 → Lrclib」。
@@ -238,7 +240,7 @@ data class Settings(
          *
          * v1.6.0 曾移除 QQ 音乐：官方网关对匿名请求有 IP 级限流，取词稳定性不足。
          */
-        val DEFAULT_ORDER = listOf("kugou", "netease", "lrclib")
+        val DEFAULT_ORDER = emptyList<String>()
     }
 }
 

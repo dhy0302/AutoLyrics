@@ -182,6 +182,8 @@ object PluginManifests {
         val locales = i18n?.optJSONObject("resources")?.let { res ->
             res.keys().asSequence().associateWith { res.optString(it) }
         } ?: emptyMap()
+        // 这些路径将来会拼到插件目录上去读文件，和 entry/icon 一样必须校验。
+        locales.values.forEach { requireSafePath(it, "本地化资源") }
 
         return PluginManifest(
             id = id,
@@ -235,5 +237,9 @@ data class InstalledPlugin(
     val dir: java.io.File,
 ) {
     val id: String get() = manifest.id
-    val displayName: String get() = manifest.name
+    /**
+     * 给用户看的名字。manifest 里的 `name` 可能是 `@plugin.name` 占位符，
+     * 真名在 locales 里 —— 直接显示 manifest.name 会让一批插件全叫同一个名字。
+     */
+    val displayName: String get() = I18n.resolveRef(this, manifest.name)
 }

@@ -517,7 +517,7 @@ jobs:
             ${{ steps.artifact.outputs.signed == '1' && '| 包 | 用途 | 覆盖安装 |' || '| 包 | 用途 | 覆盖安装 |' }}
             ${{ steps.artifact.outputs.signed == '1' && '| --- | --- | --- |' || '| --- | --- | --- |' }}
             ${{ steps.artifact.outputs.signed == '1' && '| `*-release.apk` | **日常使用推荐** | ✅ 可直接升级 |' || '' }}
-            ${{ steps.artifact.outputs.signed == '1' && '| `*-debug.apk` | 排查问题用，含调试符号 | ❌ 与正式版签名不同 |' || '' }}
+            ${{ steps.artifact.outputs.signed == '1' && '| `*-debug.apk` | 排查问题用，含调试符号 | ✅ 与正式版同签名，可直接覆盖 |' || '' }}
 
             ${{ steps.artifact.outputs.signed != '1' && '>⚠️ 当前仅提供 **debug 调试签名**包。与线上正式版签名不同，**覆盖安装前需先卸载旧版**（会清除本地设置）。' || '> 两个包功能完全一致，日常使用请选 `release` 包。' }}
 

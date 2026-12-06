@@ -20,9 +20,6 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
-import org.eu.dinghongyu.autolyrics.lyric.source.KugouSource
-import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
-import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.ChineseConverter
 import org.eu.dinghongyu.autolyrics.util.TextMatch
@@ -74,8 +71,13 @@ data class LyricResult(
  */
 object LyricRepository {
 
-    /** 编译期就存在的三个源。 */
-    private val BUILTIN_SOURCES: List<LyricSource> = listOf(NeteaseSource, KugouSource, LrclibSource)
+    /**
+     * 内置源已整体下线（v1.18.14）：歌词源全部由插件提供。
+     *
+     * 保留这个空列表而不是删掉引用，是为了让「内置 vs 插件」这条判断链
+     * 在整个代码库里还能编译 —— 将来若恢复某个内置源，只需在这里加回去。
+     */
+    private val BUILTIN_SOURCES: List<LyricSource> = emptyList()
 
     /**
      * 用户安装并启用的插件源。
@@ -89,7 +91,7 @@ object LyricRepository {
 
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
     val allSources: List<LyricSource>
-        get() = if (pluginSources.isEmpty()) BUILTIN_SOURCES else BUILTIN_SOURCES + pluginSources
+        get() = pluginSources
 
     /**
      * 内置源的 id。
@@ -97,7 +99,7 @@ object LyricRepository {
      * 设置页要区分「内置源」和「插件源」：[org.eu.dinghongyu.autolyrics.util.Settings.sourceOrder]
      * 里可能残留已卸载插件的 id，判断一个 id 还值不值得显示需要这份名单。
      */
-    val builtinIds: List<String> get() = BUILTIN_SOURCES.map { it.id }
+    val builtinIds: List<String> get() = emptyList()
 
     /**
      * 换掉插件源列表。传空列表即「一个插件都不启用」。
@@ -629,14 +631,12 @@ object LyricRepository {
      */
     private suspend fun fetchFromNetwork(track: TrackInfo, order: List<String>): LyricResult {
         val attempts = ArrayList<SourceAttempt>()
-        // 插件源追加在末尾：`sourceOrder` 是用户排过的内置源顺序，
-        // 插件 id 从来没进去过（设置页还没做完），不补这一步
-        // 它们永远排不上号 —— 「装了插件却毫无反应」就是漏了这里。
-        val effectiveOrder = if (pluginSources.isEmpty()) {
-            order
-        } else {
-            order + pluginSources.map { it.id }.filter { it !in order }
-        }
+        // 内置源下线后，回退链完全由插件构成。
+        // order 是用户排过的插件顺序；尚未进过存储的插件补到末尾，
+        // 否则刚装好的插件永远不会排上号。
+        val pluginIds = pluginSources.map { it.id }.toSet()
+        val effectiveOrder = order.filter { it in pluginIds } +
+            pluginIds.filterNot { it in order }
         val sources = effectiveOrder.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
 
         // ---------- 阶段一：各源**并发**检索一次，候选留池 ----------
