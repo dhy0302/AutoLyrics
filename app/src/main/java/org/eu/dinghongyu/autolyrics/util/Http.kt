@@ -144,32 +144,6 @@ object Http {
         }
 
     /**
-     * POST `application/x-www-form-urlencoded` 表单，返回 body；失败返回 null。
-     */
-    suspend fun postFormOrNull(
-        url: String,
-        form: String,
-        cookie: String = "",
-    ): String? = try {
-        withContext(Dispatchers.IO) {
-            val builder = Request.Builder()
-                .url(url)
-                .header("User-Agent", UA_PC)
-                .header("Referer", "https://music.163.com/")
-                .header("Origin", "https://music.163.com")
-                .header("Accept", "application/json, text/plain, */*")
-                .post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
-            if (cookie.isNotBlank()) builder.header("Cookie", cookie)
-            execute(builder.build())
-        }
-    } catch (e: CancellationException) {
-        // 同 postJsonOrNull：取消不放行
-        throw e
-    } catch (_: Throwable) {
-        null
-    }
-
-    /**
      * 「查不到」是正常的业务分支（可能接口风控、地域限制、单曲无词），
      * 不希望它打断多源回退链，所以这里统一吞掉异常返回 null。
      *

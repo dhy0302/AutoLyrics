@@ -74,9 +74,7 @@ data class Lyric(
     val instrumental: Boolean = false,
     /** 无时间轴的纯文本歌词 */
     val plainText: String? = null,
-) {
-    fun hasTimings(): Boolean = lines.isNotEmpty()
-}
+)
 
 /**
  * 进度刷新精度档位。

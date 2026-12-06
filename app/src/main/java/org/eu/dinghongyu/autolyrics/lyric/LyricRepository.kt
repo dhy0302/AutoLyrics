@@ -758,7 +758,6 @@ object LyricRepository {
                     displayName = source.displayName,
                     ok = true,
                     note = "$kind · 第$roundNo 轮(≥%.2f)命中《${cand.title}》得分 %.2f".format(threshold, sc),
-                    wordLevel = lyric.wordLevel,
                 )
                 return LyricResult(lyric, source.id, attempts)
             }

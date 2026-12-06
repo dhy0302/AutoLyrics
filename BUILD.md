@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.1-build79`。
+每个版本一个独立 Release，tag 形如 `v1.19.2-build80`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.1-build79-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.1-build79-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.2-build80-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.2-build80-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 79 / versionName 1.19.1
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 80 / versionName 1.19.2
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -377,20 +377,29 @@ v1.5.0 只带了 `remoteplace`、**漏了 `search_id`**，所以稳定 2001 —�
 - 取词通道实测**很稳**：`crypt=0` 返回明文 base64 LRC + `trans` + `roma`，
   4 首测试 3 首成功、不存在的曲子正确返回 `24001`。
 
-### 4. 逐字能力现状（如实记录，未做夸大）
-- **QQ 逐字**：`crypt=1` 的加密 QRC 用的是 QQ **自定义 S-box 的 3DES 变体**，
-  标准 3DES 解出乱码（已实测确认）。逆向成本过高，本版不做，逐字退回整行 LRC。
-- **网易云逐字**：匿名时 `yrc` 字段为 null，逐字实际依赖登录 Cookie。
-- 逐字目前主要由**酷狗 KRC** 承担（`KugouSource` 匿名可用）。
+### 4. 逐字能力现状（v1.19.2 更新；原文记录的是 v1.5.1 的结论，已全部推翻）
 
-### 5. 设置页登录区调整（回答用户「cookie 登录还需要保留吗」）
+> 保留本节是为了记住「当初为什么放弃」。现行实现如下，
+> 技术细节见本文件末尾 v1.18.19 / v1.18.20 两节。
 
-实测结论：**QQ 带真实 uin 的 Cookie 同样搜不到**（返回空列表），即 Cookie 不是搜索的前置条件。
-因此：
-- QQ 卡片从「未登录 / 已填入 Cookie」改为「**无需登录**」，输入框折叠进
-  「仍然要填？」二级入口，并加「清除」按钮，文案如实说明实测结论。
-- 网易云扫码登录**保留**：登录能解锁灰度/需授权曲目，覆盖率更高，
-  但文案从「未登录（会拿不到逐字）」改为「**未登录（可用）**」，不再暗示是必需。
+- **QQ 逐字**：✅ 已支持。`crypt=1&qrc=1` 的 QRC 确实用**自定义 S-box 的 3DES 变体**，
+  标准 `DESede` 解出是乱码（无 `789c` 头）；现由 `QqQrcCodec` 忠实移植上游位运算实现解开。
+- **网易云逐字**：✅ 已支持。`yrc` 的正文行是 QRC 风格 `[行起,时长](字起,字长,0)字`，
+  交给 `QrcParser`；元信息行用 `tx` 字段，`YrcParser` 已兼容 `tx`/`c`。
+- **酷我逐字**：✅ 已支持。`newlyric.kuwo.cn` 加密通道（XOR + zlib + GB18030），
+  逐字按 `[kuwo:xxx]` 八进制比例换算。
+- **酷狗逐字**：✅ 一直支持（KRC）。
+- **Lrclib**：仍只有整行 —— 它本身不提供逐字，属数据源限制，不是没做。
+
+### 5. 登录区（v1.19.2 更新：登录能力已整体移除）
+
+v1.5.1 当时保留了网易云扫码登录；**v1.8.0 已把它整体删除**
+（`NeteaseLogin` / `QrBitmap` / `WeapiCrypto` 一并移除），取词改纯匿名，
+只带进程内固定的 `__csrf`。QQ 侧同样不需要 Cookie（实测带真实 uin 也搜不到，
+Cookie 不是搜索的前置条件）。
+
+因此设置页现在**没有任何登录入口**，也不再有「仍然要填？」的二级入口。
+本节原先描述的那套 UI 已不存在。
 
 ### 验证
 - `./gradlew assembleRelease` 编译通过；`apksigner verify` 通过，
@@ -2157,3 +2166,57 @@ README / BUILD / CHANGELOG 全量核对：版本示例、APK 文件名、体积�
 某个历史默认（`netease,kugou,lrclib` / `kugou,netease,lrclib` /
 `kugou,netease,lrclib,kuwo,qq`）才重排；用户手动调过的一概保留。
 旧的 `KEY_ORDER_MIGRATED_V181` 已被取代并删除。
+
+
+## v1.19.2 build80：清理死代码与作废分支
+
+### 删了什么、为什么
+
+| 项 | 原本服务于 | 失效原因 |
+| --- | --- | --- |
+| `NotifyLyrics.jobRunning` | 健康面板「通知渲染」一行 | v1.18.10 删面板，只删了展示 |
+| `PlaybackMonitor.listenerConnectedFlow` | 同上 | 布尔量仍在用，Flow 无人读 |
+| `OverlayController.isShowing()` | 诊断查询 | 无调用者 |
+| `Http.postFormOrNull` | 网易云扫码登录 | v1.8.0 删登录后失去调用者 |
+| `ChineseConverter.containsTraditional` | 判断是否要生成简体变体省一次请求 | 后来改为无条件 `simplify()` |
+| `Lyric.hasTimings()` | 时间轴判断 | 后来直接用 `lines.isNotEmpty()` |
+| `SourceAttempt.wordLevel` | 计划在调试页标「逐字/整行」 | 两处赋值、从未读取 |
+
+⚠️ 删除 `jobRunning` 时**只删了读取方，自愈逻辑本身没动** ——
+前台服务看门狗、`NotifyLyrics.job` 的 collect 协程都还在。
+这是 v1.18.10 那条「删展示 ≠ 删自愈」教训的直接应用。
+
+### 资源
+
+- 4 个旧底栏图标：`ic_tab_play` / `ic_tab_settings` / `ic_tab_sources` / `ic_tune`
+  —— 底栏早改成设置列表。
+- 整条旧自适应图标链：`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml`、
+  `drawable/ic_launcher_foreground.xml`、`values/colors.xml`（两个颜色都只被它引用）。
+  清单现在只指 `@mipmap/ic_launcher_app`，这些已无外部入口。
+- R8 本来就会裁掉无引用资源，所以**对 APK 体积没有影响**，收益是源码可读性。
+
+### 分支归档
+
+两个插件时代的死分支先打 tag 再删（保留历史可追溯）：
+
+```
+archive/feat-plugin-e2e   —— 端到端插件测试：com.sun.net.httpserver 在 Android 编译环境不可用
+archive/p0-rhino-compat   —— Rhino 插件兼容性验证
+```
+
+远端 `feat/plugin-e2e`、`p0/rhino-compat` 已删除；tag 仍在。
+
+### render_logo.py 重写
+
+旧脚本用 `ImageDraw` 复刻矢量图标的 path 与变换，v1.19.0 换位图后就没有意义了。
+新脚本：`assets/icon-master.png`（1024，量化 128 色，23KB）→
+`assets/logo-192.png` / `logo-512.png`。支持 `--source` / `--out-dir`。
+
+⚠️ 换图标要同步三处：`mipmap-*/ic_launcher_app.png`、关于页（读 mipmap）、
+README（本脚本产物）。v1.19.0 就漏过第三处，用户从 GitHub 页面才发现。
+
+### 文档
+
+`BUILD.md` 第 4 节「逐字能力现状」、第 5 节「登录区」记录的是 v1.5.1 的结论，
+与现状完全相反（当时判断 QQ/网易云逐字不做、登录保留）。已按当前实现改写，
+并明确标注原文失效，避免照旧文排查得出反向结论。

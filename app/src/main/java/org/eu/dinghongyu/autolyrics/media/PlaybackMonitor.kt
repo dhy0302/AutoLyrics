@@ -65,7 +65,6 @@ object PlaybackMonitor {
     val capabilities: StateFlow<TransportCapabilities> = _capabilities.asStateFlow()
 
     private val _listenerConnected = MutableStateFlow(false)
-    val listenerConnectedFlow = _listenerConnected.asStateFlow()
 
     var listenerConnected: Boolean
         get() = _listenerConnected.value
