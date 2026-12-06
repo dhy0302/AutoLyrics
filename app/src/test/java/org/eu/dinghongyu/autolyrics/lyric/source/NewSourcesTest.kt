@@ -83,6 +83,16 @@ class NewSourcesTest {
                 .parse(raw.main, raw.translation, "qq")
             assertTrue("QRC 应解析出歌词行", lyric.lines.isNotEmpty())
             assertTrue("QRC 应产出逐字", lyric.wordLevel)
+            // v1.19.3：QQ 的 QRC 是「文字在前、标签在后」。
+            // 解析方向搞反时，每行会丢第一个字，典型现象就是
+            // 「作词: 方文山」显示成「: 方文山」。
+            assertTrue(
+                "行首字符不应丢失（出现以冒号开头的行说明解析方向错）",
+                lyric.lines.none {
+                    val t = it.text.trimStart()
+                    t.startsWith(":") || t.startsWith("：")
+                },
+            )
         } else {
             assertTrue("回退时应是明文 LRC", raw.main.contains("[00:"))
         }
@@ -121,5 +131,34 @@ class NewSourcesTest {
         assertTrue("应有行头 [12340,时长]", raw.main.startsWith("[12340,"))
         val tags = Regex("<\\d+,\\d+,0>").findAll(raw.main).count()
         assertEquals("应有 3 个字标签", 3, tags)
+    }
+
+    /**
+     * v1.19.3：QQ 的 QRC 是「文字在前、时间标签在后」。
+     *
+     * 真实载荷形如 `[0,3000]红(0,300)豆(300,280)…`，
+     * 而网易云 `yrc` 正文是反过来的 `(0,300)红`。
+     * 解析方向搞反的症状是**每行少第一个字**，且不易从现象反推，
+     * 所以两种写法各锁一条用例。
+     */
+    @Test
+    fun qrcTextBeforeTagKeepsFirstChar() {
+        val text = "[0,3000]红(0,300)豆(300,280)生(580,200)南(780,200)国(980,400)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("应解析出一行", 1, lyric.lines.size)
+        assertEquals("行首字不能丢", "红豆生南国", lyric.lines[0].text)
+        assertEquals("应保留 5 个字", 5, lyric.lines[0].words.size)
+        assertEquals("第一个字起点应为 0", 0L, lyric.lines[0].words[0].startMs)
+        assertEquals("第二个字起点应为 300", 300L, lyric.lines[0].words[1].startMs)
+    }
+
+    /** 对照：标签在前的写法（网易云正文）仍要正确。 */
+    @Test
+    fun qrcTagBeforeTextStillWorks() {
+        val text = "[0,3000](0,300)红(300,280)豆(580,200)生"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "netease")
+        assertEquals("应解析出一行", 1, lyric.lines.size)
+        assertEquals("标签在前也要正确", "红豆生", lyric.lines[0].text)
+        assertEquals("应保留 3 个字", 3, lyric.lines[0].words.size)
     }
 }
