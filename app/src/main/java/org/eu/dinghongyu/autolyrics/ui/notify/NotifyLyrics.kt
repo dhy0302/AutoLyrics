@@ -107,16 +107,6 @@ object NotifyLyrics {
     /** v1.18.7：上次发通知时的桌面歌词开关状态——按钮文案随它翻转，故须参与去重。 */
     private var lastOverlayOn = false
 
-    /**
-     * 通知的 collect 协程是否在跑（诊断面板的「通知渲染」一行）。
-     *
-     * v1.18.7 保留了它：即使通知不再显示歌词，
-     * 但它仍承担**前台服务身份载体**的职责，
-     * 这个协程死了通知就停止更新 ⇒ 服务失去前台身份 ⇒ 进程被回收。
-     * 那时桌面歌词也会跟着停，所以这个观测量依然有价值。
-     */
-    val jobRunning: Boolean get() = job?.isActive == true
-
     fun attach(context: Context) {
         val app = context.applicationContext
         appContext = app

@@ -2,10 +2,9 @@
 <!--
   右下角小图标「歌词源」—— 24dp 视口但按 20dp 使用。
 
-  与底栏版 ic_tab_sources 的唯一区别：线宽 1.7 → 2.0。
-  底栏那一版的图标有 21~23dp 的实际尺寸，1.7 刚好；
-  这里压在 19dp 上，1.7 缩放后只剩 1.35dp，在低密度屏上会发虚、断线。
-  2.0 缩放后是 1.58dp，仍然是"线稿"而不是"棒状"，但明显更实。
+  线宽 2.0（v1.19.2 起没有底栏版可参照，旧 ic_tab_sources 已删除）：
+  此图标压在 19dp 上，2.0 缩放后约 1.58dp，仍是线稿但足够实；
+  若降到 1.7，缩放后只剩 1.35dp，低密度屏会发虚、断线。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"

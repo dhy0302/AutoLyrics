@@ -202,6 +202,4 @@ object OverlayController {
         // 会一直卡在隐藏状态。
         lyricsPageForeground.value = false
     }
-
-    fun isShowing(): Boolean = window != null
 }

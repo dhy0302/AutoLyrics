@@ -11,6 +11,29 @@
 
 ---
 
+## v1.19.2 · build80
+
+### 清理：删除历次改造留下的死代码
+
+不影响任何功能，纯为可读性。
+
+- 6 个「声明了但没人调用」的符号：`NotifyLyrics.jobRunning`、
+  `PlaybackMonitor.listenerConnectedFlow`、`OverlayController.isShowing`、
+  `Http.postFormOrNull`、`ChineseConverter.containsTraditional`、`Lyric.hasTimings`。
+  它们分别是已删除的健康面板、扫码登录、旧变体优化留下的观测者。
+- `SourceAttempt.wordLevel` 字段：两处赋值、无人读取。
+- 4 个旧底栏图标（`ic_tab_*`、`ic_tune`）与整条旧自适应图标链
+  （`mipmap-anydpi-v26/ic_launcher*.xml`、`ic_launcher_foreground.xml`、
+  `color/ic_launcher_background`、`color/ic_launcher_note`）——
+  应用图标改为位图后这些已无入口。
+
+### 工具与文档
+
+- `tools/render_logo.py` 重写：不再渲染已删除的矢量图标，
+  改为从 `assets/icon-master.png` 生成 README 用的 192/512 两档。
+- `BUILD.md` 修正两段已作废的结论：「QQ/网易云逐字不做」「网易云扫码登录保留」
+  与现状相反，已按当前实现改写并标注原文失效。
+
 ## v1.19.1 · build79
 
 ### 修复：封面有时一直空白

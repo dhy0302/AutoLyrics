@@ -142,6 +142,4 @@ data class SourceAttempt(
     val ok: Boolean,
     /** 命中的曲目与得分，或失败原因 */
     val note: String,
-    /** 是否逐字歌词 */
-    val wordLevel: Boolean = false,
 )

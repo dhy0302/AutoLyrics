@@ -102,13 +102,6 @@ object ChineseConverter {
         ready.await()
     }
 
-    /** 文本里是否含有可转写的繁体字。 */
-    fun containsTraditional(text: String): Boolean {
-        val m = map ?: return false
-        for (c in text) if (m.containsKey(c.toString())) return true
-        return false
-    }
-
     /** 繁体 → 简体；无差异字符原样保留。空串直接返回。 */
     fun toSimplified(text: String): String {
         val m = map ?: return text
