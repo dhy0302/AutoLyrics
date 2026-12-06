@@ -158,7 +158,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         version = "4.12.0",
         license = "Apache License 2.0",
         url = "https://github.com/square/okhttp",
-        usage = "向酷狗、网易云、Lrclib 请求歌词与专辑封面",
+        usage = "向酷狗、网易云、Lrclib、酷我、QQ 音乐请求歌词与专辑封面",
     ),
     OssLib(
         name = "Coil",
@@ -250,6 +250,14 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         license = "GNU General Public License v3.0",
         url = "https://github.com/jsososo/QQMusicApi",
         usage = "第三方歌词网关的接口契约参考",
+    ),
+    OssLib(
+        name = "Lyrico-Plugins",
+        artifact = "Replica0110/Lyrico-Plugins",
+        version = null,
+        license = "上游未声明许可证（仅作协议参考）",
+        url = "https://github.com/Replica0110/Lyrico-Plugins",
+        usage = "酷我加密通道与 QQ QRC 解密的协议参考（酷我协议上游注明源自 LDDC 的 KwApi.kt）；本项目为 Kotlin 重写，未复制其代码",
     ),
 )
 
