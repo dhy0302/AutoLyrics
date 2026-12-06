@@ -23,9 +23,9 @@
 
 ### 版本与历史
 
-每个版本对应一个独立 Release，tag 形如 `v1.19.5-build83`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+每个版本对应一个独立 Release，tag 形如 `v1.19.6-build84`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
 
-APK 文件名格式：`AutoLyrics-1.19.5-build83-{提交短SHA}-release.apk`
+APK 文件名格式：`AutoLyrics-1.19.6-build84-{提交短SHA}-release.apk`
 （版本名 - 构建号 - 提交短 SHA - 签名类型）
 
 > 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
@@ -453,6 +453,7 @@ CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 17 + Gradle 8.7 �
 | [Robotxm/ESLyric-LyricsSource](https://github.com/Robotxm/ESLyric-LyricsSource) | GPL-3.0 | KRC 解密交叉验证、YRC 格式参考 |
 | [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi) | GPL-3.0 | 第三方网关接口契约参考 |
 | [Replica0110/Lyrico-Plugins](https://github.com/Replica0110/Lyrico-Plugins) | 上游未声明 | 酷我加密通道与 QQ QRC 解密的**协议**参考（本项目为 Kotlin 重写，未复制代码） |
+| [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC) | GPL-3.0 | 酷我协议与 `[kuwo:xxx]` 逐字换算的原始说明；其 `tripledes.py` 是 QQ QRC 解密的同族实现 |
 
 上述参考仅用于**理解协议与格式**。所有解析器（`KrcParser` / `YrcParser` / `QrcParser` / `LyricParser`）
 以及酷我 XOR 通道、QQ 3DES 解密均为本项目独立实现的 Kotlin 重写，未复制上述项目的源代码。

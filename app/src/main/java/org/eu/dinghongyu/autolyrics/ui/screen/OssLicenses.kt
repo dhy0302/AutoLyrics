@@ -252,6 +252,15 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         usage = "第三方歌词网关的接口契约参考",
     ),
     OssLib(
+        name = "LDDC",
+        artifact = "chenmozhijin/LDDC",
+        version = null,
+        license = "GNU General Public License v3.0",
+        url = "https://github.com/chenmozhijin/LDDC",
+        usage = "酷我歌词加密协议与 `[kuwo:xxx]` 逐字换算的协议参考；" +
+            "其 `tripledes.py` 亦为 QQ QRC 解密的同族实现",
+    ),
+    OssLib(
         name = "Lyrico-Plugins",
         artifact = "Replica0110/Lyrico-Plugins",
         version = null,

@@ -11,6 +11,20 @@
 
 ---
 
+## v1.19.6 · build84
+
+### 开源许可：补入 LDDC
+
+许可页与 README 致谢表新增 <https://github.com/chenmozhijin/LDDC>（GPL-3.0）：
+
+- 酷我加密协议与 `[kuwo:xxx]` 逐字换算的原始说明来源；
+- 其 `core/decryptor/tripledes.py` 是 QQ QRC 解密所用 3DES 的**同族实现**
+  （GPL-3.0），注释注明可追溯到 WXRIW/QQMusicDecoder 的 C# 版本。
+
+这也解释了为什么标准 DES 库解不开 QQ 载荷：它是私有变体。
+
+> 本项只涉及署名与说明，功能无任何变化。
+
 ## v1.19.5 · build83
 
 ### 修正：lx-music-desktop 的许可证描述
