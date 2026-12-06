@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.20-build77`。
+每个版本一个独立 Release，tag 形如 `v1.19.0-build78`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.20-build77-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.20-build77-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.0-build78-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.0-build78-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 77 / versionName 1.18.20
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 78 / versionName 1.19.0
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2079,3 +2079,46 @@ QRC 的 3DES 用的是上游自定义实现，其第 2 个 S 盒里有一格与�
 
 此前被判「无歌词」的歌，用户机器上已经写了 3 天负缓存。
 更新后需要点一次「重取」才会重新联网；否则会以为没修好。
+
+
+## v1.19.0 build78：关于页图标、开源许可与文档整备
+
+### 关于页图标变成黑块
+
+页头用 `Icon(painter = painterResource(R.mipmap.ic_launcher_app))`。
+Compose 的 `Icon` 默认 `tint = LocalContentColor.current`（这里是
+`onSurface`，深色主题下接近黑），彩色 PNG 直接被染成一整块纯黑。
+**必须用 `Image`**（不做任何染色），而不是把 tint 设成 `Color.Unspecified`
+—— 后者也能行，但 `Image` 语义更直接，后人不易再改回去。
+
+⇒ 同类坑：`Icon` 只适合单色矢量图；用位图/彩色资源一律用 `Image`。
+
+### 酷我逐字：上游确认支持
+
+本机实测酷我加密通道返回：
+```
+[kuwo:111]
+[ver:v1.0]
+[ti:夜曲]
+[00:00.00]<0,300>夜<300,320>曲 ...
+```
+`<p1,p2>` 标签确实存在，`[kuwo:111]`（八进制）给出 first/second 比例。
+与 v1.18.19 的实现一致，无需改动。
+
+注意：同一批候选里有的 id 返回 `TP=ERROR`（16 字节），
+说明酷我加密通道**按录音版本**给词，不是按歌名。这解释了
+为什么端到端测试必须遍历多个候选（v1.18.18 已踩过）。
+
+### 开源许可页
+
+- 新增 **Lyrico-Plugins** 条目：酷我加密通道与 QQ QRC 解密的协议参考，
+  注明「上游未声明许可证」且本项目为 Kotlin 重写、未复制代码。
+- 修正 OkHttp 的用途描述（原只写三个源，现补酷我/QQ）。
+- 曾想加 LDDC 条目，但它没有可指认的仓库地址，**不给虚构链接**，
+  把「酷我协议源自 LDDC 的 KwApi.kt」并入 Lyrico 条目的说明里。
+- 全页共 20 项，README 致谢表同步。
+
+### 文档整备
+
+README / BUILD / CHANGELOG 全量核对：版本示例、APK 文件名、体积、
+源数量（原「三个源都是内置实现」已改「五个源」）、致谢表、许可页条目。

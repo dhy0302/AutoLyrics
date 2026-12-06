@@ -20,6 +20,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -383,7 +384,10 @@ private fun AboutHeader() {
                 .clip(RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
+            // 必须用 Image 而不是 Icon：Icon 默认把 painter 染成
+            // LocalContentColor（这里就是 onSurface 黑），彩色 PNG 会变成
+            // 一整块纯黑方块 —— 用户反馈的那个黑色方块就是它。
+            Image(
                 painter = painterResource(R.mipmap.ic_launcher_app),
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
