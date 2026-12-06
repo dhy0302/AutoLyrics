@@ -184,14 +184,26 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
         //
         // 注意这里**不以「取到图」为终点**，那正是 v1.18.0 的错误。
         // 取到第一张就跳出重试循环，进入阶段二继续观察。
+        // 取图阶段：先走快阶梯（300ms→5s），之后每 3 秒再试一次，
+        // 直到 COVER_ACQUIRE_WINDOW_MS 用完。
+        //
+        // v1.19.1：旧实现走完 5 档就 `return`，一旦音乐 App 超过约 10 秒
+        // 才上报封面、或那几次请求赶上网络抖动，封面就永久空白 ——
+        // 用户实测「切到后台再回来」「切歌再切回」就能恢复，正是因为那会
+        // 触发一次新的取图。也就是说**不是取不到，是放弃得太早**。
         var first: Bitmap? = null
-        for (delayMs in COVER_RETRY_DELAYS_MS) {
+        var acquireWait = 0L
+        var attempt = 0
+        while (acquireWait < COVER_ACQUIRE_WINDOW_MS) {
             val bmp = AlbumArt.fromUri(context, uri)
             if (bmp != null) {
                 first = bmp
                 break
             }
-            delay(delayMs)
+            val step = COVER_RETRY_DELAYS_MS.getOrNull(attempt) ?: COVER_SLOW_RETRY_MS
+            attempt++
+            delay(step)
+            acquireWait += step
         }
         if (first == null) return@LaunchedEffect
         loaded = first
@@ -285,6 +297,17 @@ private fun contentKey(bmp: Bitmap): Long {
  * 改数组长度就改了重试次数，不要另设次数常量。
  */
 private val COVER_RETRY_DELAYS_MS = longArrayOf(300, 800, 1_500, 3_000, 5_000)
+
+/** 快阶梯用尽后，每隔这么久再试一次（直到取图窗口结束）。 */
+private const val COVER_SLOW_RETRY_MS = 3_000L
+
+/**
+ * 取图的总体窗口。
+ *
+ * 60 秒是有意放宽的：部分播放器要等自身解析完音频才补上专辑图，
+ * 10 秒内拿不到很常见。超时后再放弃比「一上来就放弃」更符合实际。
+ */
+private const val COVER_ACQUIRE_WINDOW_MS = 60_000L
 
 /**
  * v1.18.1：取到第一张图之后的观察窗口。
