@@ -56,8 +56,10 @@ class NewSourcesTest {
             org.eu.dinghongyu.autolyrics.lyric.RawFormat.KRC,
             raw.format,
         )
-        assertTrue("酷我逐字应含行头 [起始,时长]", raw.main.contains("["))
-        assertTrue("酷我逐字应含字标签 <起,长,0>", raw.main.contains(",0>"))
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
+            .parse(raw.main, raw.translation, "kuwo")
+        assertTrue("酷我应解析出歌词行", lyric.lines.isNotEmpty())
+        assertTrue("酷我应产出逐字", lyric.wordLevel)
     }
 
     @Test
@@ -76,8 +78,11 @@ class NewSourcesTest {
         assertTrue("QQ 歌词应非空", raw.main.isNotBlank())
         // 走通 3DES 时应是 QRC；解密没成功才算回退，回退时至少是明文 LRC
         if (raw.format == org.eu.dinghongyu.autolyrics.lyric.RawFormat.QRC) {
-            assertTrue("QRC 应含 LyricContent", raw.main.contains("LyricContent"))
-            assertTrue("QRC 应含逐字标签（XML 里是 &lt; 转义）", raw.main.contains("&lt;") || raw.main.contains(",0>"))
+            // 不看 XML 转义的写法，直接交给解析器 —— 这才是端到端的真验证
+            val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
+                .parse(raw.main, raw.translation, "qq")
+            assertTrue("QRC 应解析出歌词行", lyric.lines.isNotEmpty())
+            assertTrue("QRC 应产出逐字", lyric.wordLevel)
         } else {
             assertTrue("回退时应是明文 LRC", raw.main.contains("[00:"))
         }
