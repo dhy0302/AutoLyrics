@@ -76,6 +76,17 @@
 -dontwarn org.json.**
 -dontwarn kotlinx.coroutines.**
 
+# ---------------------------------------------------------------- 9. Rhino（插件脚本引擎）
+# Rhino 1.9.1 的 JavaToJSONConverters / Context 引用了 java.beans.*
+# （Introspector / BeanInfo / PropertyDescriptor / PropertyChangeEvent 等）。
+# 这是 Java SE 桌面 API，Android 上根本不存在 —— release 的 R8 会把
+# 「引用了不存在的类」当成错误，debug 不混淆所以看不出来。
+#
+# 这些类只在「把任意 Java Bean 转成 JSON」那条路径上用得到。本项目的沙箱
+# 用 initSafeStandardObjects + ClassShutter 全拒，脚本只处理 JSON 字符串，
+# 走不到那条路径 —— 明确告诉 R8 忽略即可，不要为此 keep 任何 Rhino 类。
+-dontwarn java.beans.**
+
 # ---------------------------------------------------------------- 排查结论（2026-10-04）
 #
 # 已全量 grep 确认：
