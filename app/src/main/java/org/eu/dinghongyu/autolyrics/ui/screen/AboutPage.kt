@@ -20,7 +20,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -77,6 +79,9 @@ private const val QQ_GROUP = "925271317"
 
 /** 联系邮箱。 */
 private const val EMAIL = "dhy_0302@foxmail.com"
+
+/** 个人博客。单击用系统浏览器打开，长按复制。 */
+private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 
 /**
  * 读安装包里的版本号，显示为 `versionName(versionCode)`。
@@ -178,6 +183,19 @@ fun AboutPage() {
 
         GroupHeader("交流")
         SettingCard {
+            // 博客是**链接**，不是可复制文本：单击要打开浏览器。
+            // 同时保留长按复制 —— 想粘到别处时不必先打开再复制地址栏。
+            LinkCopyRow(
+                icon = R.drawable.ic_about_blog,
+                title = "个人博客",
+                value = BLOG_URL,
+                onOpen = { openUrl(ctx, BLOG_URL) },
+                onLongCopy = {
+                    copyToClipboard(ctx, "Auto Lyrics 博客", BLOG_URL)
+                    Toast.makeText(ctx, "已复制博客地址", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingDivider()
             CopyableRow(
                 icon = R.drawable.ic_about_qq,
                 title = "QQ 群",
@@ -403,6 +421,70 @@ private fun AboutHeader() {
         // v1.12.5：删掉名称下面那行「自动滚动 · 逐字歌词 · 桌面悬浮窗」。
         // 这三项在页面上方「功能」分组里已经列过一遍，重复了。
         // 连同它上方的 Spacer 一起去掉，避免留下 3dp 的空隙让标题显得偏下。
+    }
+}
+
+/**
+ * 链接行：单击打开、长按复制。
+ *
+ * 为什么不用 [NavigationRow]：那个组件只有单击，而这里需要两段手势。
+ * `combinedClickable` 同时提供 onClick / onLongClick，且保留水波纹；
+ * 用 `pointerInput + detectTapGestures` 虽然不用实验 API，但没有点击反馈。
+ *
+ * 右端写「打开」而不是「›」：明确告诉用户单击会发生跳转，
+ * 长按复制是补充动作（成功后 Toast 会确认，不必在界面上预先说明）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LinkCopyRow(
+    icon: Int,
+    title: String,
+    value: String,
+    onOpen: () -> Unit,
+    onLongCopy: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onOpen, onLongClick = onLongCopy)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "打开",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

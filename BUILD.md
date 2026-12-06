@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.3-build81`。
+每个版本一个独立 Release，tag 形如 `v1.19.4-build82`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.3-build81-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.3-build81-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.4-build82-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.4-build82-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 81 / versionName 1.19.3
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 82 / versionName 1.19.4
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2264,3 +2264,39 @@ README（本脚本产物）。v1.19.0 就漏过第三处，用户从 GitHub 页�
 - 纯逻辑两条：文字在前（QQ）要保住首字与字起点；标签在前（网易云）不回归。
 - 端到端 QQ：解析结果里**不允许出现以冒号开头的行** ——
   这正是「作词:」丢字后的形态，能从现象直接反推。
+
+
+## v1.19.4 build82：关于页博客入口 + Actions 升 Node 24
+
+### 关于页「个人博客」
+
+需求是**两段手势**：单击开浏览器、长按复制。用 `combinedClickable`
+（需要 `@OptIn(ExperimentalFoundationApi::class)`）而不是
+`pointerInput + detectTapGestures` —— 后者没有水波纹反馈。
+
+右端文案写「打开」而不是「›」：明确单击会跳转；长按复制成功后由 Toast
+确认，不在界面上预先说明，避免一行里挤三句提示。
+
+图标 `ic_about_blog.xml` 用描边地球（经线 + 赤道 + 两条纬线），
+与关于页其余实心图标区分开，语义也比「链接链条」更直观。
+
+### Actions 升级：为什么选这些版本
+
+GitHub 的告警只说「这些 v4 在 Node 20 上、被强制用 Node 24 跑」。
+逐个查了各版本 `action.yml` 的 `runs.using`，结论：
+
+| action | v4 | 选用的版本 | 说明 |
+| --- | --- | --- | --- |
+| `actions/checkout` | node20 | **v5** | v5 起 node24 |
+| `actions/setup-java` | node20 | **v5** | v5 起 node24（最新已 v6） |
+| `actions/upload-artifact` | node20 | **v6** | ⚠️ v5 仍是 node20，必须 v6 |
+| `actions/cache` | node20 | **v5** | v5 起 node24 |
+| `gradle/actions/setup-gradle` | node20 | **v5** | v5 起 node24（最新已 v6） |
+| `softprops/action-gh-release` | node20 | **v3** | v3 起 node24 |
+
+**没有跳最新大版本**（checkout 已到 v7、upload-artifact v7、setup-java v6）：
+这次目的只是脱离 Node 20，跳到最新会引入一批与需求无关的破坏性变更，
+一旦出问题很难判断是「升级导致」还是「本来就坏」。
+
+⚠️ `upload-artifact` 最容易踩：直觉会选 v5，但它仍是 node20，
+必须 v6 才换到 node24。
