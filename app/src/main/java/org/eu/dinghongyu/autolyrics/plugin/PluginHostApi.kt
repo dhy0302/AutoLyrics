@@ -486,8 +486,22 @@ internal object I18n {
         parsed
     }
 
-    /** 支持 `a.b.c` 的嵌套键；取到的不是字符串就按缺失处理。 */
+    /**
+     * 取一个翻译条目。
+     *
+     * ⚠️ 上游 locales 用的是**扁平键**：`"plugin.name": "酷狗音乐"`，
+     * 不是嵌套对象 `{"plugin":{"name":"酷狗音乐"}}`。早先这里只按 `a.b.c`
+     * 拆成嵌套路径去找，`plugin.name` 永远取不到，`translate` 便把键名原样
+     * 返回 —— 界面上就显示成 `@plugin.name`。
+     *
+     * 所以先试扁平键（上游事实标准），再退回嵌套路径（兼容性兜底）。
+     * 顺序不能反：万一真有嵌套对象恰好也叫 `plugin.name`，扁平键才是插件作者
+     * 写了的那条。
+     */
     private fun lookup(root: JSONObject, key: String): String? {
+        root.opt(key)?.let { flat ->
+            if (flat is String && flat.isNotEmpty()) return flat
+        }
         var node: Any = root
         key.split('.').forEach { seg ->
             node = (node as? JSONObject)?.opt(seg) ?: return null
