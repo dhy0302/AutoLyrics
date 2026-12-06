@@ -82,7 +82,10 @@ object YrcParser {
                 for (i in 0 until arr.length()) {
                     val w = arr.optJSONObject(i) ?: continue
                     val duration = w.optLong("t", 0L).coerceAtLeast(0L)
-                    val text = w.optString("c")
+                    // 网易云真实载荷用 `tx` 存字文本（`c` 是元素的常见写法，
+                    // 两种历史版本都出现过），只读一个会让整行字全部取到空串。
+                    var text = w.optString("tx")
+                    if (text.isEmpty()) text = w.optString("c")
                     if (text.isEmpty()) continue
                     words += LyricWord(startMs = cursor, durationMs = duration, text = text)
                     cursor += duration

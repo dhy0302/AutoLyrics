@@ -71,10 +71,13 @@ object NeteaseSource : LyricSource {
 
     /** YRC-JSON 行：`{"t":0,"c":[{"tx":"作词"},{"tx":"周杰伦"}]}` */
     private val YRC_JSON_LINE = Regex("""^\{"t":\s*(\d+)\s*,""")
-    private val TX_FIELD = Regex(""""tx"\s*:\s*"((?:[^"\\]|\\.)*)"""")
+    private val TX_FIELD = Regex("\"tx\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"" )
+
+    /** QRC 正文行：`[行起始,行时长](字起,字长,0)字`（网易云 yrc 的正体就是它） */
+    private val QRC_LINE = Regex("""^\[\d+,\d+]""", RegexOption.MULTILINE)
 
     /** 词级时长：`"t":1234`（在 `c` 数组元素内部） */
-    private val WORD_DURATION = Regex(""""t"\s*:\s*\d+""")
+    private val WORD_DURATION = Regex("\"t\"\\s*:\\s*\\d+")
 
     /** 进程内固定的随机 __csrf（32 位十六进制），避免每次请求都变动触发风控。 */
     private val csrfToken: String = buildString {
@@ -184,7 +187,13 @@ object NeteaseSource : LyricSource {
         val translation = tlyric.takeIf { it.isNotBlank() }?.let { LyricParser.unescape(it) }
             ?: romalrc.takeIf { it.isNotBlank() }?.let { LyricParser.unescape(it) }
 
-        // 1) 真正的 yrc 字段（登录态或该接口偶尔下发），带词级时长，走 YRC 解析
+        // 1) yrc 字段：实测是**混排**——元信息行是 `{"t":..,"c":[{"tx":"作词"}]}`，
+        //    正文行却是 QRC 风格 `[行起,时长](字起,字长,0)字`。
+        //    所以先按「有没有 QRC 行」判格式，不能一律丢给 YrcParser
+        //    （它只认 `{` 开头的行，会把正文整段丢掉 —— 这正是「网易云取不到歌词」的根因）。
+        if (yrc.isNotBlank() && QRC_LINE.containsMatchIn(yrc)) {
+            return@withContext FetchOutcome.of(RawLyric(yrc, translation, RawFormat.QRC))
+        }
         if (yrc.isNotBlank() && yrc.contains("\"c\"")) {
             return@withContext FetchOutcome.of(RawLyric(yrc, translation, RawFormat.YRC))
         }

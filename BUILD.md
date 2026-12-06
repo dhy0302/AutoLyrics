@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.18.19-build76`。
+每个版本一个独立 Release，tag 形如 `v1.18.20-build77`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.18.19-build76-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.18.19-build76-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.18.20-build77-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.18.20-build77-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 76 / versionName 1.18.19
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 77 / versionName 1.18.20
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2035,3 +2035,47 @@ QRC 的 3DES 用的是上游自定义实现，其第 2 个 S 盒里有一格与�
 「块注释未闭合导致所有 import 都未使用」是同一类下游假象。
 改成普通转义字符串 `"LyricContent\\s*=\\s*\"([^\"]*)\""` 后恢复正常。
 ⇒ **Kotlin 里不要用含 `"""` 的 raw string**，尤其正则。
+
+
+## v1.18.20 build77：修「网易云取不到歌词」
+
+### 根因：yrc 字段是混排，旧实现只认其中一半
+
+实测 `GET /api/song/lyric/v1?id=...&lv=-1&tv=-1&rv=-1&yv=-1`（匿名，
+带 `appver=2.9.7; os=pc; __csrf=...`）返回的 `yrc` 长这样：
+
+```
+{"t":0,"c":[{"tx":"作词: "},{"tx":"方文山","li":"..."}]}
+{"t":1000,"c":[{"tx":"作曲: "},{"tx":"周杰伦"}]}
+...
+[43940,4170](43940,270,0)而(44210,280,0)你...
+```
+
+即**元信息行是 JSON、正文行是 QRC 风格**。旧 `fetch` 只要
+`yrc.contains("\"c\"")` 就整份丢给 `YrcParser`，而它：
+- 只处理 `{` 开头的行 ⇒ 所有正文行被跳过；
+- 字文本读 `c`，而真实载荷用 `tx` ⇒ 连元信息行也解析成空串。
+
+结果：解析出 0 行，上层判「仅占位歌词」→ 用户看到「网易云取不到歌词」。
+搜索一直是好的，所以表现为「能搜到却取不到词」。
+
+### 改法
+
+1. `YrcParser`：字文本先读 `tx`，为空再读 `c`（两种历史载荷都出现过）。
+2. `NeteaseSource.fetch`：先检测 QRC 正文行（`^\[\d+,\d+]`），
+   命中则整份交给 `QrcParser`（它本来就支持圆括号标签与绝对/相对起始判定）；
+   没有才退回 YRC-JSON。
+
+### 验证
+
+`NeteaseSourceTest` 四条：
+- 纯逻辑：`tx` 字段能被 YrcParser 读出「你好」+ 2 个字；
+- 纯逻辑：`[43940,4170](43940,270,0)而...` 能被 QrcParser 解析成逐字；
+- 端到端：固定 id 185811《夜曲》取词后必须解析出**逐字**；
+- 回归：搜索仍能拿到候选。
+用固定 id 而不是搜索首条 —— 搜索首条常是同名翻唱，断言会飘。
+
+### 一个连带影响
+
+此前被判「无歌词」的歌，用户机器上已经写了 3 天负缓存。
+更新后需要点一次「重取」才会重新联网；否则会以为没修好。
