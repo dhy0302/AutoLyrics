@@ -62,7 +62,7 @@ object KuwoLyricCodec {
      * 返回 null 的含义是**这条通道没走通**，调用方应回退移动端明文接口，
      * 而不是当作「这首歌没有歌词」。
      */
-    fun fetchEncrypted(musicId: String): String? {
+    suspend fun fetchEncrypted(musicId: String): String? {
         val params = buildParams(musicId)
         val url = "$LYRIC_URL?${Http.enc(params)}"
         val bytes = Http.postBytesOrNull(
