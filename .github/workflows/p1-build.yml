@@ -26,6 +26,11 @@ jobs:
     timeout-minutes: 25
     env:
       GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
+      # 注意：secrets 上下文不能直接用在 if: 里，只能经 env 中转
+      RELEASE_JKS_BASE64: ${{ secrets.RELEASE_JKS_BASE64 }}
+      STORE_PWD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      KEY_PWD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
     steps:
       - name: 检出代码
@@ -42,13 +47,26 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      # 有正式签名凭据时，debug 包也用同一套签名（见 app/build.gradle.kts 的 debug 块）。
+      # 这样产出的包能直接覆盖安装到已装正式版的手机上，不必先卸载 ——
+      # 「跑上去看一眼」本来应该是最轻的动作。
+      - name: 还原签名密钥（可选）
+        if: ${{ env.RELEASE_JKS_BASE64 != '' && env.STORE_PWD != '' }}
+        run: |
+          echo "$RELEASE_JKS_BASE64" | base64 -d > autolyrics-release.p12
+          echo "::notice::已还原签名密钥，debug 包将使用正式签名"
+
       - name: 授予 gradlew 执行权限
         run: chmod +x gradlew
 
       - name: 编译并跑单测
         run: |
           set +e
-          ./gradlew assembleDebug testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build-p1.log
+          ./gradlew assembleDebug testDebugUnitTest --no-daemon --stacktrace \
+            -PRELEASE_STORE_PASSWORD="$STORE_PWD" \
+            -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
+            -PRELEASE_KEY_PASSWORD="$KEY_PWD" \
+            2>&1 | tee build-p1.log
           RC=${PIPESTATUS[0]}
           echo "::notice::gradle 退出码 $RC"
           if [ "$RC" -ne 0 ]; then
@@ -76,6 +94,16 @@ jobs:
           done
           echo "::notice::单测共 $TOTAL 条，失败 $FAIL 条"
           grep -h -o 'testcase name="[^"]*"' "${FILES[@]}" | sed 's/testcase name="/  ✓ /; s/"$//' | head -40
+
+      # 真机验证要靠这个包。debug 已带正式签名（凭据齐备时），可直接覆盖安装。
+      - name: 上传 debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autolyrics-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
 
       - name: 上传日志与测试报告
         if: always()

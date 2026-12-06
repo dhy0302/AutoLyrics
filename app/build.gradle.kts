@@ -75,6 +75,18 @@ android {
     }
 
     buildTypes {
+        // 有正式签名凭据时，debug 包也用同一套签名。
+        //
+        // 目的只有一个：能**直接覆盖安装**到已经装了正式版的手机上。
+        // 否则为了试一个新功能就得先卸载，把几十项设置和缓存一起丢掉 ——
+        // 而「试一下」本来应该是最轻的动作。
+        //
+        // 没有凭据时（本地开发机）仍是默认 debug 签名，行为不变。
+        debug {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.findByName("release")
+            }
+        }
         release {
             // ---- v1.13.10：开启混淆与资源压缩（原先 isMinifyEnabled = false）----
             //
