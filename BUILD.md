@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.9-build87`。
+每个版本一个独立 Release，tag 形如 `v1.19.10-build88`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.9-build87-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.9-build87-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.10-build88-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.10-build88-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 87 / versionName 1.19.9
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 88 / versionName 1.19.10
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2453,3 +2453,46 @@ Canvas { val e = clock.floatValue; ... }
 ### 删除
 
 `rememberFluidClock`、`FLUID_PERIOD` 已无调用者，一并删除。
+
+
+## v1.19.10 build88：动画值改组合期读 + 横屏夹窗口 + 缓存清理
+
+### 背景仍静止的真因
+
+v1.19.9 把 `Animatable` 的值写在 `Modifier.graphicsLayer { ... }` 的块里读。
+即使换成 graphicsLayer，**在绘制/图层阶段读 State 也不保证失效**。
+这次改为在组合期读：
+
+```kotlin
+val scaleValue = scale.value
+val panXValue = panX.value
+...
+.graphicsLayer { scaleX = scaleValue; translationX = panXValue * size.width }
+```
+
+读取发生在 composable 函数体内，必然订阅；动画每推进一帧就重组这个小函数，
+把新值交给图层。代价是每帧重组一个只含 Image 的子树，可以接受。
+
+### 横屏悬浮窗
+
+- `Configuration.ORIENTATION_LANDSCAPE` 时取色盘 180dp → 110dp；
+- `OverlayWindow.clampWithinScreen()`：用 `currentWindowMetrics`（API30+）
+  或 `getRealSize`（旧版）取屏幕高度，把 `params.y` 夹到
+  `[0, screenH - view.height]`；在 `show`、拖动、`addOnLayoutChangeListener`
+  三处调用。横竖屏切换导致视图高度变化时会重新夹一次。
+
+### 缓存清理
+
+新增 `util/CacheCleaner.kt`：
+
+- `sizeBytes()` 遍历 `cacheDir`；
+- `clear()` 先清 Coil 内存/磁盘缓存，再删 `cacheDir` 下所有文件；
+- `format()` 输出 KB/MB。
+
+设置页「取词引擎 → 维护」新增按钮，显示当前占用，清理后 Toast 报告释放量。
+只动 `cacheDir`，`filesDir`（设置）不受影响。
+
+### 已知取舍
+
+- 缓存清理后当前歌词会重新联网，离线时可能短暂无词，这是预期行为。
+- 横屏取色盘缩小到 110dp 后色轮可点区域变小；如需更大，可后续改成可展开。

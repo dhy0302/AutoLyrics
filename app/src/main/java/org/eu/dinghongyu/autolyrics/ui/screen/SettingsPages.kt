@@ -29,9 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +49,12 @@ import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.ui.components.ColorWheel
+import org.eu.dinghongyu.autolyrics.util.CacheCleaner
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 各设置二级页的正文实现。
@@ -548,15 +555,40 @@ fun EngineSettings() {
 
         GroupHeader("维护")
         SettingCard {
-            // 版本号在 v1.11.0 迁到了「关于」页，这里不再重复。
-            // 这一分组只剩一个动作，所以去掉了原先分隔它与版本行的 SettingDivider。
+            val ctx = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var cacheBytes by remember { mutableStateOf(-1L) }
+            var clearing by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
+            }
+
+            // 真正的「清缓存」：歌词 JSON + 封面 + Coil 临时文件。
+            // 与下面的「重新获取当前歌词」不同，这个会连磁盘缓存一起清掉。
+            SecondaryButton(
+                if (clearing) "正在清理…"
+                else "清理全部缓存" + if (cacheBytes >= 0) "（${CacheCleaner.format(cacheBytes)}）" else "（计算中…）"
+            ) {
+                if (clearing) return@SecondaryButton
+                clearing = true
+                scope.launch {
+                    val freed = withContext(Dispatchers.IO) { CacheCleaner.clear(ctx) }
+                    cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
+                    clearing = false
+                    Toast.makeText(ctx, "已清理 ${CacheCleaner.format(freed)}", Toast.LENGTH_SHORT).show()
+                    LyricEngine.refresh(force = true)
+                }
+            }
+            SettingDivider()
+            // 只重新联网取当前这首，不动其他缓存。
             SecondaryButton("清除缓存并重新获取当前歌词") {
                 LyricEngine.refresh(force = true)
             }
         }
         HintText(
-            "缓存以「歌手 - 歌名」为键。切歌太快或歌词刚更新过时，" +
-                "手动刷新一次能解决大部分「歌词不对」的问题。"
+            "「清理全部缓存」会删除歌词与封面缓存，不影响设置；" +
+                "「重新获取当前歌词」只绕过缓存重取这一首。"
         )
     }
 }
