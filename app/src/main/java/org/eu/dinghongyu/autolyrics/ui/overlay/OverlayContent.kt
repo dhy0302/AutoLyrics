@@ -15,6 +15,7 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import android.content.res.Configuration
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.eu.dinghongyu.autolyrics.data.LyricLine
@@ -157,6 +160,10 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
     )
 
     val fontSize = settings.fontSizeSp.sp
+    // 横屏高度只有竖屏的一半左右，180dp 取色盘会把窗口撑出屏幕，
+    // 底部的取消/确定就点不到。横屏时缩到 110dp。
+    val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val wheelSize = if (compact) 110.dp else 180.dp
     val transparent = settings.overlayTransparentBg
     val locked = settings.overlayLocked
 
@@ -306,6 +313,7 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                         onCloseWheel = { showWheel = false },
                         showWheel = showWheel,
                         textColor = textColor,
+                        wheelSize = wheelSize,
                     )
                 }
             }
@@ -343,6 +351,7 @@ private fun OverlayToolbar(
     onCloseWheel: () -> Unit,
     showWheel: Boolean,
     textColor: Color,
+    wheelSize: Dp,
 ) {
     val barBg = if (transparent) Color.Transparent else Color(0x33000000)
     Column(
@@ -400,7 +409,7 @@ private fun OverlayToolbar(
                     onCloseWheel()
                 },
                 onCancel = onCloseWheel,
-                size = 180.dp,
+                size = wheelSize,
                 modifier = Modifier.padding(top = 8.dp),
                 // 悬浮窗带 FLAG_NOT_FOCUSABLE（不抢焦点、不拦截背后 App 的操作），
                 // 拿不到键盘输入，摆了输入框也点不出键盘 —— 这里只留 RGB 读数。

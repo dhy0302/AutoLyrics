@@ -15,6 +15,7 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
@@ -109,6 +110,11 @@ class OverlayWindow(private val context: Context) {
             return
         }
         showing = true
+        // 竖屏保存的 y 在横屏可能已经超出屏幕底部；布局完成后立刻夹回来。
+        composeView.post { clampWithinScreen() }
+        composeView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clampWithinScreen()
+        }
     }
 
     /**
@@ -146,7 +152,7 @@ class OverlayWindow(private val context: Context) {
     fun moveBy(dx: Float, dy: Float) {
         params.x += dx.toInt()
         params.y += dy.toInt()
-        updateLayout()
+        clampWithinScreen()
     }
 
     fun currentY(): Int = params.y
@@ -177,6 +183,32 @@ class OverlayWindow(private val context: Context) {
      * 那时 addView 会抛异常。不捕获的话整个 [setLocked] 会连带失败，
      * 连带主窗的 NOT_TOUCHABLE 也加不上，状态就不一致了。
      */
+    /**
+     * 把窗口夹在屏幕内。横竖屏切换后视图高度会变，若沿用旧 y，
+     * 窗口底部（工具栏/取色盘）就跑到屏幕外，用户看不到也点不到。
+     */
+    private fun clampWithinScreen() {
+        val v = view ?: return
+        val viewHeight = v.height
+        if (viewHeight <= 0) return
+        val maxY = (screenHeightPx() - viewHeight).coerceAtLeast(0)
+        val clamped = params.y.coerceIn(0, maxY)
+        if (clamped != params.y) {
+            params.y = clamped
+            updateLayout()
+        }
+    }
+
+    private fun screenHeightPx(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.bounds.height()
+        } else {
+            val point = Point()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealSize(point)
+            point.y
+        }
+
     private fun updateLayout() {
         view?.let { runCatching { windowManager.updateViewLayout(it, params) } }
     }

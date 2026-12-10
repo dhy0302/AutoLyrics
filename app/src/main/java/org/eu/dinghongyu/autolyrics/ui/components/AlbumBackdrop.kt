@@ -514,6 +514,12 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
     val scale = remember(art) { Animatable(1.28f) }
     val panX = remember(art) { Animatable(0f) }
     val panY = remember(art) { Animatable(0f) }
+    // 关键：在**组合期**读动画值。写进 graphicsLayer 的块里读 State
+    // 不保证触发图层失效（v1.19.9 实测仍静止）。这里每帧重组本函数，
+    // 把新值作为参数交给 graphicsLayer，保证画面真的更新。
+    val scaleValue = scale.value
+    val panXValue = panX.value
+    val panYValue = panY.value
 
     LaunchedEffect(art, running) {
         if (!running) return@LaunchedEffect
@@ -546,10 +552,10 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale.value
-                    scaleY = scale.value
-                    translationX = panX.value * size.width
-                    translationY = panY.value * size.height
+                    scaleX = scaleValue
+                    scaleY = scaleValue
+                    translationX = panXValue * size.width
+                    translationY = panYValue * size.height
                 },
         )
         // 压暗保证白歌词可读；不再对整张图去饱和
