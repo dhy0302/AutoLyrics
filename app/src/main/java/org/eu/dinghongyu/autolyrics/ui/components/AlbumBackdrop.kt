@@ -454,16 +454,15 @@ fun FluidBackdrop(
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
-    // 只用 CPU 模糊（BitmapBlur），绝不用软件 Canvas 绘制：
-    // 在部分 ROM 上往 Bitmap Canvas 画会得到纯黑图。
-    var artwork by remember { mutableStateOf<Array<Bitmap>?>(null) }
+    var art by remember { mutableStateOf<FlowingArt?>(null) }
 
+    // 纯 CPU 处理：模糊 + Salt 网格扭曲 + 平均色。绝不用软件 Canvas。
     LaunchedEffect(cover) {
-        artwork = if (cover == null) {
+        art = if (cover == null) {
             null
         } else {
             withContext(Dispatchers.Default) {
-                runCatching { FlowingArtwork.process(cover) }.getOrNull()
+                runCatching { FlowingArtwork.prepare(cover) }.getOrNull()
             }
         }
     }
@@ -503,13 +502,18 @@ fun FluidBackdrop(
     val a3 = angle3.value
 
     Box(modifier.fillMaxSize()) {
-        val layers = artwork
-        if (layers != null && layers.isNotEmpty()) {
-            // 底层：慢速大图旋转
+        val current = art
+        if (current != null) {
+            // Salt 的做法：底色用封面的平均色，旋转时露出的边角是同色，
+            // 不会出现硬边斜带。
+            Box(Modifier.fillMaxSize().background(Color(current.averageColor)))
+
+            val texture = current.texture.asImageBitmap()
+            // 三层同源纹理，各自不同角度/缩放（Salt 用同一张 currentBitmap 三次）
             Image(
-                bitmap = layers[0].asImageBitmap(),
+                bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -518,11 +522,10 @@ fun FluidBackdrop(
                         scaleY = 1.06f
                     },
             )
-            // 中层：反向中速
             Image(
-                bitmap = layers[1].asImageBitmap(),
+                bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -532,17 +535,16 @@ fun FluidBackdrop(
                         alpha = 0.45f
                     },
             )
-            // 顶层：快速反向，低透明度做纹理
             Image(
-                bitmap = layers[2].asImageBitmap(),
+                bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a3
-                        scaleX = 1.24f
-                        scaleY = 1.24f
+                        scaleX = 1.22f
+                        scaleY = 1.22f
                         alpha = 0.28f
                     },
             )
@@ -581,17 +583,42 @@ fun FluidBackdrop(
  *
  * 参数不是照抄：网格偏移用固定相位的正弦场生成，避免复制别人的 mesh 数组。
  */
+/** 流动背景素材：扭曲纹理 + 平均色底。 */
+data class FlowingArt(val texture: Bitmap, val averageColor: Int)
+
 private object FlowingArtwork {
 
-    fun process(src: Bitmap): Array<Bitmap> {
+    /** 流动背景素材：扭曲后的纹理 + 封面平均色。 */
+    fun prepare(src: Bitmap): FlowingArt {
         val square = centerCropSquare(src)
-        // 纯 CPU：centerCrop -> BitmapBlur -> 三个尺寸。
-        // 不做任何 Canvas 绘制（软件 Canvas 在部分 ROM 上会画出纯黑图）。
-        val soft = BitmapBlur.blur(square, downSize = 96, radius = 5)
-        val base = Bitmap.createScaledBitmap(soft, 96, 96, true)
-        val mid = Bitmap.createScaledBitmap(soft, 128, 128, true)
-        val top = Bitmap.createScaledBitmap(soft, 64, 64, true)
-        return arrayOf(base, mid, top)
+        // 1) CPU 模糊（大色块）
+        val soft = BitmapBlur.blur(square, downSize = 160, radius = 6)
+        // 2) Salt 的 5 组预设网格之一，做静态扭曲
+        val preset = SaltMesh.presetFor(square.hashCode())
+        val warped = SaltMesh.warp(soft, preset)
+        // 3) 封面平均色：旋转露边时作为底色，避免硬边
+        val avg = averageColor(soft)
+        return FlowingArt(warped, avg)
+    }
+
+    /** Salt 在 setArtwork 里同样会采样封面求平均色。 */
+    private fun averageColor(src: Bitmap): Int {
+        val probe = Bitmap.createScaledBitmap(src, 8, 8, false)
+        val pixels = IntArray(64)
+        probe.getPixels(pixels, 0, 8, 0, 0, 8, 8)
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        for (p in pixels) {
+            r += (p shr 16) and 0xFF
+            g += (p shr 8) and 0xFF
+            b += p and 0xFF
+        }
+        return android.graphics.Color.rgb(
+            (r / 64).toInt().coerceIn(0, 255),
+            (g / 64).toInt().coerceIn(0, 255),
+            (b / 64).toInt().coerceIn(0, 255),
+        )
     }
 
     private fun centerCropSquare(src: Bitmap): Bitmap {
