@@ -481,6 +481,7 @@ fun FluidBackdrop(
             update = { view ->
                 view.setArtwork(artwork)
                 view.setAccent(colors.tertiary.toArgb())
+                view.setFallbackColor(colors.primary.toArgb())
                 view.setDynamic(true)
                 view.setAllowDynamicRunning(true)
                 view.setPaused(!running)
@@ -512,16 +513,12 @@ private object FlowingArtwork {
 
     fun process(context: Context, src: Bitmap): Array<Bitmap> {
         val square = centerCropSquare(src)
-        // 1) 缩小 + RenderScript 高斯模糊（SaltPlayer 同款 Toolkit 路线；
-        //    platform RenderScript 在 API 26+ 可用，失败再退回 Box blur）
-        val small = Bitmap.createScaledBitmap(square, 160, 160, true)
-        val soft = rsBlur(context, small, 20f)
-        // 2) 不再在预处理里 drawBitmapMesh——这条软件 Canvas 路径在部分 ROM
-        //    会输出纯黑；mesh 统一交给 FlowingLightView 的硬件 onDraw。
-        //    静态背景已经证明“BitmapBlur 原图”是正常有颜色的。
-        val base = finalize(soft, 96, 1.45f)
-        val mid = finalize(soft, 128, 1.30f)
-        val top = finalize(soft, 64, 1.60f)
+        // 只用静态背景那条已验证正常的路径：centerCrop -> BitmapBlur。
+        // 不做 mesh / ColorMatrix / luma 叠加——这些是可能产出黑图的步骤。
+        val soft = BitmapBlur.blur(square, downSize = 64, radius = 4)
+        val base = Bitmap.createScaledBitmap(soft, 96, 96, true)
+        val mid = Bitmap.createScaledBitmap(soft, 128, 128, true)
+        val top = Bitmap.createScaledBitmap(soft, 64, 64, true)
         return arrayOf(base, mid, top)
     }
 
