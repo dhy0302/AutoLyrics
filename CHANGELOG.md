@@ -11,6 +11,28 @@
 
 ---
 
+## v1.19.22 · build100
+
+### 按 SaltPlayer 的真实绘制顺序重写
+
+反编译 `onDraw` 后确认，之前顺序完全错了。SaltPlayer 是：
+
+1. 3 个旋转层先合成到 buffer；
+2. 对合成后的 buffer 做 `drawBitmapMesh`；
+3. **对整个 mesh 结果做模糊**；
+4. 叠一层 alpha=64 的清晰图；
+5. 最后画遮罩。
+
+我之前是“先模糊封面，再画层/网格”，所以既不会动态糊，也会保留锐边。
+
+现在 `FlowingLightView` 每帧：
+
+- 把 3 层（100/70/40 秒角度）画进 512×512 scene；
+- 对 scene 做静态 5×5 mesh；
+- 对 mesh 结果 `BitmapBlur`（160px / radius 5）；
+- 将模糊结果铺满屏幕，再叠 alpha=64 的清晰层；
+- 顶部/底部渐变。
+
 ## v1.19.21 · build99
 
 ### 修两处确定错误

@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
+import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import android.animation.ValueAnimator
 import android.view.animation.LinearInterpolator
 import kotlin.math.max
@@ -94,6 +96,17 @@ class FlowingLightView @JvmOverloads constructor(
     private var meshPx = FloatArray(0)
     private var meshW = -1
     private var meshH = -1
+
+    // 每帧合成缓冲：三层 → mesh → 模糊（SaltPlayer 的 onDraw 顺序）
+    private var scene: Bitmap? = null
+    private var sceneCanvas: Canvas? = null
+    private var meshed: Bitmap? = null
+    private var meshCanvas: Canvas? = null
+    private val blurPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val sharpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        alpha = 64
+    }
+    private var dstRect = Rect()
 
     private val layerScale = floatArrayOf(1.0f, 1.14f, 1.28f)
     private val layerAlpha = intArrayOf(255, 96, 64)
@@ -228,53 +241,60 @@ class FlowingLightView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val bmp = layers?.getOrNull(0)
-        val w = width.toFloat()
-        val h = height.toFloat()
+        val w = width
+        val h = height
         canvas.drawColor(Color.BLACK)
-        if (bmp == null || w <= 0f || h <= 0f) return
+        if (w <= 0 || h <= 0) return
+        val base = layers?.getOrNull(0) ?: return
 
-        // ---- 3 个独立层：对应 SaltPlayer 的 3 个 ValueAnimator ----
-        // 100s 正转 / 70s 反转 / 40s 反转，全部线性无限。
+        // 1) 每帧把 3 个旋转层合成到 512×512 scene（与 Salt 的 buffer 等价）
+        val sceneBmp = ensureScene()
+        val sc = sceneCanvas ?: return
+        sc.drawColor(Color.BLACK)
         val angles = floatArrayOf(angle1, angle2, angle3)
         val layerCount = if (reducedEffects) 1 else 3
         for (i in 0 until layerCount) {
-            val layer = layers?.getOrNull(i) ?: bmp
+            val layer = layers?.getOrNull(i) ?: base
             val m = layerMatrices[i]
             m.reset()
-            val fill = max(w / layer.width, h / layer.height)
+            val fill = max(sceneBmp.width / layer.width, sceneBmp.height / layer.height)
             val scale = fill * layerScale[i]
-            m.setScale(scale, scale, w * 0.5f, h * 0.5f)
-            m.postRotate(angles[i], w * 0.5f, h * 0.5f)
+            m.setScale(scale, scale, sceneBmp.width * 0.5f, sceneBmp.height * 0.5f)
+            m.postRotate(angles[i], sceneBmp.width * 0.5f, sceneBmp.height * 0.5f)
             layerPaint.alpha = layerAlpha[i]
-            canvas.drawBitmap(layer, m, layerPaint)
+            sc.drawBitmap(layer, m, layerPaint)
         }
 
-        // ---- 静态 mesh：SaltPlayer 是从 5 组预设里随机选一组 ----
+        // 2) 静态预设 mesh（5×5），作用在合成后的 scene 上
+        val meshBmp = ensureMeshed()
+        val mc = meshCanvas ?: return
+        mc.drawColor(Color.BLACK)
         val preset = meshPresets[meshIndex]
-        if (meshPx.size != preset.size || meshW != width || meshH != height) {
+        if (meshPx.size != preset.size || meshW != sceneBmp.width || meshH != sceneBmp.height) {
             meshPx = FloatArray(preset.size)
             var i = 0
             while (i < preset.size) {
-                meshPx[i] = preset[i] * w
-                meshPx[i + 1] = preset[i + 1] * h
+                meshPx[i] = preset[i] * sceneBmp.width
+                meshPx[i + 1] = preset[i + 1] * sceneBmp.height
                 i += 2
             }
-            meshW = width
-            meshH = height
+            meshW = sceneBmp.width
+            meshH = sceneBmp.height
         }
-        canvas.drawBitmapMesh(bmp, 5, 5, meshPx, 0, null, 0, meshPaint)
+        mc.drawBitmapMesh(sceneBmp, 5, 5, meshPx, 0, null, 0, meshPaint)
 
-        // 补充色：极低透明度，给画面一点封面衍生色
-        meshPaint.color = accentColor
-        meshPaint.alpha = 10
-        canvas.drawRect(0f, 0f, w, h, meshPaint)
-        meshPaint.alpha = 255
+        // 3) 对合成+mesh 后的结果做模糊（每帧），再铺满屏幕
+        val blurred = BitmapBlur.blur(meshBmp, downSize = 160, radius = 5)
+        dstRect.set(0, 0, w, h)
+        canvas.drawBitmap(blurred, null, dstRect, blurPaint)
 
-        // 可读性遮罩：顶部/底部渐变压暗
+        // 4) SaltPlayer 会再叠一层 alpha=64 的清晰图，增加纹理/层次
+        canvas.drawBitmap(meshBmp, null, dstRect, sharpPaint)
+
+        // 5) 可读性遮罩
         val shade = Paint(Paint.ANTI_ALIAS_FLAG)
         shade.shader = LinearGradient(
-            0f, 0f, 0f, h,
+            0f, 0f, 0f, h.toFloat(),
             intArrayOf(
                 Color.argb(90, 0, 0, 0),
                 Color.TRANSPARENT,
@@ -284,6 +304,32 @@ class FlowingLightView @JvmOverloads constructor(
             floatArrayOf(0f, 0.18f, 0.72f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, w, h, shade)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), shade)
+    }
+
+    private fun ensureScene(): Bitmap {
+        val side = 512
+        val existing = scene
+        if (existing != null && !existing.isRecycled && existing.width == side && existing.height == side) {
+            return existing
+        }
+        existing?.recycle()
+        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        scene = bmp
+        sceneCanvas = Canvas(bmp)
+        meshPx = FloatArray(0)
+        return bmp
+    }
+
+    private fun ensureMeshed(): Bitmap {
+        val existing = meshed
+        if (existing != null && !existing.isRecycled && existing.width == 512 && existing.height == 512) {
+            return existing
+        }
+        existing?.recycle()
+        val bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        meshed = bmp
+        meshCanvas = Canvas(bmp)
+        return bmp
     }
 }
