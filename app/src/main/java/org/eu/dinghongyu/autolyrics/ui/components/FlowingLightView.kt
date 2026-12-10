@@ -38,6 +38,7 @@ class FlowingLightView @JvmOverloads constructor(
     private var paused = false
     private var attached = false
     private var accentColor = Color.WHITE
+    private var fallbackColor = Color.DKGRAY
     private var reducedEffects = false
     private var dynamic = true
     private var allowDynamicRunning = true
@@ -217,6 +218,11 @@ class FlowingLightView @JvmOverloads constructor(
         accentColor = color
     }
 
+    /** 没有封面时用它兜底，避免整屏纯黑。 */
+    fun setFallbackColor(color: Int) {
+        fallbackColor = color
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
@@ -243,7 +249,7 @@ class FlowingLightView @JvmOverloads constructor(
         super.onDraw(canvas)
         val w = width
         val h = height
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(fallbackColor)
         if (w <= 0 || h <= 0) return
         val base = layers?.getOrNull(0) ?: return
 
@@ -265,39 +271,20 @@ class FlowingLightView @JvmOverloads constructor(
             sc.drawBitmap(layer, m, layerPaint)
         }
 
-        // 2) 静态预设 mesh（5×5），作用在合成后的 scene 上
-        val meshBmp = ensureMeshed()
-        val mc = meshCanvas ?: return
-        mc.drawColor(Color.BLACK)
-        val preset = meshPresets[meshIndex]
-        if (meshPx.size != preset.size || meshW != sceneBmp.width || meshH != sceneBmp.height) {
-            meshPx = FloatArray(preset.size)
-            var i = 0
-            while (i < preset.size) {
-                meshPx[i] = preset[i] * sceneBmp.width
-                meshPx[i + 1] = preset[i + 1] * sceneBmp.height
-                i += 2
-            }
-            meshW = sceneBmp.width
-            meshH = sceneBmp.height
-        }
-        mc.drawBitmapMesh(sceneBmp, 5, 5, meshPx, 0, null, 0, meshPaint)
-
-        // 3) 对合成+mesh 后的结果做模糊（每帧），再铺满屏幕。
-        // 逐级兜底：某些 ROM 上某一级可能输出纯黑，不能直接铺黑。
-        val blurred = BitmapBlur.blur(meshBmp, downSize = 160, radius = 5)
+        // 2) 对合成后的 scene 做模糊（每帧），再铺满屏幕。
+        // 暂不使用 drawBitmapMesh：它在部分 ROM/Canvas 上会输出黑图，
+        // 先保证「有颜色 + 有模糊 + 有旋转」，mesh 之后再单独验证。
+        val blurred = BitmapBlur.blur(sceneBmp, downSize = 160, radius = 5)
         dstRect.set(0, 0, w, h)
         val source = when {
             !isMostlyBlack(blurred) -> blurred
-            !isMostlyBlack(meshBmp) -> meshBmp
             !isMostlyBlack(sceneBmp) -> sceneBmp
             else -> null
         }
         if (source != null) {
             canvas.drawBitmap(source, null, dstRect, blurPaint)
             if (source === blurred) {
-                // 只有模糊成功时才叠清晰层；否则会把黑图又叠出来
-                canvas.drawBitmap(meshBmp, null, dstRect, sharpPaint)
+                canvas.drawBitmap(sceneBmp, null, dstRect, sharpPaint)
             }
         } else {
             canvas.drawColor(Color.BLACK)
