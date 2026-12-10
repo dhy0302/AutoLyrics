@@ -17,6 +17,7 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 
 /**
@@ -57,6 +58,10 @@ class NeteaseSourceTest {
      */
     @Test
     fun neteaseKnownSongReturnsWordLevel() = runBlocking {
+        Assume.assumeTrue(
+            "外部接口测试默认跳过（RUN_NETWORK_TESTS=1 开启）",
+            System.getenv("RUN_NETWORK_TESTS") == "1",
+        )
         val candidate = Candidate(
             sourceId = "netease",
             id = "185811",
@@ -86,6 +91,10 @@ class NeteaseSourceTest {
     /** 搜索链路仍可用：关键字能拿到候选。 */
     @Test
     fun neteaseSearchStillWorks() = runBlocking {
+        Assume.assumeTrue(
+            "外部接口测试默认跳过（RUN_NETWORK_TESTS=1 开启）",
+            System.getenv("RUN_NETWORK_TESTS") == "1",
+        )
         val result = NeteaseSource.search(TrackInfo(title = "夜曲", artist = "周杰伦"))
         assertFalse("搜索不应报失败", result.failed)
         assertTrue("应有候选", result.candidates.isNotEmpty())
