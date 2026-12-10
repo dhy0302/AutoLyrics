@@ -11,6 +11,23 @@
 
 ---
 
+## v1.19.9 · build87
+
+### 修复：背景仍然是静态的
+
+v1.19.8 把运动放在 `Canvas` 的 draw 阶段读时钟，但这在 Compose 里不能稳定
+触发逐帧重绘：参数在变，画面不一定重画。用户实测就是完全静态。
+
+改为 **Ken Burns + graphicsLayer**：
+
+- 每 3.6 秒随机一组目标：缩放 1.28~1.50、平移 ±10% / ±8%；
+- 用 `Animatable` + `FastOutSlowInEasing` 过渡；
+- 通过 `Modifier.graphicsLayer` 应用缩放/位移 —— 属性动画由渲染层驱动，
+  不经过重组，也不依赖 draw 阶段的 State 订阅；
+- 暂停时取消协程，`Animatable` 冻结在当前值，画面原地停住。
+
+这版应该能明显看出背景在缓慢放大/移动。
+
 ## v1.19.8 · build86
 
 ### 重做：改用「封面预处理 + Ken Burns」的流光

@@ -21,8 +21,9 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -31,24 +32,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import coil.request.CachePolicy
@@ -57,11 +53,11 @@ import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -480,12 +476,11 @@ fun FluidBackdrop(
     }
 
     val running = animationScale > 0.01f
-    val clock = rememberFluidClock(running)
 
     Box(modifier.fillMaxSize()) {
         val art = artwork
         if (art != null) {
-            FlowingArtworkCanvas(art = art, clock = clock)
+            FlowingArtworkCanvas(art = art, running = running)
         } else {
             // 没有封面时退回三色渐变；仍不做去饱和
             Box(
@@ -502,43 +497,76 @@ fun FluidBackdrop(
     }
 }
 
-/** 只做两件事：按 elapsed 平移/缩放预处理好的封面，再叠一层可读性蒙层。 */
+/**
+ * Ken Burns 式运动：每 3.6 秒换一组随机目标（缩放 1.28~1.50、平移 ±10%），
+ * 用 `Animatable` 平滑过渡。
+ *
+ * 为什么不用 draw 里读时钟：绘制阶段读 State 是否触发重绘依赖具体 Compose 版本，
+ * 很容易变成「参数在变、画面不动」。`graphicsLayer` 的属性动画由渲染层驱动，
+ * 不经过重组，也不依赖 draw 阶段的订阅，稳定得多。
+ *
+ * 暂停时 `running=false` 取消 LaunchedEffect，Animatable 停在当前值；
+ * 画面原地冻结，不会跳变，也不会切到另一张图。
+ */
 @Composable
-private fun FlowingArtworkCanvas(art: Bitmap, clock: MutableFloatState) {
+private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
     val image = remember(art) { art.asImageBitmap() }
-    Canvas(Modifier.fillMaxSize()) {
-        val e = clock.floatValue
-        val tau = (2.0 * PI).toFloat()
+    val scale = remember(art) { Animatable(1.28f) }
+    val panX = remember(art) { Animatable(0f) }
+    val panY = remember(art) { Animatable(0f) }
 
-        // 30s / 20s 两个周期都是 60s 的约数，时间轴回绕时严格闭合。
-        val zoom = 1.10f + 0.06f * sin(tau * e / 30f)
-        val base = max(size.width / art.width, size.height / art.height)
-        val scale = base * zoom
-        val dstW = art.width * scale
-        val dstH = art.height * scale
-        val dx = (size.width - dstW) / 2f + sin(tau * e / 20f) * size.width * 0.055f
-        val dy = (size.height - dstH) / 2f + cos(tau * e / 30f) * size.height * 0.045f
+    LaunchedEffect(art, running) {
+        if (!running) return@LaunchedEffect
+        val random = Random(art.hashCode())
+        while (true) {
+            val targetScale = 1.28f + random.nextFloat() * 0.22f
+            val targetX = (random.nextFloat() * 2f - 1f) * 0.10f
+            val targetY = (random.nextFloat() * 2f - 1f) * 0.08f
+            coroutineScope {
+                launch {
+                    scale.animateTo(targetScale, tween(3600, easing = FastOutSlowInEasing))
+                }
+                launch {
+                    panX.animateTo(targetX, tween(3600, easing = FastOutSlowInEasing))
+                }
+                launch {
+                    panY.animateTo(targetY, tween(3600, easing = FastOutSlowInEasing))
+                }
+            }
+            // 到目标后停一小会儿，再换下一组；纯连续运动会显得机械
+            kotlinx.coroutines.delay(600)
+        }
+    }
 
-        drawImage(
-            image = image,
-            srcOffset = IntOffset.Zero,
-            srcSize = IntSize(art.width, art.height),
-            dstOffset = IntOffset(dx.roundToInt(), dy.roundToInt()),
-            dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
-            filterQuality = FilterQuality.Medium,
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Image(
+            bitmap = image,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    translationX = panX.value * size.width
+                    translationY = panY.value * size.height
+                },
         )
-
-        // 压暗一层，保证白歌词可读；不再对整张图去饱和
-        drawRect(Color.Black.copy(alpha = 0.30f))
-        drawRect(
-            Brush.verticalGradient(
-                listOf(
-                    Color.Black.copy(alpha = 0.35f),
-                    Color.Transparent,
-                    Color.Transparent,
-                    Color.Black.copy(alpha = 0.55f),
+        // 压暗保证白歌词可读；不再对整张图去饱和
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                        )
+                    )
                 )
-            )
         )
     }
 }
@@ -635,58 +663,6 @@ private object FlowingArtwork {
         return out
     }
 }
-
-/**
- * v1.17.0：一条**只由自己推进**的动画时间轴，`running` 为 false 时原地冻结。
- *
- * ## 为什么不用 `rememberInfiniteTransition`
- *
- * 它的动画由框架按帧驱动，我们只能「读」当前值，**没法让它真的停下来**。
- * 而本项目的需求恰恰是「暂停时冻结」—— 之前用 `timeSec * animationScale`
- * 变通，结果冻结期timeSec 照跑，恢复时瞬移（见调用处注释）。
- *
- * ## 实现要点
- *
- * 用 `withFrameNanos` 而不是 `animateFloatAsState`：前者只在**组合期**
- * 读一次、且能自己判断要不要推进；后者即使目标值不变，
- * 动画驱动器仍在持续产帧。
- *
- * 冻结时**不进入** `withFrameNanos` 循环，于是连帧回调都不注册了
- * —— 这是省电的完整闭环：着色器短路（GPU） + 时间轴停摆（CPU 回调）。
- *
- * 累加而非直接取 `frameTime / 1e9`：后者的绝对值会随 App 启动时长增长，
- * 60 秒一个循环的着色器会在长时间运行后精度变差（float尾数不够）。
- * 从 0 开始自己累加、并在 [FLUID_PERIOD] 处回绕，与原来的
- * `infiniteRepeatable(Restart)` 行为一致。
- *
- * @return 当前时间（秒）。**必须返回 [MutableFloatState] 而不是 [State]**——
- *   调用方在 draw 块里用 `.floatValue` 读，那是个扩展属性，
- *   声明成 `State<Float>` 就编译不过（CI build56 实测）。
- */
-@Composable
-private fun rememberFluidClock(running: Boolean): MutableFloatState {
-    val clock = remember { mutableFloatStateOf(0f) }
-    // key 里带上 running：false→true 时协程重启，接着冻结前的值继续累加。
-    // 不需要「记下暂停瞬间的值」—— 冻结期它本来就没动过。
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        // last 在协程的 while 里跨帧保持，只用于算相邻两帧的时间差。
-        // 协程被取消（running 变 false）时整个作用域结束，不存在残留。
-        var last = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                val delta = (now - last) / 1_000_000_000f
-                last = now
-                val next = clock.floatValue + delta
-                clock.floatValue = if (next >= FLUID_PERIOD) next - FLUID_PERIOD else next
-            }
-        }
-    }
-    return clock
-}
-
-/** 时间轴回绕周期（秒），与旧版 `infiniteRepeatable` 的 60 秒一致。 */
-private const val FLUID_PERIOD = 60f
 
 /**
  * Apple Music 风格背景：静态磨砂专辑封面 + 暗色压暗 + 上下渐变。
