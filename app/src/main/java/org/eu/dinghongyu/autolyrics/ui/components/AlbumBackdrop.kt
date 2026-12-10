@@ -535,8 +535,11 @@ private object FlowingArtwork {
     }
 
     private fun finalize(src: Bitmap, size: Int, saturation: Float): Bitmap {
+        // 关键：缩放后必须再模糊一次。直接由 720px mesh 图缩到 96px
+        // 会保留边缘；RenderScript 一旦在当前 ROM 上没生效，背景就是清晰的。
         val scaled = Bitmap.createScaledBitmap(src, size, size, true)
-        return overlayByLuma(saturate(scaled, saturation))
+        val softened = BitmapBlur.blur(scaled, downSize = size, radius = 4)
+        return overlayByLuma(saturate(softened, saturation))
     }
 
     private fun meanAbsDiff(a: Bitmap, b: Bitmap): Float {

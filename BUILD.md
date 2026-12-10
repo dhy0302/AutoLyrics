@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.20-build98`。
+每个版本一个独立 Release，tag 形如 `v1.19.21-build99`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.20-build98-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.20-build98-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.21-build99-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.21-build99-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 98 / versionName 1.19.20
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 99 / versionName 1.19.21
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2822,3 +2822,44 @@ SaltPlayer 的 `<init>` 里是三个真实 `ValueAnimator.ofFloat`：
   三个 ValueAnimator `isStarted=true`；
 - 暂停后 `isPaused=true`，角度不再变化；
 - 背景 8×8 采样平均差 > 5（与原始封面比）。
+
+## v1.19.21 build99：最终模糊 + 启动条件修正
+
+### 确定错误 1：finalize 没有模糊
+
+```kotlin
+val scaled = Bitmap.createScaledBitmap(src, 720, 96, true)
+return saturate(scaled)
+```
+
+720px 的 mesh 图缩到 96px 仍有明显边缘；一旦 RenderScript 是 no-op，
+背景就是清晰的。现在 `finalize` 内再跑一次 `BitmapBlur.blur(scaled, radius=4)`。
+
+### 确定错误 2：多出的 visible 条件
+
+Salt 的 `Ϳ()` 是：
+
+```
+!paused && allowDynamicRunning && dynamic
+```
+
+可见性由 `onVisibilityChanged -> setPaused(true)` 表达。之前 `shouldRun`
+额外要求 `visible`，初次回调如果为 false 会彻底锁死。现在改为
+`visibilityPaused`，不额外阻断。
+
+### 确定错误 3：播放状态误冻结
+
+`freezeBackdropOnPause` 默认 true。Spotify 等外部播放器短时间不报
+`STATE_PLAYING` 时，`playing=false` 会把背景冻死。现在条件改为：
+
+```
+settings.freezeBackdropOnPause && !playing && state.track == null
+```
+
+有当前歌曲时不再因 playing 状态缺失而冻结。
+
+### 验证
+
+- 处理后的 96px 图必须有明显模糊，不应保留 720px 边缘；
+- 有歌曲时 ValueAnimator 的 angle1/2/3 必须持续变化；
+- 切到后台/不可见时应暂停，恢复可见后继续。
