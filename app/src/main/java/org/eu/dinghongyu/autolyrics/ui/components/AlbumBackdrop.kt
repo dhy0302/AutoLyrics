@@ -15,14 +15,18 @@ package org.eu.dinghongyu.autolyrics.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.os.Build
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -36,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -43,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import org.eu.dinghongyu.autolyrics.R
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
@@ -514,9 +520,8 @@ fun FluidBackdrop(
  */
 @Composable
 private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
-    val image = remember(art) { art.asImageBitmap() }
     val phase = remember(art) { Animatable(0f) }
-    // 组合期读，保证每帧重组并更新图层（v1.19.9 的教训）
+    // 组合期读：保证每帧重组，进而让 Canvas 的 draw lambda 更新
     val p = phase.value
 
     LaunchedEffect(art, running) {
@@ -527,14 +532,81 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
                 targetValue = phase.value + twoPi,
                 animationSpec = tween(20_000, easing = LinearEasing),
             )
-            // 回绕而不是归零：sin/cos 周期为 2π，画面严格连续
+            // 回绕不归零：sin/cos 周期为 2π，画面严格连续
             phase.snapTo(phase.value - twoPi)
         }
     }
 
-    val scaleValue = 1.72f + 0.20f * sin(2f * p) + 0.05f * cos(3f * p)
-    val panXValue = 0.18f * sin(p) + 0.04f * sin(3f * p)
-    val panYValue = 0.12f * cos(p) + 0.03f * cos(2f * p)
+    if (Build.VERSION.SDK_INT >= 33) {
+        FlowingWarpCanvas(art = art, time = p)
+    } else {
+        // 低版本没有 RuntimeShader，退回轻微整体漂移
+        FlowingPanFallback(art = art, p = p)
+    }
+}
+
+/**
+ * Android 13+：AGSL 对封面纹理做 UV 形变。画面内部在流，整体不平移。
+ */
+@Composable
+private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
+    val context = LocalContext.current
+    val shader = remember(context) {
+        runCatching {
+            android.graphics.RuntimeShader(
+                context.resources.openRawResource(R.raw.fluid_warp)
+                    .bufferedReader().use { it.readText() }
+            )
+        }.getOrNull()
+    }
+    val artShader = remember(art) {
+        BitmapShader(art, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+            }
+        }
+    }
+
+    if (shader == null) {
+        // 个别 ROM 解析不了 AGSL：退回整体漂移，至少不是静态
+        FlowingPanFallback(art = art, p = time)
+        return
+    }
+
+    val brush = remember(shader) { ShaderBrush(shader) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Canvas(Modifier.fillMaxSize()) {
+            shader.setInputShader("uArt", artShader)
+            shader.setFloatUniform("uResolution", size.width, size.height)
+            shader.setFloatUniform("uArtSize", art.width.toFloat())
+            shader.setFloatUniform("uTime", time)
+            drawRect(brush = brush, size = size)
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                        )
+                    )
+                )
+        )
+    }
+}
+
+/** 低版本/AGSL 失败时的降级：整体漂移，幅度比 v1.19.12 收敛。 */
+@Composable
+private fun FlowingPanFallback(art: Bitmap, p: Float) {
+    val image = remember(art) { art.asImageBitmap() }
+    val scaleValue = 1.55f + 0.12f * sin(2f * p)
+    val panXValue = 0.10f * sin(p) + 0.02f * sin(3f * p)
+    val panYValue = 0.07f * cos(p) + 0.015f * cos(2f * p)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Image(
@@ -550,22 +622,7 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
                     translationY = panYValue * size.height
                 },
         )
-        // 压暗保证白歌词可读；不再对整张图去饱和
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Transparent,
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
-                        )
-                    )
-                )
-        )
     }
 }
 
