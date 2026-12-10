@@ -10,8 +10,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import android.animation.ValueAnimator
-import android.view.animation.LinearInterpolator
+import android.view.Choreographer
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -50,17 +49,32 @@ class FlowingLightView @JvmOverloads constructor(
     private val rows = 12
     private val mesh = FloatArray((cols + 1) * (rows + 1) * 2)
 
-    private val layerScale = floatArrayOf(1.12f, 1.32f, 1.52f)
-    private val layerAlpha = intArrayOf(96, 64, 40)
+    private val layerScale = floatArrayOf(1.20f, 1.50f, 1.80f)
+    private val layerAlpha = intArrayOf(120, 80, 48)
     private val layerPhase = floatArrayOf(0f, 2.1f, 4.2f)
+    private val layerSpeed = floatArrayOf(1.0f, -0.83f, 0.67f)
 
-    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 20_000L
-        repeatCount = ValueAnimator.INFINITE
-        interpolator = LinearInterpolator()
-        addUpdateListener {
+    private var phaseSeconds = 0f
+    private var lastFrameNanos = 0L
+    private var framePosted = false
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            framePosted = false
+            if (paused || !attached) return
+            if (lastFrameNanos != 0L) {
+                phaseSeconds += (frameTimeNanos - lastFrameNanos) / 1_000_000_000f
+            }
+            lastFrameNanos = frameTimeNanos
             invalidate()
+            postFrame()
         }
+    }
+
+    private fun postFrame() {
+        if (framePosted || paused || !attached) return
+        framePosted = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     fun setArtwork(bitmap: Bitmap?) {
@@ -73,11 +87,10 @@ class FlowingLightView @JvmOverloads constructor(
         if (paused == value) return
         paused = value
         if (value) {
-            if (animator.isStarted) animator.pause()
+            lastFrameNanos = 0L
         } else {
-            if (attached) {
-                if (animator.isStarted) animator.resume() else animator.start()
-            }
+            lastFrameNanos = 0L
+            if (attached) postFrame()
         }
     }
 
@@ -88,14 +101,14 @@ class FlowingLightView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
-        if (!paused) {
-            if (animator.isStarted) animator.resume() else animator.start()
-        }
+        lastFrameNanos = 0L
+        if (!paused) postFrame()
     }
 
     override fun onDetachedFromWindow() {
         attached = false
-        animator.cancel()
+        framePosted = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
         super.onDetachedFromWindow()
     }
 
@@ -107,7 +120,7 @@ class FlowingLightView @JvmOverloads constructor(
         canvas.drawColor(Color.BLACK)
         if (bmp == null || w <= 0f || h <= 0f) return
 
-        val t = animator.animatedFraction * (2f * Math.PI.toFloat())
+        val t = phaseSeconds
 
         // ---- 网格层：内部形变，不是整图平移 ----
         val cw = w / cols
@@ -135,16 +148,17 @@ class FlowingLightView @JvmOverloads constructor(
             m.reset()
             // 位图只有 240px，必须先按屏幕铺满，不能直接 setScale(1.x)
             val fill = max(w / bmp.width, h / bmp.height)
-            val scale = fill * layerScale[i] * (1f + 0.04f * sin(t * 0.7f + layerPhase[i]))
+            val tl = t * layerSpeed[i] + layerPhase[i]
+            val scale = fill * layerScale[i] * (1f + 0.05f * sin(tl * 0.7f))
             m.setScale(scale, scale, w * 0.5f, h * 0.5f)
             m.postRotate(
-                sin(t * 0.55f + layerPhase[i]) * 3.2f,
+                sin(tl * 0.55f) * 4.5f,
                 w * 0.5f,
                 h * 0.5f,
             )
             m.postTranslate(
-                sin(t * 0.45f + layerPhase[i]) * w * 0.035f,
-                cos(t * 0.35f + layerPhase[i]) * h * 0.025f,
+                sin(tl * 0.45f) * w * 0.045f,
+                cos(tl * 0.35f) * h * 0.032f,
             )
             layerPaint.alpha = layerAlpha[i]
             canvas.drawBitmap(bmp, m, layerPaint)

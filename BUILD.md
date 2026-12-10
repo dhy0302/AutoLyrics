@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.16-build94`。
+每个版本一个独立 Release，tag 形如 `v1.19.17-build95`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.16-build94-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.16-build94-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.17-build95-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.17-build95-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 94 / versionName 1.19.16
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 95 / versionName 1.19.17
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2693,3 +2693,32 @@ AGSL 路线反复出现「灰、静态、整图摆动、像塑料」，而且 Sa
 - 它用 RenderScript Toolkit 模糊，我们用 Box blur；
 - 它有 FPS 监听/`setReducedEffects`，我们暂未做帧率限制。
   这三点是后续可继续对齐的部分。
+
+## v1.19.17 build95：Choreographer 逐帧 + 更重的模糊
+
+### 为什么不动
+
+`FlowingLightView` 原本用 `ValueAnimator` 驱动，但在这台设备上
+`onAttachedToWindow` / `setPaused` 的启动时序导致它没有持续出帧。
+不再依赖 ValueAnimator 状态机，改成：
+
+```kotlin
+Choreographer.getInstance().postFrameCallback(frameCallback)
+// 每帧 phaseSeconds += delta；invalidate()；再 postFrame()
+```
+
+`paused` 或未附着时停止重投；暂停冻结 `phaseSeconds`，恢复续走。
+
+### 为什么和 SaltPlayer 不像
+
+- 240px 最终纹理仍保留了封面的亮柱；SaltPlayer 的 RenderScript 模糊更重。
+  改为 **96px + radius 5**，只留大色块。
+- 三层原来共用同一速度，只是相位不同；现在速度 1.0 / -0.83 / 0.67，
+  缩放 1.20/1.50/1.80，层间真正错位。
+- 饱和度 1.65 → 1.45，避免过艳。
+
+### 仍未对齐
+
+- 3 层仍共用一张 Bitmap（SaltPlayer 是 3 张）；
+- 模糊仍是 Box blur，不是 RenderScript Toolkit；
+- 没有 FPS 限制 / reduced effects。
