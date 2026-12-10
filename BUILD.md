@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.7-build85`。
+每个版本一个独立 Release，tag 形如 `v1.19.8-build86`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.7-build85-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.7-build85-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.8-build86-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.8-build86-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 85 / versionName 1.19.7
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 86 / versionName 1.19.8
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2365,3 +2365,54 @@ Coil3 依赖。已加入 App 内「开源许可」页与 README 致谢表。
 - 纯解析测试（QRC 两种写法、`tx` 字段、酷我换算、ID 稳定性）仍然全跑。
 - 需要真实验证外部接口时：
   `RUN_NETWORK_TESTS=1 ./gradlew testDebugUnitTest`。
+
+
+## v1.19.8 build86：改用「封面预处理 + Ken Burns」
+
+### 为什么放弃 AGSL
+
+v1.19.7/1.19.7a 两版都在调 AGSL 参数：旋转幅度、层缩放、蒙层。
+结果是「灰 + 看不出动」。根因不是某个数字，而是路线：
+
+- 程序噪声/多层采样都在**重建**封面颜色，很容易把饱和度洗掉；
+- 同一张模糊纹理做小角度旋转，层与层几乎完全重合，运动不可见。
+
+### 改成什么
+
+参考 SaltPlayer 旧版 `FlowingLightView` 的公开逆向分析（闭源，仅思路），
+以及 CSDN 那篇实现说明，改成**直接处理封面位图**：
+
+1. 中心裁成正方形 → 缩到 160px；
+2. `BitmapBlur` 两趟盒式模糊（radius=6）；
+3. `Canvas.drawBitmapMesh` 做 5×5 网格扭曲（固定相位正弦场，非照抄 mesh 数组）；
+4. 放大到 720px → 第二次网格扭曲；
+5. 模糊到 240px；
+6. `ColorMatrix.setSaturation(1.65f)`；
+7. 采样 8×8 亮度：>0.78 加 0x40 黑，<0.18 加 0x30 白。
+
+只在**封面变化时**做一次，放 `Dispatchers.Default`；每帧只对成品位图
+做平移 + 缩放：
+
+- 缩放 `1.10 + 0.06*sin(2π·t/30)`；
+- 横向位移 `±5.5%` 屏宽（周期 20s），纵向 `±4.5%`（周期 30s）；
+- 两个周期都能整除 60s，时间轴回绕无缝。
+
+### 为什么这样能看见流动
+
+整张图每秒平移约 16px（1080 宽），旋转/缩放叠加后是**全局位移**，
+不是同一张图内部的小角度错位。即使图片很模糊，色块边界也会整体移动。
+
+### 删除
+
+- `fluid_bg.agsl`（AGSL 路径）
+- `FluidCanvasBackdrop`（径向渐变色块降级）
+- `BlurredCoverBase`
+- `AlbumColors.forShader()` 及饱和度/亮度封顶常量
+
+API 26+ 统一走位图管线；不再有「低版本效果差一些」的分叉。
+
+### 参考与许可
+
+- SaltPlayer 闭源，主仓库只放 APK/issue；仅采用公开文章描述的**思路**，
+  未复制代码。因此不写入「开源许可」页。
+- Metrolist（GPL-3.0）仍作为流动背景形态参考保留在许可页。

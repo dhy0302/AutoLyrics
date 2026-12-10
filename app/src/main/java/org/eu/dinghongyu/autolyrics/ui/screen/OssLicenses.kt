@@ -257,8 +257,8 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         version = null,
         license = "GNU General Public License v3.0",
         url = "https://github.com/MetrolistGroup/Metrolist",
-        usage = "播放器流动背景的参考：以模糊封面为纹理做多层错位采样 + 暗色蒙层；" +
-            "本项目为 Android-only 的 AGSL 独立实现",
+        usage = "播放器流动背景的形态参考：模糊封面 + 暗色蒙层；" +
+            "本项目采用网格扭曲 + 平移缩放的独立实现",
     ),
     OssLib(
         name = "LDDC",
