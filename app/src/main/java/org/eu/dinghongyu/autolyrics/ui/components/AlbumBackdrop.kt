@@ -15,13 +15,10 @@ package org.eu.dinghongyu.autolyrics.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
-import android.os.PowerManager
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,11 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
@@ -51,6 +48,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -456,40 +454,99 @@ fun FluidBackdrop(
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
-    val context = LocalContext.current
+    // 只用 CPU 模糊（BitmapBlur），绝不用软件 Canvas 绘制：
+    // 在部分 ROM 上往 Bitmap Canvas 画会得到纯黑图。
     var artwork by remember { mutableStateOf<Array<Bitmap>?>(null) }
 
-    // 位图预处理只做一次（模糊/mesh/饱和度），避免主线程卡顿
     LaunchedEffect(cover) {
-        if (cover == null) {
-            artwork = null
-            return@LaunchedEffect
-        }
-        artwork = withContext(Dispatchers.Default) {
-            runCatching { FlowingArtwork.process(context, cover) }.getOrNull()
+        artwork = if (cover == null) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                runCatching { FlowingArtwork.process(cover) }.getOrNull()
+            }
         }
     }
 
     val running = animationScale > 0.01f
-    val reduced = remember(context) {
-        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+
+    // 三个线性无限旋转：100s / 70s / 40s（与 SaltPlayer 的三个 ValueAnimator 一致）
+    val angle1 = remember { Animatable(0f) }
+    val angle2 = remember { Animatable(0f) }
+    val angle3 = remember { Animatable(0f) }
+
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        launch {
+            while (true) {
+                angle1.animateTo(360f, tween(100_000, easing = LinearEasing))
+                angle1.snapTo(0f)
+            }
+        }
+        launch {
+            while (true) {
+                angle2.animateTo(-360f, tween(70_000, easing = LinearEasing))
+                angle2.snapTo(0f)
+            }
+        }
+        launch {
+            while (true) {
+                angle3.animateTo(-360f, tween(40_000, easing = LinearEasing))
+                angle3.snapTo(0f)
+            }
+        }
     }
+
+    // 组合期读取，保证每帧重组、graphicsLayer 拿到新角度
+    val a1 = angle1.value
+    val a2 = angle2.value
+    val a3 = angle3.value
+
     Box(modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { ctx -> FlowingLightView(ctx) },
-            modifier = Modifier.fillMaxSize(),
-            update = { view ->
-                view.setArtwork(artwork)
-                view.setAccent(colors.tertiary.toArgb())
-                view.setFallbackColor(colors.primary.toArgb())
-                view.setDynamic(true)
-                view.setAllowDynamicRunning(true)
-                view.setPaused(!running)
-                view.setReducedEffects(reduced)
-            },
-        )
-        if (artwork == null) {
-            // 没有封面时仍给一层底色；View 自身是黑底
+        val layers = artwork
+        if (layers != null && layers.isNotEmpty()) {
+            // 底层：慢速大图旋转
+            Image(
+                bitmap = layers[0].asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = a1
+                        scaleX = 1.06f
+                        scaleY = 1.06f
+                    },
+            )
+            // 中层：反向中速
+            Image(
+                bitmap = layers[1].asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = a2
+                        scaleX = 1.14f
+                        scaleY = 1.14f
+                        alpha = 0.45f
+                    },
+            )
+            // 顶层：快速反向，低透明度做纹理
+            Image(
+                bitmap = layers[2].asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = a3
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        alpha = 0.28f
+                    },
+            )
+        } else {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -499,8 +556,23 @@ fun FluidBackdrop(
                         )
                     )
             )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
         }
+
+        // 可读性遮罩
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                        )
+                    )
+                )
+        )
     }
 }
 
@@ -511,30 +583,15 @@ fun FluidBackdrop(
  */
 private object FlowingArtwork {
 
-    fun process(context: Context, src: Bitmap): Array<Bitmap> {
+    fun process(src: Bitmap): Array<Bitmap> {
         val square = centerCropSquare(src)
-        // 只用静态背景那条已验证正常的路径：centerCrop -> BitmapBlur。
-        // 不做 mesh / ColorMatrix / luma 叠加——这些是可能产出黑图的步骤。
-        val soft = BitmapBlur.blur(square, downSize = 64, radius = 4)
+        // 纯 CPU：centerCrop -> BitmapBlur -> 三个尺寸。
+        // 不做任何 Canvas 绘制（软件 Canvas 在部分 ROM 上会画出纯黑图）。
+        val soft = BitmapBlur.blur(square, downSize = 96, radius = 5)
         val base = Bitmap.createScaledBitmap(soft, 96, 96, true)
         val mid = Bitmap.createScaledBitmap(soft, 128, 128, true)
         val top = Bitmap.createScaledBitmap(soft, 64, 64, true)
         return arrayOf(base, mid, top)
-    }
-
-    private fun finalize(src: Bitmap, size: Int, saturation: Float): Bitmap {
-        // 关键：缩放后必须再模糊一次。直接由 720px mesh 图缩到 96px
-        // 会保留边缘；RenderScript 一旦在当前 ROM 上没生效，背景就是清晰的。
-        val scaled = Bitmap.createScaledBitmap(src, size, size, true)
-        val softened = BitmapBlur.blur(scaled, downSize = size, radius = 4)
-        return overlayByLuma(saturate(softened, saturation))
-    }
-
-    private fun rsBlur(context: Context, src: Bitmap, radius: Float): Bitmap {
-        // 不再使用平台 RenderScript：部分 ROM 会返回纯黑，
-        // 而“黑图”与输入差异很大，旧的差值检测反而会接受它。
-        // Box blur 是确定性的，先保证颜色和模糊都正常。
-        return BitmapBlur.blur(src, downSize = 160, radius = 7)
     }
 
     private fun centerCropSquare(src: Bitmap): Bitmap {
@@ -545,39 +602,7 @@ private object FlowingArtwork {
         else Bitmap.createBitmap(src, x, y, side, side)
     }
 
-    private fun saturate(src: Bitmap, factor: Float): Bitmap {
-        val matrix = ColorMatrix().apply { setSaturation(factor) }
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(matrix)
-        }
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        AndroidCanvas(out).drawBitmap(src, 0f, 0f, paint)
-        return out
-    }
-
     /** 亮封面补一层薄黑，暗封面补一点白，避免整屏过曝/死黑。 */
-    private fun overlayByLuma(src: Bitmap): Bitmap {
-        val probe = Bitmap.createScaledBitmap(src, 8, 8, false)
-        val pixels = IntArray(64)
-        probe.getPixels(pixels, 0, 8, 0, 0, 8, 8)
-        var sum = 0.0
-        for (p in pixels) {
-            val r = (p shr 16) and 0xFF
-            val g = (p shr 8) and 0xFF
-            val b = p and 0xFF
-            sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
-        }
-        val luma = sum / 64.0 / 255.0
-        val overlay = when {
-            luma > 0.78 -> android.graphics.Color.argb(64, 0, 0, 0)
-            luma < 0.18 -> android.graphics.Color.argb(48, 255, 255, 255)
-            else -> null
-        } ?: return src
-
-        val out = src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
-        AndroidCanvas(out).drawColor(overlay)
-        return out
-    }
 }
 
 /**
