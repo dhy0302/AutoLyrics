@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.21-build99`。
+每个版本一个独立 Release，tag 形如 `v1.19.22-build100`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.21-build99-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.21-build99-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.22-build100-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.22-build100-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 99 / versionName 1.19.21
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 100 / versionName 1.19.22
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2863,3 +2863,32 @@ settings.freezeBackdropOnPause && !playing && state.track == null
 - 处理后的 96px 图必须有明显模糊，不应保留 720px 边缘；
 - 有歌曲时 ValueAnimator 的 angle1/2/3 必须持续变化；
 - 切到后台/不可见时应暂停，恢复可见后继续。
+
+## v1.19.22 build100：每帧 3层→mesh→模糊
+
+### 反编译确认的顺序
+
+SaltPlayer `onDraw`：
+
+1. 三个 Matrix（100s/70s/40s）依次把同一个 currentBitmap 画进 buffer；
+2. `buffer → drawBitmapMesh(5,5, preset) → 自身`；
+3. 对 mesh 结果调用 Toolkit/RenderScript 模糊；
+4. 把模糊结果画回，再叠 alpha=64 的清晰层；
+5. 最后画遮罩/颜色。
+
+### 本版
+
+`FlowingLightView.onDraw`：
+
+- 3 层画进 512×512 `scene`；
+- `meshCanvas.drawBitmapMesh(scene, 5, 5, preset)`；
+- `BitmapBlur.blur(meshBmp, 160, 5)`；
+- 放大铺满 + `sharpPaint(alpha=64)`；
+- 遮罩。
+
+不再在预处理阶段“先糊”，而是**每帧对合成结果糊**。
+
+### 性能
+
+每帧 512→160 的 Box blur 约 2×25k 像素，中端机可接受；
+省电模式仍 30fps/单层。
