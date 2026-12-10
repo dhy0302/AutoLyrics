@@ -20,6 +20,11 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.os.PowerManager
+import android.renderscript.Allocation
+import android.renderscript.Element
+import android.renderscript.RenderScript
+import android.renderscript.ScriptIntrinsicBlur
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -457,7 +462,8 @@ fun FluidBackdrop(
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
-    var artwork by remember { mutableStateOf<Bitmap?>(null) }
+    val context = LocalContext.current
+    var artwork by remember { mutableStateOf<Array<Bitmap>?>(null) }
 
     // 位图预处理只做一次（模糊/mesh/饱和度），避免主线程卡顿
     LaunchedEffect(cover) {
@@ -466,11 +472,14 @@ fun FluidBackdrop(
             return@LaunchedEffect
         }
         artwork = withContext(Dispatchers.Default) {
-            runCatching { FlowingArtwork.process(cover) }.getOrNull()
+            runCatching { FlowingArtwork.process(context, cover) }.getOrNull()
         }
     }
 
     val running = animationScale > 0.01f
+    val reduced = remember(context) {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    }
     Box(modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx -> FlowingLightView(ctx) },
@@ -479,6 +488,7 @@ fun FluidBackdrop(
                 view.setArtwork(artwork)
                 view.setAccent(colors.tertiary.toArgb())
                 view.setPaused(!running)
+                view.setReducedEffects(reduced)
             },
         )
         if (artwork == null) {
@@ -504,21 +514,55 @@ fun FluidBackdrop(
  */
 private object FlowingArtwork {
 
-    fun process(src: Bitmap): Bitmap {
+    fun process(context: Context, src: Bitmap): Array<Bitmap> {
         val square = centerCropSquare(src)
-        // 1) 缩小 + 高斯模糊：小图模糊后放大，才有「大色块」而不是细节噪点
+        // 1) 缩小 + RenderScript 高斯模糊（SaltPlayer 同款 Toolkit 路线；
+        //    platform RenderScript 在 API 26+ 可用，失败再退回 Box blur）
         val small = Bitmap.createScaledBitmap(square, 160, 160, true)
-        val soft = BitmapBlur.blur(small, downSize = 160, radius = 6)
+        val soft = rsBlur(context, small, 20f)
         // 2) 网格扭曲：打散重复感
         val warped = meshWarp(soft, phase = 0.0f, amplitude = 0.055f)
         // 3) 放大后再扭曲一次，避免拉伸后的规则波纹
         val big = Bitmap.createScaledBitmap(warped, 720, 720, true)
         val warped2 = meshWarp(big, phase = 1.7f, amplitude = 0.035f)
-        // 4) 再模糊到 240px：最终由 Compose 双线性放大，形成柔和的大模糊
-        val blurred = BitmapBlur.blur(warped2, downSize = 96, radius = 5)
-        // 5) 饱和度提升：颜色来自封面，但避免被模糊洗灰
-        val colored = saturate(blurred, 1.45f)
-        return overlayByLuma(colored)
+        // 4) 三张独立位图：不同分辨率/饱和度，供 View 的三层分别使用
+        val base = finalize(warped2, 96, 1.45f)
+        val mid = finalize(warped2, 128, 1.30f)
+        val top = finalize(warped2, 64, 1.60f)
+        return arrayOf(base, mid, top)
+    }
+
+    private fun finalize(src: Bitmap, size: Int, saturation: Float): Bitmap {
+        val scaled = Bitmap.createScaledBitmap(src, size, size, true)
+        return overlayByLuma(saturate(scaled, saturation))
+    }
+
+    private fun rsBlur(context: Context, src: Bitmap, radius: Float): Bitmap {
+        return runCatching {
+            val rs = RenderScript.create(context)
+            try {
+                val input = Allocation.createFromBitmap(
+                    rs, src,
+                    Allocation.MipmapControl.MIPMAP_NONE,
+                    Allocation.USAGE_SCRIPT,
+                )
+                val output = Allocation.createTyped(rs, input.type)
+                val blur = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
+                blur.setRadius(radius.coerceIn(1f, 25f))
+                blur.setInput(input)
+                blur.forEach(output)
+                val out = Bitmap.createBitmap(
+                    src.width, src.height, Bitmap.Config.ARGB_8888,
+                )
+                output.copyTo(out)
+                out
+            } finally {
+                rs.destroy()
+            }
+        }.getOrElse {
+            // 某些 ROM 的 RenderScript 驱动异常：退回 Box blur，至少不是空白
+            BitmapBlur.blur(src, downSize = 160, radius = 6)
+        }
     }
 
     private fun centerCropSquare(src: Bitmap): Bitmap {

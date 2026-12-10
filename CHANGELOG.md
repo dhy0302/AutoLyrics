@@ -11,7 +11,30 @@
 
 ---
 
-## v1.19.17 · build95
+## v1.19.18 · build96
+
+### 按 SaltPlayer 的真实机制重做
+
+从 APK 字节码里确认到的关键事实：
+
+- mesh 是 **5 组静态预设顶点数组**（6×6 顶点 / 5×5 网格），
+  每次 setArtwork 随机选一组，不是逐帧变形；
+- 流动来自 **3 个线性无限旋转的 ValueAnimator**：
+  0→360° / 100s、0→−360° / 70s、0→−360° / 40s；
+- 三张独立 Bitmap，各自 Matrix 做 scale + rotate；
+- RenderScript Toolkit 模糊；AlphaAnimation 做封面淡化。
+
+本版按此实现：
+
+- 使用解出的 5 组真实顶点数组（按封面 hash 选一组）；
+- 三个角度累加器按 100/70/40 秒独立推进；
+- 3 张独立 Bitmap（96/128/64，不同饱和度），三层分别使用；
+- RenderScript `ScriptIntrinsicBlur`（失败回退 Box blur）；
+- 省电模式 30fps、只画底层。
+
+不再使用逐帧 mesh 波动，也不再使用正弦摆动。
+
+## v1.19.17 · build95## v1.19.17 · build95
 
 ### 修复：自定义 View 不动，且背景太“实”
 

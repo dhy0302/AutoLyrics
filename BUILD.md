@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.17-build95`。
+每个版本一个独立 Release，tag 形如 `v1.19.18-build96`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.17-build95-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.17-build95-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.18-build96-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.18-build96-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 95 / versionName 1.19.17
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 96 / versionName 1.19.18
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2722,3 +2722,34 @@ Choreographer.getInstance().postFrameCallback(frameCallback)
 - 3 层仍共用一张 Bitmap（SaltPlayer 是 3 张）；
 - 模糊仍是 Box blur，不是 RenderScript Toolkit；
 - 没有 FPS 限制 / reduced effects。
+
+## v1.19.18 build96：按 SaltPlayer 真实机制重做
+
+### 从字节码确认的机制
+
+1. **mesh 静态**：`ju3` 枚举里有 5 组 `float[72]` 顶点数组
+   （6×6 顶点 / 5×5 网格），`setArtwork` 用 `Random.nextInt` 选一组，
+   `drawBitmapMesh(bitmap, 5, 5, verts, ...)`，不是逐帧变形。
+2. **三动画器**：`<init>` 里创建 3 个 `ValueAnimator.ofFloat(0, ±360)`：
+   - duration 100000ms，LinearInterpolator，repeat -1
+   - duration 70000ms，LinearInterpolator，repeat -1
+   - duration 40000ms，LinearInterpolator，repeat -1
+3. **三层**：`onDraw` 里 3 个 Matrix 各自 setScale + postRotate，
+   对应 3 个动画值；`ColorMatrix.setSaturation`；RenderScript 模糊。
+4. **切封面**：`AlphaAnimation` 500ms + `PathInterpolator(0,0,0.3,1)`。
+
+### 本版实现
+
+- `FlowingLightView.meshPresets`：直接写入 5 组解出的归一化顶点；
+  按封面 hash 选组，按 View 尺寸缩放；
+- `angle1/angle2/angle3` 由 Choreographer 帧循环按 100/70/40s 累加；
+- 3 张 Bitmap（96/128/64，饱和度 1.45/1.30/1.60）；
+- RenderScript `ScriptIntrinsicBlur(20f)`，失败回退 Box blur；
+- 省电模式 30fps + 只画底层。
+
+### 已知差异
+
+- 动画驱动是 Choreographer 帧循环，不是 3 个独立 ValueAnimator 对象，
+  但角度/时长/线性插值完全一致；
+- 没有复刻 AlphaAnimation 的封面交叉淡化与 Path/BitmapShader 裁切；
+- 三层 alpha 与 scale 比例来自观感调参，不是字节码常量。
