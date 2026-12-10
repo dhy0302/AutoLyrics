@@ -24,7 +24,6 @@ import android.graphics.Paint
 import android.os.Build
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,9 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,8 +61,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
-import androidx.compose.animation.core.LinearEasing
-import kotlin.math.PI
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -520,28 +519,27 @@ fun FluidBackdrop(
  */
 @Composable
 private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
-    val phase = remember(art) { Animatable(0f) }
-    // 组合期读：保证每帧重组，进而让 Canvas 的 draw lambda 更新
-    val p = phase.value
+    // 秒数单调累加，不做短周期回绕。
+    // 旧版 20 秒一圈 + 非整数频率 ⇒ 每次回绕都会跳一下；而且视觉上 20 秒
+    // 就能察觉重复。这里让时间一直走，shader 用互不成整数比的频率。
+    val clock = remember(art) { mutableFloatStateOf(0f) }
+    val seconds = clock.floatValue
 
     LaunchedEffect(art, running) {
         if (!running) return@LaunchedEffect
-        val twoPi = (2.0 * PI).toFloat()
+        var last = withFrameNanos { it }
         while (true) {
-            phase.animateTo(
-                targetValue = phase.value + twoPi,
-                animationSpec = tween(20_000, easing = LinearEasing),
-            )
-            // 回绕不归零：sin/cos 周期为 2π，画面严格连续
-            phase.snapTo(phase.value - twoPi)
+            withFrameNanos { now ->
+                clock.floatValue += (now - last) / 1_000_000_000f
+                last = now
+            }
         }
     }
 
     if (Build.VERSION.SDK_INT >= 33) {
-        FlowingWarpCanvas(art = art, time = p)
+        FlowingWarpCanvas(art = art, time = seconds)
     } else {
-        // 低版本没有 RuntimeShader，退回轻微整体漂移
-        FlowingPanFallback(art = art, p = p)
+        FlowingPanFallback(art = art, time = seconds)
     }
 }
 
@@ -569,7 +567,7 @@ private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
 
     if (shader == null) {
         // 个别 ROM 解析不了 AGSL：退回整体漂移，至少不是静态
-        FlowingPanFallback(art = art, p = time)
+        FlowingPanFallback(art = art, time = time)
         return
     }
 
@@ -580,6 +578,8 @@ private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
             shader.setFloatUniform("uResolution", size.width, size.height)
             shader.setFloatUniform("uArtSize", art.width.toFloat())
             shader.setFloatUniform("uTime", time)
+            // 每首歌一个相位种子：同一套波形不会在每首歌上完全重复
+            shader.setFloatUniform("uSeed", (art.hashCode() and 0xFFFF) / 65535f * 6.2831853f)
             drawRect(brush = brush, size = size)
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
@@ -602,11 +602,12 @@ private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
 
 /** 低版本/AGSL 失败时的降级：整体漂移，幅度比 v1.19.12 收敛。 */
 @Composable
-private fun FlowingPanFallback(art: Bitmap, p: Float) {
+private fun FlowingPanFallback(art: Bitmap, time: Float) {
     val image = remember(art) { art.asImageBitmap() }
-    val scaleValue = 1.55f + 0.12f * sin(2f * p)
-    val panXValue = 0.10f * sin(p) + 0.02f * sin(3f * p)
-    val panYValue = 0.07f * cos(p) + 0.015f * cos(2f * p)
+    // 互不成整数比的慢频率，避免短周期重复
+    val scaleValue = 1.58f + 0.10f * sin(time * 0.21f) + 0.03f * cos(time * 0.13f)
+    val panXValue = 0.08f * sin(time * 0.17f) + 0.02f * sin(time * 0.31f)
+    val panYValue = 0.06f * cos(time * 0.19f) + 0.015f * cos(time * 0.27f)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Image(

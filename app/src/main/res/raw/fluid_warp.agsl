@@ -5,11 +5,15 @@
 //
 // uArt 是已经做过模糊/mesh/饱和度的 240px 封面纹理。
 // 坐标为纹理像素；边缘用 MIRROR 平铺，形变到边界外不会露出透明。
+//
+// uTime 是**单调累加的秒数**，不做 20 秒回绕。回绕要求所有频率都是
+// 周期的整数倍，否则每次回绕都会跳变；这里改用互不成整数比的频率。
 
 uniform shader uArt;
 uniform float2 uResolution;
 uniform float uArtSize;
 uniform float uTime;
+uniform float uSeed;
 
 half4 main(float2 fragCoord) {
     float2 res = uResolution;
@@ -21,15 +25,17 @@ half4 main(float2 fragCoord) {
     float2 q = (base - texCenter) / uArtSize;
     float t = uTime;
 
-    // 主形变：沿 y 横向推、沿 x 纵向推，形成交叉流动
+    // 主形变：沿 y 横向推、沿 x 纵向推，形成交叉流动。
+    // 时间系数取 0.37 / 0.23 / 0.31 / 0.19 / 0.47 / 0.29，
+    // 互不成简单整数比 ⇒ 不会在 20 秒或几分钟内整体重复。
     float2 w1;
-    w1.x = sin(q.y * 7.85 + t * 0.90) + 0.45 * sin(q.y * 18.2 - t * 0.55);
-    w1.y = cos(q.x * 6.91 - t * 0.80) + 0.45 * cos(q.x * 15.1 + t * 0.45);
+    w1.x = sin(q.y * 7.85 + t * 0.37 + uSeed) + 0.45 * sin(q.y * 18.2 - t * 0.23);
+    w1.y = cos(q.x * 6.91 - t * 0.31 + uSeed * 1.3) + 0.45 * cos(q.x * 15.1 + t * 0.19);
 
     // 副形变：频率更高、方向相反，制造层次
     float2 w2;
-    w2.x = sin(q.y * 13.8 - t * 1.20);
-    w2.y = cos(q.x * 10.7 + t * 1.00);
+    w2.x = sin(q.y * 13.8 - t * 0.47 + uSeed * 0.7);
+    w2.y = cos(q.x * 10.7 + t * 0.29);
 
     float2 uv1 = base + w1 * uArtSize * 0.070;
     float2 uv2 = base + w2 * uArtSize * 0.050;

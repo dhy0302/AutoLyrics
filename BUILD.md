@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.13-build91`。
+每个版本一个独立 Release，tag 形如 `v1.19.14-build92`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.13-build91-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.13-build91-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.14-build92-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.14-build92-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 91 / versionName 1.19.13
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 92 / versionName 1.19.14
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2595,3 +2595,29 @@ color = 0.68*sample(uv1) + 0.32*sample(uv2)
 
 AGSL 仍只能在真机验证；CI 只保证 Kotlin 编译。若 shader 解析失败，
 会自动走降级路径，不会崩溃。
+
+## v1.19.14 build92：单调时间 + 非整数比频率
+
+### 20 秒一圈的两个问题
+
+用户问「20 秒一圈会不会重复、很套路」。会，而且比重复更糟：
+
+1. **视觉重复**：所有波形都是 2π 的整数倍时，20 秒后整张图精确复原，
+   看两三个循环就能察觉。
+2. **回绕跳变**：v1.19.13 的频率系数是 0.90 / 0.55 / 0.80 / 0.45 / 1.20 / 1.00，
+   **不是整数倍**。`phase -= 2π` 时相位损失 0.1π~0.2π，画面会跳一下。
+
+### 改法
+
+- 时间改成**单调累加的秒数**（`withFrameNanos` 累加，暂停即停），
+  不再做 20 秒回绕；
+- 频率取 0.37 / 0.23 / 0.31 / 0.19 / 0.47 / 0.29 rad/s，
+  互不成简单整数比，组合周期远长于一次观看；
+- 增加 `uSeed`（封面 hash 映射到 0~2π）参与相位，
+  同一套波形不会在每首歌上完全相同；
+- 降级路径的 scale/pan 也改为非整数比慢频率。
+
+### 代价
+
+秒数一直增长，float 在数十小时后精度下降（约毫秒级），
+对本效果无影响；不增加内存或计算量。
