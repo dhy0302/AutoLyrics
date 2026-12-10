@@ -2929,3 +2929,15 @@ blurred 非黑 ? blurred : meshBmp 非黑 ? meshBmp : sceneBmp 非黑 ? sceneBmp
 
 用途：定位并规避特定 ROM 上 drawBitmapMesh / blur 输出黑图；
 同时保证用户至少看到颜色，而不是全黑。
+
+### v1.19.24 追加：移除预处理 mesh
+
+关掉流动背景正常 → 封面/BitmapBlur 正常，黑在 `FlowingArtwork.process`。
+根因是预处理里的软件 Canvas `drawBitmapMesh` 在部分 ROM 输出黑。
+现在预处理只做：
+
+```
+centerCrop → 160px → BitmapBlur → finalize(96/128/64)
+```
+
+mesh 只在 `FlowingLightView.onDraw` 的硬件 Canvas 上做。

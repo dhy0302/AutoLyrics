@@ -13,9 +13,14 @@
 
 ## v1.19.24 · build102
 
-### 修复：逐级黑图兜底
+### 修复：预处理阶段移除软件 drawBitmapMesh
 
-纯黑说明合成/网格/模糊某一级输出黑图。现在每帧按顺序检查：
+关掉流动背景开关后静态背景正常，说明封面和 BitmapBlur 都没问题，
+黑色来自 `FlowingArtwork.process` 这条新链路。预处理里的
+`AndroidCanvas(out).drawBitmapMesh(...)` 在部分 ROM 上会输出纯黑；
+现在预处理只做 BitmapBlur + 饱和度，mesh 统一交给 View 的 onDraw。
+
+同时每帧按顺序兜底：
 
 1. 模糊结果非黑 -> 用模糊结果；
 2. 否则 mesh 结果非黑 -> 直接用 mesh；
