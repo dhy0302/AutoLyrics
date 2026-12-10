@@ -37,6 +37,9 @@ class FlowingLightView @JvmOverloads constructor(
     private var attached = false
     private var accentColor = Color.WHITE
     private var reducedEffects = false
+    private var dynamic = true
+    private var allowDynamicRunning = true
+    private var visible = true
 
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -137,23 +140,12 @@ class FlowingLightView @JvmOverloads constructor(
         return true
     }
 
-    private fun startAnimators() {
-        if (animator1.isStarted) animator1.resume() else animator1.start()
-        if (animator2.isStarted) animator2.resume() else animator2.start()
-        if (animator3.isStarted) animator3.resume() else animator3.start()
-    }
-
-    private fun pauseAnimators() {
-        if (animator1.isStarted) animator1.pause()
-        if (animator2.isStarted) animator2.pause()
-        if (animator3.isStarted) animator3.pause()
-    }
-
     fun setArtwork(bitmaps: Array<Bitmap>?) {
         if (layers === bitmaps) return
         layers = bitmaps
         meshIndex = ((bitmaps?.firstOrNull()?.hashCode() ?: 0) and Int.MAX_VALUE) % meshPresets.size
         meshPx = FloatArray(0)
+        updateAnimatorState()
         invalidate()
     }
 
@@ -168,11 +160,42 @@ class FlowingLightView @JvmOverloads constructor(
     fun setPaused(value: Boolean) {
         if (paused == value) return
         paused = value
-        if (value) {
-            pauseAnimators()
-        } else if (attached) {
-            startAnimators()
+        updateAnimatorState()
+    }
+
+    fun setDynamic(value: Boolean) {
+        if (dynamic == value) return
+        dynamic = value
+        updateAnimatorState()
+    }
+
+    fun setAllowDynamicRunning(value: Boolean) {
+        if (allowDynamicRunning == value) return
+        allowDynamicRunning = value
+        updateAnimatorState()
+    }
+
+    /**
+     * 与 SaltPlayer 的 `Ϳ()` 等价：
+     * 只有「可见 + 未暂停 + allowDynamicRunning + dynamic」同时成立才跑，
+     * 否则暂停；状态变化后必须重新调用。
+     */
+    private fun updateAnimatorState() {
+        val shouldRun = visible && !paused && allowDynamicRunning && dynamic && attached
+        if (shouldRun) {
+            if (!animator1.isStarted) {
+                animator1.start(); animator2.start(); animator3.start()
+            } else {
+                if (animator1.isPaused) animator1.resume()
+                if (animator2.isPaused) animator2.resume()
+                if (animator3.isPaused) animator3.resume()
+            }
+        } else {
+            if (animator1.isStarted && !animator1.isPaused) animator1.pause()
+            if (animator2.isStarted && !animator2.isPaused) animator2.pause()
+            if (animator3.isStarted && !animator3.isPaused) animator3.pause()
         }
+        invalidate()
     }
 
     fun setAccent(color: Int) {
@@ -182,15 +205,23 @@ class FlowingLightView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
-        if (!paused) startAnimators()
+        visible = true
+        updateAnimatorState()
     }
 
     override fun onDetachedFromWindow() {
         attached = false
+        visible = false
         animator1.cancel()
         animator2.cancel()
         animator3.cancel()
         super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        this.visible = visibility == VISIBLE
+        updateAnimatorState()
     }
 
     override fun onDraw(canvas: Canvas) {

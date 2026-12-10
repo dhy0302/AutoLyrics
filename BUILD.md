@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.19-build97`。
+每个版本一个独立 Release，tag 形如 `v1.19.20-build98`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.19-build97-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.19-build97-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.20-build98-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.20-build98-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 97 / versionName 1.19.19
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 98 / versionName 1.19.20
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2781,3 +2781,44 @@ SaltPlayer 的 `<init>` 里是三个真实 `ValueAnimator.ofFloat`：
 - SaltPlayer 用 `androidx Toolkit` 的 `Toolkit.Ϳ(...)`；我们仍是平台
   RenderScript + Box blur 兜底。
 - 三层的 alpha/scale 常量、AlphaAnimation 交叉淡化还未复刻。
+
+## v1.19.20 build98：启动条件对齐 + 模糊兜底
+
+### SaltPlayer 的 `Ϳ()` 条件
+
+```
+!paused && allowDynamicRunning && dynamic
+```
+
+字节码里 `onAttachedToWindow`、`onVisibilityChanged`、`setArtwork`、
+`setPaused`、`setDynamic`、`setAllowDynamicRunning`、`setReducedEffects`
+都会调用 `Ϳ()`。
+
+### 本版
+
+`FlowingLightView` 增加三个状态：
+
+- `dynamic`
+- `allowDynamicRunning`
+- `visible`
+
+`updateAnimatorState()` 等价 `Ϳ()`：
+
+- 条件成立：未 start 则 start，已 start 且 paused 则 resume；
+- 否则：已 start 且未 paused 则 pause；
+- 状态变化后 `invalidate()`。
+
+`FluidBackdrop` 明确 `setDynamic(true)` / `setAllowDynamicRunning(true)`。
+
+### 模糊
+
+`androidx.renderscript:renderscript-toolkit:1.0.0` 不存在，不能作为依赖。
+保留平台 RenderScript，但增加 8×8 平均差检测（<1.5 判定无效），
+无效时走 `BitmapBlur.blur(160, 7)`。
+
+### 验证标准
+
+- `visible=true, paused=false, allow=true, dynamic=true` 时
+  三个 ValueAnimator `isStarted=true`；
+- 暂停后 `isPaused=true`，角度不再变化；
+- 背景 8×8 采样平均差 > 5（与原始封面比）。
