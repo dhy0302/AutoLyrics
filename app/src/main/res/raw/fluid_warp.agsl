@@ -1,0 +1,44 @@
+// 流动背景：封面纹理 + 每帧 UV 形变（Android 13+）
+//
+// 与上一版的区别：整体不平移。画面内部用两组不同频率/方向的正弦波
+// 扭曲采样坐标，色块会自己变形、拉伸、错位，而不是像照片一样左右摆。
+//
+// uArt 是已经做过模糊/mesh/饱和度的 240px 封面纹理。
+// 坐标为纹理像素；边缘用 MIRROR 平铺，形变到边界外不会露出透明。
+
+uniform shader uArt;
+uniform float2 uResolution;
+uniform float uArtSize;
+uniform float uTime;
+
+half4 main(float2 fragCoord) {
+    float2 res = uResolution;
+    float2 center = res * 0.5;
+    float2 texCenter = float2(uArtSize * 0.5);
+    float2 base = (fragCoord - center) / max(res.x, res.y) * uArtSize + texCenter;
+
+    // 归一化到 [-0.5, 0.5]，让波形与分辨率无关
+    float2 q = (base - texCenter) / uArtSize;
+    float t = uTime;
+
+    // 主形变：沿 y 横向推、沿 x 纵向推，形成交叉流动
+    float2 w1;
+    w1.x = sin(q.y * 7.85 + t * 0.90) + 0.45 * sin(q.y * 18.2 - t * 0.55);
+    w1.y = cos(q.x * 6.91 - t * 0.80) + 0.45 * cos(q.x * 15.1 + t * 0.45);
+
+    // 副形变：频率更高、方向相反，制造层次
+    float2 w2;
+    w2.x = sin(q.y * 13.8 - t * 1.20);
+    w2.y = cos(q.x * 10.7 + t * 1.00);
+
+    float2 uv1 = base + w1 * uArtSize * 0.070;
+    float2 uv2 = base + w2 * uArtSize * 0.050;
+
+    float3 c1 = float3(uArt.eval(uv1).rgb);
+    float3 c2 = float3(uArt.eval(uv2).rgb);
+    float3 col = c1 * 0.68 + c2 * 0.32;
+
+    // 压暗；不再削饱和度
+    col *= 0.70;
+    return half4(col.x, col.y, col.z, 1.0);
+}

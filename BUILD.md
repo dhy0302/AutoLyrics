@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.12-build90`。
+每个版本一个独立 Release，tag 形如 `v1.19.13-build91`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.12-build90-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.12-build90-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.13-build91-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.13-build91-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 90 / versionName 1.19.12
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 91 / versionName 1.19.13
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2549,3 +2549,49 @@ scale = 1.72 + 0.20·sin(2p) + 0.05·cos(3p) // 1.47~1.97
 - 暂停取消协程，相位冻结；恢复从当前相位继续，不跳回起点。
 
 估算：横向约 61 px/s（1080 宽），缩放约 12%/s。
+
+## v1.19.13 build91：AGSL 内部形变替代整图摆动
+
+### 为什么上一版像「照片在晃」
+
+v1.19.12 的运动全部作用在 `graphicsLayer` 的 `scale/translation` 上，
+也就是**整张位图做刚体变换**。无论幅度、速度怎么调，观感都只能是
+「一张模糊照片在上下左右移动」，不可能产生「流光」。
+
+### 改法
+
+Android 13+ 新增 `res/raw/fluid_warp.agsl`：
+
+```glsl
+uniform shader uArt;
+uniform float2 uResolution;
+uniform float uArtSize;
+uniform float uTime;
+
+// q ∈ [-0.5, 0.5]，坐标与分辨率无关
+w1.x = sin(q.y*7.85 + t*0.90) + 0.45*sin(q.y*18.2 - t*0.55)
+w1.y = cos(q.x*6.91 - t*0.80) + 0.45*cos(q.x*15.1 + t*0.45)
+w2.x = sin(q.y*13.8 - t*1.20)
+w2.y = cos(q.x*10.7 + t*1.00)
+
+uv1 = base + w1 * uArtSize * 0.070
+uv2 = base + w2 * uArtSize * 0.050
+color = 0.68*sample(uv1) + 0.32*sample(uv2)
+```
+
+- 整体不平移，只有采样坐标的内部形变 → 色块自己拉伸/错位/对流；
+- 两层不同频率，避免单一波形的规则感；
+- `uArt` 是 240px 的预处理封面纹理，`BitmapShader` 用 MIRROR 兜边界；
+- 时间轴由 Kotlin 的 `Animatable` 相位驱动（20s/圈），组合期读取，
+  每帧重组并把 `uTime` 写进 uniform。
+
+### 降级
+
+- API < 33 或厂商 ROM 解析 AGSL 失败：`FlowingPanFallback`，
+  幅度比 v1.19.12 小（scale 1.55±0.12、pan ±10%/7%），至少不是静止。
+- 失败判定沿用 `runCatching { RuntimeShader(...) }.getOrNull()`。
+
+### 风险
+
+AGSL 仍只能在真机验证；CI 只保证 Kotlin 编译。若 shader 解析失败，
+会自动走降级路径，不会崩溃。
