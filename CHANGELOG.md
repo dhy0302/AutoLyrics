@@ -11,6 +11,17 @@
 
 ---
 
+## v1.19.18 · build96
+
+### 对齐 SaltPlayer 剩余三项
+
+- **3 张独立 Bitmap**：预处理一次产出 96px / 128px / 64px 三张，
+  分别不同饱和度（1.45 / 1.30 / 1.60），三层不再共用一张；
+- **RenderScript 模糊**：用 `ScriptIntrinsicBlur`（radius 20）替换 Box blur，
+  失败时自动退回 `BitmapBlur`；
+- **FPS / reduced**：普通模式跟随屏幕；系统省电模式（`PowerManager.isPowerSaveMode`）
+  自动降到 30fps，并只绘制底层。
+
 ## v1.19.17 · build95
 
 ### 修复：自定义 View 不动，且背景太“实”

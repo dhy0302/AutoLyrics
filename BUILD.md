@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.17-build95`。
+每个版本一个独立 Release，tag 形如 `v1.19.18-build96`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.17-build95-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.17-build95-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.18-build96-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.18-build96-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 95 / versionName 1.19.17
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 96 / versionName 1.19.18
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2722,3 +2722,34 @@ Choreographer.getInstance().postFrameCallback(frameCallback)
 - 3 层仍共用一张 Bitmap（SaltPlayer 是 3 张）；
 - 模糊仍是 Box blur，不是 RenderScript Toolkit；
 - 没有 FPS 限制 / reduced effects。
+
+## v1.19.18 build96：三张独立 Bitmap / RenderScript / reduced
+
+### 对齐的三项
+
+1. **3 张独立 Bitmap**
+   `FlowingArtwork.process` 现在一次产出 3 张：
+   - base 96px / saturation 1.45
+   - mid 128px / saturation 1.30
+   - top 64px / saturation 1.60
+   `FlowingLightView` 的 mesh 层用 base，另外两层分别用 mid/top，
+   不再共用同一张。
+
+2. **RenderScript 模糊**
+   `rsBlur(context, bitmap, 20f)`：`RenderScript.create` +
+   `ScriptIntrinsicBlur` + `Allocation`，失败时 `runCatching` 退回
+   `BitmapBlur`（Box blur）。注意 platform RenderScript 已废弃，
+   但 minSdk 26 仍可用；若未来编译工具移除，需要换
+   `androidx.renderscript:renderscript-toolkit`。
+
+3. **FPS / reduced effects**
+   - `FlowingLightView.setReducedEffects(true)`：30fps，只画底层；
+   - `FluidBackdrop` 读取 `PowerManager.isPowerSaveMode` 自动开启；
+   - 普通模式仍按屏幕刷新率逐帧。
+
+### 仍需注意
+
+- 3 张图来自同一张 720px 中间图，只是分辨率/饱和度不同，
+  不是 SaltPlayer 那种完全独立的三套处理；
+- RenderScript 在部分 ROM 可能初始化失败，会自动走 Box blur；
+- reduced 目前只由系统省电模式触发，没有独立 UI 开关。

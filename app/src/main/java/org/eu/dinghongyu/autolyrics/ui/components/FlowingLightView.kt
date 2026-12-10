@@ -33,10 +33,12 @@ class FlowingLightView @JvmOverloads constructor(
     defStyle: Int = 0,
 ) : View(context, attrs, defStyle) {
 
-    private var artwork: Bitmap? = null
+    private var layers: Array<Bitmap>? = null
     private var paused = false
     private var attached = false
     private var accentColor = Color.WHITE
+    private var reducedEffects = false
+    private var lastDrawNanos = 0L
 
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -66,7 +68,12 @@ class FlowingLightView @JvmOverloads constructor(
                 phaseSeconds += (frameTimeNanos - lastFrameNanos) / 1_000_000_000f
             }
             lastFrameNanos = frameTimeNanos
-            invalidate()
+            // 普通 60fps；省电/减弱模式 30fps
+            val minInterval = if (reducedEffects) 33_000_000L else 0L
+            if (frameTimeNanos - lastDrawNanos >= minInterval) {
+                lastDrawNanos = frameTimeNanos
+                invalidate()
+            }
             postFrame()
         }
     }
@@ -77,9 +84,17 @@ class FlowingLightView @JvmOverloads constructor(
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
-    fun setArtwork(bitmap: Bitmap?) {
-        if (artwork === bitmap) return
-        artwork = bitmap
+    fun setArtwork(bitmaps: Array<Bitmap>?) {
+        if (layers === bitmaps) return
+        layers = bitmaps
+        invalidate()
+    }
+
+    /** 省电模式/低端机：30fps，并只画底层。 */
+    fun setReducedEffects(value: Boolean) {
+        if (reducedEffects == value) return
+        reducedEffects = value
+        lastDrawNanos = 0L
         invalidate()
     }
 
@@ -114,7 +129,7 @@ class FlowingLightView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val bmp = artwork
+        val bmp = layers?.getOrNull(0)
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.drawColor(Color.BLACK)
@@ -143,11 +158,13 @@ class FlowingLightView @JvmOverloads constructor(
         canvas.drawBitmapMesh(bmp, cols, rows, mesh, 0, null, 0, meshPaint)
 
         // ---- 3 个独立层：scale / rotate / translate 各自不同 ----
-        for (i in 0..2) {
+        val layerCount = if (reducedEffects) 1 else 3
+        for (i in 0 until layerCount) {
+            val layer = layers?.getOrNull(i) ?: bmp
             val m = layerMatrices[i]
             m.reset()
             // 位图只有 240px，必须先按屏幕铺满，不能直接 setScale(1.x)
-            val fill = max(w / bmp.width, h / bmp.height)
+            val fill = max(w / layer.width, h / layer.height)
             val tl = t * layerSpeed[i] + layerPhase[i]
             val scale = fill * layerScale[i] * (1f + 0.05f * sin(tl * 0.7f))
             m.setScale(scale, scale, w * 0.5f, h * 0.5f)
@@ -161,7 +178,7 @@ class FlowingLightView @JvmOverloads constructor(
                 cos(tl * 0.35f) * h * 0.032f,
             )
             layerPaint.alpha = layerAlpha[i]
-            canvas.drawBitmap(bmp, m, layerPaint)
+            canvas.drawBitmap(layer, m, layerPaint)
         }
 
         // 补充色：极低透明度，给画面一点封面衍生色
