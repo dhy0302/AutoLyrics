@@ -10,7 +10,8 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
-import android.view.Choreographer
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import kotlin.math.max
 
 /**
@@ -36,7 +37,6 @@ class FlowingLightView @JvmOverloads constructor(
     private var attached = false
     private var accentColor = Color.WHITE
     private var reducedEffects = false
-    private var lastDrawNanos = 0L
 
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -97,34 +97,56 @@ class FlowingLightView @JvmOverloads constructor(
     private var angle1 = 0f
     private var angle2 = 0f
     private var angle3 = 0f
-    private var lastFrameNanos = 0L
-    private var framePosted = false
+    private var lastDrawNanos = 0L
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            framePosted = false
-            if (paused || !attached) return
-            if (lastFrameNanos != 0L) {
-                val dt = (frameTimeNanos - lastFrameNanos) / 1_000_000_000f
-                // 三个 ValueAnimator 的真实时长：100s / 70s / 40s，线性、无限
-                angle1 = (angle1 + dt * 360f / 100f) % 360f
-                angle2 = (angle2 - dt * 360f / 70f) % 360f
-                angle3 = (angle3 - dt * 360f / 40f) % 360f
-            }
-            lastFrameNanos = frameTimeNanos
-            val minInterval = if (reducedEffects) 33_000_000L else 0L
-            if (frameTimeNanos - lastDrawNanos >= minInterval) {
-                lastDrawNanos = frameTimeNanos
-                invalidate()
-            }
-            postFrame()
+    // SaltPlayer 的真实参数：三个 ValueAnimator，100s / 70s / 40s，
+    // 线性、无限循环。0→360 / 0→-360 / 0→-360。
+    private val animator1 = ValueAnimator.ofFloat(0f, 360f).apply {
+        duration = 100_000L
+        interpolator = LinearInterpolator()
+        repeatCount = ValueAnimator.INFINITE
+        addUpdateListener {
+            angle1 = it.animatedValue as Float
+            if (shouldDrawNow()) invalidate()
+        }
+    }
+    private val animator2 = ValueAnimator.ofFloat(0f, -360f).apply {
+        duration = 70_000L
+        interpolator = LinearInterpolator()
+        repeatCount = ValueAnimator.INFINITE
+        addUpdateListener {
+            angle2 = it.animatedValue as Float
+            if (shouldDrawNow()) invalidate()
+        }
+    }
+    private val animator3 = ValueAnimator.ofFloat(0f, -360f).apply {
+        duration = 40_000L
+        interpolator = LinearInterpolator()
+        repeatCount = ValueAnimator.INFINITE
+        addUpdateListener {
+            angle3 = it.animatedValue as Float
+            if (shouldDrawNow()) invalidate()
         }
     }
 
-    private fun postFrame() {
-        if (framePosted || paused || !attached) return
-        framePosted = true
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+    private fun shouldDrawNow(): Boolean {
+        if (!reducedEffects) return true
+        val now = android.os.SystemClock.uptimeMillis() * 1_000_000L
+        if (now - lastDrawNanos < 33_000_000L) return false
+        lastDrawNanos = now
+        return true
+    }
+
+    private fun startAnimators() {
+        if (animator1.isStarted) animator1.resume() else animator1.start()
+        if (animator2.isStarted) animator2.resume() else animator2.start()
+        if (animator3.isStarted) animator3.resume() else animator3.start()
+    }
+
+    private fun pauseAnimators() {
+        if (animator1.isStarted) animator1.pause()
+        if (animator2.isStarted) animator2.pause()
+        if (animator3.isStarted) animator3.pause()
     }
 
     fun setArtwork(bitmaps: Array<Bitmap>?) {
@@ -147,10 +169,9 @@ class FlowingLightView @JvmOverloads constructor(
         if (paused == value) return
         paused = value
         if (value) {
-            lastFrameNanos = 0L
-        } else {
-            lastFrameNanos = 0L
-            if (attached) postFrame()
+            pauseAnimators()
+        } else if (attached) {
+            startAnimators()
         }
     }
 
@@ -161,14 +182,14 @@ class FlowingLightView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
-        lastFrameNanos = 0L
-        if (!paused) postFrame()
+        if (!paused) startAnimators()
     }
 
     override fun onDetachedFromWindow() {
         attached = false
-        framePosted = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        animator1.cancel()
+        animator2.cancel()
+        animator3.cancel()
         super.onDetachedFromWindow()
     }
 

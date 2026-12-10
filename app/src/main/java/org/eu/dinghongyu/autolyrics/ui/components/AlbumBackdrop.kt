@@ -537,6 +537,23 @@ private object FlowingArtwork {
         return overlayByLuma(saturate(scaled, saturation))
     }
 
+    private fun meanAbsDiff(a: Bitmap, b: Bitmap): Float {
+        val n = 8
+        var sum = 0L
+        var count = 0
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                val pa = a.getPixel(a.width * x / n, a.height * y / n)
+                val pb = b.getPixel(b.width * x / n, b.height * y / n)
+                sum += kotlin.math.abs(((pa shr 16) and 0xFF) - ((pb shr 16) and 0xFF))
+                sum += kotlin.math.abs(((pa shr 8) and 0xFF) - ((pb shr 8) and 0xFF))
+                sum += kotlin.math.abs((pa and 0xFF) - (pb and 0xFF))
+                count += 3
+            }
+        }
+        return sum.toFloat() / count.coerceAtLeast(1)
+    }
+
     private fun rsBlur(context: Context, src: Bitmap, radius: Float): Bitmap {
         return runCatching {
             val rs = RenderScript.create(context)
@@ -555,7 +572,13 @@ private object FlowingArtwork {
                     src.width, src.height, Bitmap.Config.ARGB_8888,
                 )
                 output.copyTo(out)
-                out
+                // 某些 ROM 的 RenderScript 驱动会“成功但不变”，
+                // 采样对比一下；几乎没变化就退回 Box blur，避免背景保持清晰。
+                if (meanAbsDiff(out, src) < 1.5f) {
+                    BitmapBlur.blur(src, downSize = 160, radius = 7)
+                } else {
+                    out
+                }
             } finally {
                 rs.destroy()
             }

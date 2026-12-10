@@ -11,6 +11,23 @@
 
 ---
 
+## v1.19.19 · build97
+
+### 换回 3 个真正的 ValueAnimator
+
+v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又静止了。
+这次按 SaltPlayer 字节码的原始参数恢复：
+
+- 3 个 `ValueAnimator`：`0→360 / 100s`、`0→-360 / 70s`、`0→-360 / 40s`；
+- 全部 `LinearInterpolator`、`repeatCount = INFINITE`；
+- 暂停/恢复直接调用 `pause()` / `resume()`；`onDetached` 取消。
+
+### 修模糊
+
+截图里背景还是清晰的，说明平台 RenderScript 在这台 ROM 上“成功但没糊”。
+现在 `rsBlur` 会采样比较输入/输出；平均差 < 1.5 就判定无效，
+自动退回 Box blur（160px / radius 7）。
+
 ## v1.19.18 · build96
 
 ### 按 SaltPlayer 的真实机制重做

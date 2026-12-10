@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.18-build96`。
+每个版本一个独立 Release，tag 形如 `v1.19.19-build97`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.18-build96-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.18-build96-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.19-build97-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.19-build97-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 96 / versionName 1.19.18
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 97 / versionName 1.19.19
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2753,3 +2753,31 @@ Choreographer.getInstance().postFrameCallback(frameCallback)
   但角度/时长/线性插值完全一致；
 - 没有复刻 AlphaAnimation 的封面交叉淡化与 Path/BitmapShader 裁切；
 - 三层 alpha 与 scale 比例来自观感调参，不是字节码常量。
+
+## v1.19.19 build97：ValueAnimator 恢复 + 模糊有效性检测
+
+### 恢复动画器
+
+SaltPlayer 的 `<init>` 里是三个真实 `ValueAnimator.ofFloat`：
+
+| 动画器 | 范围 | duration | 插值 | repeat |
+|---|---|---|---|---|
+| 1 | 0 → 360 | 100000ms | Linear | -1 |
+| 2 | 0 → -360 | 70000ms | Linear | -1 |
+| 3 | 0 → -360 | 40000ms | Linear | -1 |
+
+现在 `FlowingLightView` 按这个创建 3 个对象；`onDraw` 直接读 `angle1/2/3`。
+`startAnimators()` / `pauseAnimators()` 对应 SaltPlayer 的 `Ϳ()` 行为：
+未 start 则 start，已 start 则 resume；暂停时 pause；detach 时 cancel。
+
+### 模糊有效性检测
+
+平台 RenderScript 在某些 ROM 上会初始化成功但不改变位图。
+`rsBlur` 现在对输入/输出做 8×8 采样，平均绝对差 < 1.5 判定无效，
+退回 `BitmapBlur.blur(src, 160, radius=7)`。
+
+### 仍未对齐
+
+- SaltPlayer 用 `androidx Toolkit` 的 `Toolkit.Ϳ(...)`；我们仍是平台
+  RenderScript + Box blur 兜底。
+- 三层的 alpha/scale 常量、AlphaAnimation 交叉淡化还未复刻。
