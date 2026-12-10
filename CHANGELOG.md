@@ -11,6 +11,34 @@
 
 ---
 
+## v1.19.20 · build98
+
+### 对齐 SaltPlayer 的启动条件
+
+之前只有 `paused` 一个开关，和 SaltPlayer 的 `Ϳ()` 不一致。现在补上：
+
+- `dynamic`
+- `allowDynamicRunning`
+- `visible`
+
+启动条件改为：
+
+```
+visible && !paused && allowDynamicRunning && dynamic && attached
+```
+
+任一不成立就 `pause()` 三个 ValueAnimator；恢复时 `resume()`。
+`onAttachedToWindow` / `onVisibilityChanged` / `setArtwork` / 三个 setter
+都会重新计算，和 SaltPlayer 的触发点一致。
+
+`FluidBackdrop` 明确传入 `setDynamic(true)` 和 `setAllowDynamicRunning(true)`。
+
+### 模糊
+
+不引入 `androidx.renderscript:renderscript-toolkit`——该 artifact 在
+Google Maven / Maven Central 都不存在，SaltPlayer 是内嵌源码。
+继续使用平台 RenderScript + 8×8 采样检测；无效时退回 Box blur（160/7）。
+
 ## v1.19.19 · build97
 
 ### 换回 3 个真正的 ValueAnimator

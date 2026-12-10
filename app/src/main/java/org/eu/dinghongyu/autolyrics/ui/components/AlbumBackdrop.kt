@@ -487,6 +487,8 @@ fun FluidBackdrop(
             update = { view ->
                 view.setArtwork(artwork)
                 view.setAccent(colors.tertiary.toArgb())
+                view.setDynamic(true)
+                view.setAllowDynamicRunning(true)
                 view.setPaused(!running)
                 view.setReducedEffects(reduced)
             },
