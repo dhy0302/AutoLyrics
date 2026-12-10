@@ -1,50 +1,86 @@
-// 流动背景：封面纹理 + 每帧 UV 形变（Android 13+）
+// 流动背景：模糊封面 + 网格顶点动画 + 噪声 soft-light（Android 13+）
 //
-// 与上一版的区别：整体不平移。画面内部用两组不同频率/方向的正弦波
-// 扭曲采样坐标，色块会自己变形、拉伸、错位，而不是像照片一样左右摆。
+// 参考 SaltPlayer 12.9 的实现结构（仅思路）：
+//   content 模糊封面 → 噪声 softLight → 网格顶点随时间位移
+// 这里把“网格顶点位移”写进着色器：把 UV 切成网格，每个顶点有独立相位，
+// 再做双线性插值。这样不是整图平移，也不是单一正弦波，色块会自己鼓起/塌陷。
 //
-// uArt 是已经做过模糊/mesh/饱和度的 240px 封面纹理。
-// 坐标为纹理像素；边缘用 MIRROR 平铺，形变到边界外不会露出透明。
-//
-// uTime 是**单调累加的秒数**，不做 20 秒回绕。回绕要求所有频率都是
-// 周期的整数倍，否则每次回绕都会跳变；这里改用互不成整数比的频率。
+// uTime 是单调累加的秒数（不做短周期回绕），频率互不成简单整数比。
+// uSeed 来自封面 hash，保证不同歌曲的网格相位不同。
 
-uniform shader uArt;
+uniform shader uArt;      // 240px 模糊封面纹理
+uniform shader uNoise;    // 64px 灰度噪声
 uniform float2 uResolution;
 uniform float uArtSize;
 uniform float uTime;
 uniform float uSeed;
+uniform float uNoiseAlpha;
+uniform float3 uColorC;   // 封面衍生的补充色
+
+float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+// 一个网格顶点的位移（-1..1 量级）；h/h2 决定相位，因此每个顶点不同步
+float2 vertexOffset(float2 cell, float t) {
+    float h = hash21(cell + uSeed);
+    float h2 = hash21(cell + uSeed + 17.0);
+    return float2(
+        sin(t * 0.37 + h * 6.2831) * 0.55 + sin(t * 0.19 + h2 * 6.2831) * 0.25,
+        cos(t * 0.31 + h2 * 6.2831) * 0.55 + cos(t * 0.23 + h * 6.2831) * 0.25
+    );
+}
+
+// 把 q∈[-0.5,0.5] 切成 gridSize 网格，双线性插值四个顶点的位移
+float2 meshWarp(float2 q, float t, float gridSize, float amp) {
+    float2 g = q * gridSize;
+    float2 c = floor(g);
+    float2 f = fract(g);
+    float2 v00 = vertexOffset(c, t);
+    float2 v10 = vertexOffset(c + float2(1.0, 0.0), t);
+    float2 v01 = vertexOffset(c + float2(0.0, 1.0), t);
+    float2 v11 = vertexOffset(c + float2(1.0, 1.0), t);
+    float2 v0 = mix(v00, v10, f.x);
+    float2 v1 = mix(v01, v11, f.x);
+    return mix(v0, v1, f.y) * amp;
+}
+
+float3 softLight(float3 s, float3 d) {
+    return (1.0 - 2.0 * s) * d * d + 2.0 * s * d;
+}
 
 half4 main(float2 fragCoord) {
     float2 res = uResolution;
     float2 center = res * 0.5;
     float2 texCenter = float2(uArtSize * 0.5);
     float2 base = (fragCoord - center) / max(res.x, res.y) * uArtSize + texCenter;
-
-    // 归一化到 [-0.5, 0.5]，让波形与分辨率无关
-    float2 q = (base - texCenter) / uArtSize;
+    float2 q = (base - texCenter) / uArtSize;   // -0.5..0.5
     float t = uTime;
 
-    // 主形变：沿 y 横向推、沿 x 纵向推，形成交叉流动。
-    // 时间系数取 0.37 / 0.23 / 0.31 / 0.19 / 0.47 / 0.29，
-    // 互不成简单整数比 ⇒ 不会在 20 秒或几分钟内整体重复。
-    float2 w1;
-    w1.x = sin(q.y * 7.85 + t * 0.37 + uSeed) + 0.45 * sin(q.y * 18.2 - t * 0.23);
-    w1.y = cos(q.x * 6.91 - t * 0.31 + uSeed * 1.3) + 0.45 * cos(q.x * 15.1 + t * 0.19);
+    // 主网格 10×10，副网格 6×6；两套不同频率，避免规则感
+    float2 w1 = meshWarp(q, t, 10.0, 0.075);
+    float2 w2 = meshWarp(q + float2(0.17, -0.11), t * 0.83 + 1.7, 6.0, 0.045);
 
-    // 副形变：频率更高、方向相反，制造层次
-    float2 w2;
-    w2.x = sin(q.y * 13.8 - t * 0.47 + uSeed * 0.7);
-    w2.y = cos(q.x * 10.7 + t * 0.29);
-
-    float2 uv1 = base + w1 * uArtSize * 0.070;
-    float2 uv2 = base + w2 * uArtSize * 0.050;
+    float2 uv1 = base + (w1 + w2) * uArtSize;
+    float2 uv2 = base + meshWarp(q + float2(-0.21, 0.13), t * 1.12 + 3.1, 8.0, 0.060) * uArtSize;
 
     float3 c1 = float3(uArt.eval(uv1).rgb);
     float3 c2 = float3(uArt.eval(uv2).rgb);
-    float3 col = c1 * 0.68 + c2 * 0.32;
+    float3 col = c1 * 0.70 + c2 * 0.30;
 
-    // 压暗；不再削饱和度
+    // 噪声 soft-light：给平滑色块加细微颗粒/层次，避免“塑料渐变”
+    float3 n = float3(uNoise.eval(fragCoord * 0.75).rgb);
+    float3 sl = softLight(n, col);
+    col = mix(col, sl, uNoiseAlpha);
+
+    // 封面衍生的补充色：低比例，避免偏色；只在中间偏亮处出现
+    float3 tint = uColorC * (0.55 + 0.45 * dot(col, float3(0.2126, 0.7152, 0.0722)));
+    col = mix(col, tint, 0.055 * smoothstep(0.0, 1.0, q.y + 0.5));
+
+    // 压暗；不削饱和度
     col *= 0.70;
-    return half4(col.x, col.y, col.z, 1.0);
+    float3 outColor = clamp(col, 0.0, 1.0);
+    return half4(outColor.x, outColor.y, outColor.z, 1.0);
 }

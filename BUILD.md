@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.14-build92`。
+每个版本一个独立 Release，tag 形如 `v1.19.15-build93`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.14-build92-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.14-build92-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.15-build93-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.15-build93-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 92 / versionName 1.19.14
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 93 / versionName 1.19.15
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2621,3 +2621,39 @@ AGSL 仍只能在真机验证；CI 只保证 Kotlin 编译。若 shader 解析�
 
 秒数一直增长，float 在数十小时后精度下降（约毫秒级），
 对本效果无影响；不增加内存或计算量。
+
+## v1.19.15 build93：按 SaltPlayer 结构补网格顶点 + 噪声柔光
+
+### 证据来源
+
+无 JDK/jadx，改用 APK 解包 + dex 字符串分析 SaltPlayer 12.9.0。未混淆的
+字段/方法名和 AGSL 片段显示：
+
+- `setMeshVertices` / `getMeshVertices` / `meshVertices`
+- `getMeshDelayCounter` / `setMeshDelayCounter`
+- `setFlowingLightPaused`
+- `flowingLightAdditionalColors`
+- `uniform shader content; uniform shader noise;`
+  `half4 withNoise = softLight(noiseColor, blurred);`
+
+结论：当前版本是「模糊 content + 噪声 softLight + 网格顶点动画 + 附加色」，
+不是整图 Ken Burns 平移。
+
+### 实现
+
+`fluid_warp.agsl` 重写：
+
+1. **网格顶点**：`meshWarp(q,t,grid,amp)` 把 UV 切网格，每个顶点用
+   `hash21(cell+uSeed)` 生成独立相位，四顶点双线性插值；
+   主网格 10×10（amp 0.075）、副网格 6×6（amp 0.045），再采样第二层 8×8。
+2. **噪声 soft-light**：Kotlin 生成 64px 灰度噪声（均值 128、±40），
+   作为 `uniform shader uNoise`；shader 里 `softLight(n, col)` 后按 0.35 混合。
+3. **补充色**：`uColorC` 取封面 tertiary，低比例 0.055 混入。
+4. **时间**：单调累加秒数，频率 0.37/0.23/0.31/0.19 等互不成整数比；
+   每首歌用 `uSeed` 错开网格相位。
+
+### 仍存在的风险
+
+- AGSL 只能真机验证；失败会走 `FlowingPanFallback`。
+- 网格是逐顶点随机相位，不是严格物理流体；可能出现局部拉伸感，
+  但比整图平移更接近 SaltPlayer 的“鼓起/塌陷”。

@@ -61,6 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -483,7 +484,7 @@ fun FluidBackdrop(
     Box(modifier.fillMaxSize()) {
         val art = artwork
         if (art != null) {
-            FlowingArtworkCanvas(art = art, running = running)
+            FlowingArtworkCanvas(art = art, running = running, accent = colors.tertiary)
         } else {
             // 没有封面时退回三色渐变；仍不做去饱和
             Box(
@@ -518,7 +519,7 @@ fun FluidBackdrop(
  * 暂停时取消协程，相位冻结；恢复时从当前相位继续，不会跳回起点。
  */
 @Composable
-private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
+private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean, accent: Color) {
     // 秒数单调累加，不做短周期回绕。
     // 旧版 20 秒一圈 + 非整数频率 ⇒ 每次回绕都会跳一下；而且视觉上 20 秒
     // 就能察觉重复。这里让时间一直走，shader 用互不成整数比的频率。
@@ -537,7 +538,7 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
     }
 
     if (Build.VERSION.SDK_INT >= 33) {
-        FlowingWarpCanvas(art = art, time = seconds)
+        FlowingWarpCanvas(art = art, time = seconds, accent = accent)
     } else {
         FlowingPanFallback(art = art, time = seconds)
     }
@@ -547,7 +548,7 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
  * Android 13+：AGSL 对封面纹理做 UV 形变。画面内部在流，整体不平移。
  */
 @Composable
-private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
+private fun FlowingWarpCanvas(art: Bitmap, time: Float, accent: Color) {
     val context = LocalContext.current
     val shader = remember(context) {
         runCatching {
@@ -565,6 +566,23 @@ private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
         }
     }
 
+    // 64px 灰度噪声：均值 128、±40。softLight 用它给平滑色块加颗粒。
+    val noiseShader = remember {
+        val side = 64
+        val rnd = Random(0x5EED)
+        val pixels = IntArray(side * side) {
+            val v = (128 + rnd.nextInt(81) - 40).coerceIn(0, 255)
+            android.graphics.Color.rgb(v, v, v)
+        }
+        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, side, 0, 0, side, side)
+        BitmapShader(bmp, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+            }
+        }
+    }
+
     if (shader == null) {
         // 个别 ROM 解析不了 AGSL：退回整体漂移，至少不是静态
         FlowingPanFallback(art = art, time = time)
@@ -575,11 +593,14 @@ private fun FlowingWarpCanvas(art: Bitmap, time: Float) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Canvas(Modifier.fillMaxSize()) {
             shader.setInputShader("uArt", artShader)
+            shader.setInputShader("uNoise", noiseShader)
             shader.setFloatUniform("uResolution", size.width, size.height)
             shader.setFloatUniform("uArtSize", art.width.toFloat())
             shader.setFloatUniform("uTime", time)
             // 每首歌一个相位种子：同一套波形不会在每首歌上完全重复
             shader.setFloatUniform("uSeed", (art.hashCode() and 0xFFFF) / 65535f * 6.2831853f)
+            shader.setFloatUniform("uNoiseAlpha", 0.35f)
+            shader.setFloatUniform("uColorC", accent.red, accent.green, accent.blue)
             drawRect(brush = brush, size = size)
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
