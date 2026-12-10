@@ -21,10 +21,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.os.PowerManager
-import android.renderscript.Allocation
-import android.renderscript.Element
-import android.renderscript.RenderScript
-import android.renderscript.ScriptIntrinsicBlur
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -542,55 +538,11 @@ private object FlowingArtwork {
         return overlayByLuma(saturate(softened, saturation))
     }
 
-    private fun meanAbsDiff(a: Bitmap, b: Bitmap): Float {
-        val n = 8
-        var sum = 0L
-        var count = 0
-        for (y in 0 until n) {
-            for (x in 0 until n) {
-                val pa = a.getPixel(a.width * x / n, a.height * y / n)
-                val pb = b.getPixel(b.width * x / n, b.height * y / n)
-                sum += kotlin.math.abs(((pa shr 16) and 0xFF) - ((pb shr 16) and 0xFF))
-                sum += kotlin.math.abs(((pa shr 8) and 0xFF) - ((pb shr 8) and 0xFF))
-                sum += kotlin.math.abs((pa and 0xFF) - (pb and 0xFF))
-                count += 3
-            }
-        }
-        return sum.toFloat() / count.coerceAtLeast(1)
-    }
-
     private fun rsBlur(context: Context, src: Bitmap, radius: Float): Bitmap {
-        return runCatching {
-            val rs = RenderScript.create(context)
-            try {
-                val input = Allocation.createFromBitmap(
-                    rs, src,
-                    Allocation.MipmapControl.MIPMAP_NONE,
-                    Allocation.USAGE_SCRIPT,
-                )
-                val output = Allocation.createTyped(rs, input.type)
-                val blur = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
-                blur.setRadius(radius.coerceIn(1f, 25f))
-                blur.setInput(input)
-                blur.forEach(output)
-                val out = Bitmap.createBitmap(
-                    src.width, src.height, Bitmap.Config.ARGB_8888,
-                )
-                output.copyTo(out)
-                // 某些 ROM 的 RenderScript 驱动会“成功但不变”，
-                // 采样对比一下；几乎没变化就退回 Box blur，避免背景保持清晰。
-                if (meanAbsDiff(out, src) < 1.5f) {
-                    BitmapBlur.blur(src, downSize = 160, radius = 7)
-                } else {
-                    out
-                }
-            } finally {
-                rs.destroy()
-            }
-        }.getOrElse {
-            // 某些 ROM 的 RenderScript 驱动异常：退回 Box blur，至少不是空白
-            BitmapBlur.blur(src, downSize = 160, radius = 6)
-        }
+        // 不再使用平台 RenderScript：部分 ROM 会返回纯黑，
+        // 而“黑图”与输入差异很大，旧的差值检测反而会接受它。
+        // Box blur 是确定性的，先保证颜色和模糊都正常。
+        return BitmapBlur.blur(src, downSize = 160, radius = 7)
     }
 
     private fun centerCropSquare(src: Bitmap): Bitmap {
