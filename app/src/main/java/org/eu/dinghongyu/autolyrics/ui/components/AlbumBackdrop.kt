@@ -15,10 +15,11 @@ package org.eu.dinghongyu.autolyrics.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Shader
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -39,24 +40,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import org.eu.dinghongyu.autolyrics.R
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** 专辑封面相关的取图、取色与背景。 */
@@ -441,27 +445,18 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
  * ==================================================================== */
 
 /**
- * **真正在流动**的专辑背景。
+ * 流动背景：盐系「流光」做法。
  *
- * ## 两条实现路径
- * |系统版本 | 实现 | 观感 |
- * |---------|------|------|
- * | Android 13+ (API 33) | AGSL 域扭曲噪声着色器（`fluid_bg.agsl`） | 大面积色域持续翻涌|
- * | Android 8~12 | Canvas 径向渐变色块 | 4~6 个色块缓慢漂移 |
+ * ## 为什么不用 AGSL 程序噪声
+ * 旧版从封面取 3 个色再重建，取色阶段会把饱和度压到 0.30，观感是灰雾。
+ * 这里改为**直接处理封面位图**：
+ *   中心裁方 → 缩到 160px → 高斯模糊 → 网格扭曲 → 放大到 720px
+ *   → 再扭曲 → 再模糊到 240px → 饱和度 1.65 → 按亮度补一层薄蒙层
+ * 然后每帧只做平移/缩放（Ken Burns），颜色来自封面本身，不会丢色相。
  *
- * ## 为什么要分两套
- * AGSL 依赖 `RuntimeShader`（API 33 引入），而本项目 minSdk 26。
- * 与其为了低版本放弃整个效果，不如给低版本一个「差一些但有」的降级版本。
- *
- * ## 性能取舍（v1.8.2 的重点）
- * 旧版是纯 Canvas：3 个 `animateFloat` 状态 + 每帧4 个大半径径向渐变。
- * **径向渐变是 CPU 逐像素算的**，1080×2400 的屏上每帧要算 260 万个像素 × 4 层。
- * AGSL 版把这部分全部交给 GPU，CPU 每帧只有一次 `setFloatUniform`，
- * 且不触发任何 Compose 重组。
- *
- * @param animationScale 动画时间缩放。暂停时传 0，时间轴冻结在当前时刻；
- *   着色器仍用同一个 uTime 计算同一帧，所以画面会**停在原处**，
- *   而不是切换到另一张平涂图。
+ * ## 暂停
+ * [rememberFluidClock] 在暂停时停止累加；绘制仍用同一个 elapsed，
+ * 所以画面停在原处，不会切到另一张平涂图。
  */
 @Composable
 fun FluidBackdrop(
@@ -470,120 +465,174 @@ fun FluidBackdrop(
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
-    Box(modifier.fillMaxSize()) {
-        // AGSL 路径：以模糊封面为纹理，三层错位采样
-        if (Build.VERSION.SDK_INT >= 33) {
-            FluidShaderBackdrop(colors = colors, cover = cover, animationScale = animationScale)
-        } else {
-            // 降级路径要靠模糊封面兜底，所以只在真的要走 Canvas 时才算 ——
-            // 旧版两条路径都算，切歌时白做一次降采样 + 两趟模糊。
-            val blurred = remember(cover) {
-                cover?.let { BitmapBlur.blur(it, downSize = 64, radius = 4) }
-            }
-            FluidCanvasBackdrop(colors = colors, blurred = blurred, animationScale = animationScale)
+    var artwork by remember { mutableStateOf<Bitmap?>(null) }
+
+    // 位图处理只做一次，放 IO；封面切换时保留旧图直到新图算完，避免闪白。
+    LaunchedEffect(cover) {
+        if (cover == null) {
+            artwork = null
+            return@LaunchedEffect
         }
-    }
-}
-
-/**
- * 模糊封面底图。**仅 Canvas 降级路径使用** ——
- * AGSL 路径是全屏不透明的，铺在它下面等于白画（见 [FluidShaderBackdrop] 的说明）。
- */
-@Composable
-private fun BlurredCoverBase(blurred: Bitmap?, darken: Float, modifier: Modifier = Modifier) {
-    if (blurred != null) {
-        Image(
-            bitmap = blurred.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.fillMaxSize(),
-        )
-    } else {
-        Box(
-            modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF171B29), Color(0xFF0B0E18))))
-        )
-    }
-    if (darken > 0f) {
-        Box(modifier.fillMaxSize().background(Color.Black.copy(alpha = darken)))
-    }
-}
-
-/* ---------------------------- AGSL 路径 ---------------------------- */
-
-/**
- * AGSL 封面流光背景（Android 13+）。
- *
- * 与旧实现最大的区别：**颜色来源是模糊后的封面纹理**，不再从 Palette 取
- * 三个色再重建。取色会丢色相，纹理不会 —— 这是「背景发灰」的直接修复。
- *
- * 着色器里对同一张纹理做三层不同角度/缩放的采样，叠加后压一层暗色蒙层；
- * 动画只推进 uTime。暂停时 uTime 冻结，着色器仍按同一帧计算，
- * 因此不会出现「暂停后跳一下再变平涂」。
- */
-@Composable
-private fun FluidShaderBackdrop(
-    colors: AlbumColors,
-    cover: Bitmap?,
-    animationScale: Float,
-) {
-    val context = LocalContext.current
-    val shader = remember(context) {
-        runCatching {
-            android.graphics.RuntimeShader(
-                context.resources.openRawResource(R.raw.fluid_bg).bufferedReader().use { it.readText() }
-            )
-        }.getOrNull()
-    }
-
-    // 双层模糊：先把封面缩到 160px，再盒式模糊两趟。
-    // 96px 时细节被抹得太平，三层采样几乎看不出差异；160px 保留足够的色块边界，
-    // 放大后仍是「高斯模糊」观感，但流动时能看出层与层在错位。
-    val blurred = remember(cover) {
-        cover?.let { BitmapBlur.blur(it, downSize = 160, radius = 2) }
-    }
-    // 没有封面时必须仍绑定一个输入 shader，否则 RuntimeShader 的 uArt 未绑定。
-    val placeholder = remember { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
-    val artShader = remember(blurred, placeholder) {
-        BitmapShader(
-            blurred ?: placeholder,
-            Shader.TileMode.MIRROR,
-            Shader.TileMode.MIRROR,
-        ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // 96px 放大到整屏，必须线性过滤；否则低端机可能拿到块状边缘。
-                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-            }
+        val processed = withContext(Dispatchers.Default) {
+            runCatching { FlowingArtwork.process(cover) }.getOrNull()
         }
+        if (processed != null) artwork = processed
     }
 
-    // shader 创建失败（AGSL 语法在某些厂商 ROM 上解析不过）时退回 Canvas
-    if (shader == null) {
-        FluidCanvasBackdrop(colors = colors, blurred = blurred, animationScale = animationScale)
-        return
-    }
-
-    // 自己累加的时间轴：暂停时原地冻结，着色器用同一个 uTime 重算同一帧。
-    // 这里**没有** frozen 分支 —— 暂停不再切换成另一张平涂图，
-    // 因此不会出现「暂停一瞬间跳变/闪烁」。详见 fluid_bg.agsl 顶部说明。
     val running = animationScale > 0.01f
     val clock = rememberFluidClock(running)
 
-    val brush = remember(shader) { ShaderBrush(shader) }
+    Box(modifier.fillMaxSize()) {
+        val art = artwork
+        if (art != null) {
+            FlowingArtworkCanvas(art = art, clock = clock)
+        } else {
+            // 没有封面时退回三色渐变；仍不做去饱和
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colors.primary, colors.secondary, colors.tertiary)
+                        )
+                    )
+            )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+        }
+    }
+}
 
+/** 只做两件事：按 elapsed 平移/缩放预处理好的封面，再叠一层可读性蒙层。 */
+@Composable
+private fun FlowingArtworkCanvas(art: Bitmap, clock: MutableFloatState) {
+    val image = remember(art) { art.asImageBitmap() }
     Canvas(Modifier.fillMaxSize()) {
-        shader.setInputShader("uArt", artShader)
-        shader.setFloatUniform("uResolution", size.width, size.height)
-        shader.setFloatUniform("uArtSize", (blurred?.width ?: 1).toFloat())
-        shader.setFloatUniform("uHasArt", if (blurred != null) 1f else 0f)
-        // 兜底纯色：只在没有封面时参与计算；有封面时渲染路径完全不读它们。
-        shader.setFloatUniform("uColorA", colors.primary.red, colors.primary.green, colors.primary.blue)
-        shader.setFloatUniform("uColorB", colors.secondary.red, colors.secondary.green, colors.secondary.blue)
-        shader.setFloatUniform("uColorC", colors.tertiary.red, colors.tertiary.green, colors.tertiary.blue)
-        // 时间在 draw 块内读：组合期读会每帧重组，正好把省下的开销还回去。
-        shader.setFloatUniform("uTime", clock.floatValue)
-        drawRect(brush = brush, size = size)
+        val e = clock.floatValue
+        val tau = (2.0 * PI).toFloat()
+
+        // 30s / 20s 两个周期都是 60s 的约数，时间轴回绕时严格闭合。
+        val zoom = 1.10f + 0.06f * sin(tau * e / 30f)
+        val base = max(size.width / art.width, size.height / art.height)
+        val scale = base * zoom
+        val dstW = art.width * scale
+        val dstH = art.height * scale
+        val dx = (size.width - dstW) / 2f + sin(tau * e / 20f) * size.width * 0.055f
+        val dy = (size.height - dstH) / 2f + cos(tau * e / 30f) * size.height * 0.045f
+
+        drawImage(
+            image = image,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(art.width, art.height),
+            dstOffset = IntOffset(dx.roundToInt(), dy.roundToInt()),
+            dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+            filterQuality = FilterQuality.Medium,
+        )
+
+        // 压暗一层，保证白歌词可读；不再对整张图去饱和
+        drawRect(Color.Black.copy(alpha = 0.30f))
+        drawRect(
+            Brush.verticalGradient(
+                listOf(
+                    Color.Black.copy(alpha = 0.35f),
+                    Color.Transparent,
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.55f),
+                )
+            )
+        )
+    }
+}
+
+/**
+ * 封面位图预处理（模仿 SaltPlayer 的 FlowingLightView 思路，独立 Kotlin 实现）。
+ *
+ * 参数不是照抄：网格偏移用固定相位的正弦场生成，避免复制别人的 mesh 数组。
+ */
+private object FlowingArtwork {
+
+    fun process(src: Bitmap): Bitmap {
+        val square = centerCropSquare(src)
+        // 1) 缩小 + 高斯模糊：小图模糊后放大，才有「大色块」而不是细节噪点
+        val small = Bitmap.createScaledBitmap(square, 160, 160, true)
+        val soft = BitmapBlur.blur(small, downSize = 160, radius = 6)
+        // 2) 网格扭曲：打散重复感
+        val warped = meshWarp(soft, phase = 0.0f, amplitude = 0.055f)
+        // 3) 放大后再扭曲一次，避免拉伸后的规则波纹
+        val big = Bitmap.createScaledBitmap(warped, 720, 720, true)
+        val warped2 = meshWarp(big, phase = 1.7f, amplitude = 0.035f)
+        // 4) 再模糊到 240px：最终由 Compose 双线性放大，形成柔和的大模糊
+        val blurred = BitmapBlur.blur(warped2, downSize = 240, radius = 3)
+        // 5) 饱和度提升：颜色来自封面，但避免被模糊洗灰
+        val colored = saturate(blurred, 1.65f)
+        return overlayByLuma(colored)
+    }
+
+    private fun centerCropSquare(src: Bitmap): Bitmap {
+        val side = minOf(src.width, src.height)
+        val x = (src.width - side) / 2
+        val y = (src.height - side) / 2
+        return if (side == src.width && side == src.height) src
+        else Bitmap.createBitmap(src, x, y, side, side)
+    }
+
+    /** 5×5 网格扭曲：边界点不动，内部按正弦场偏移，避免撕边。 */
+    private fun meshWarp(src: Bitmap, phase: Float, amplitude: Float): Bitmap {
+        val cols = 5
+        val rows = 5
+        val verts = FloatArray((cols + 1) * (rows + 1) * 2)
+        for (y in 0..rows) {
+            for (x in 0..cols) {
+                val nx = x / cols.toFloat()
+                val ny = y / rows.toFloat()
+                val edge = x == 0 || x == cols || y == 0 || y == rows
+                val p = nx * 2.7f + ny * 3.9f + phase
+                val dx = if (edge) 0f else sin(p) * amplitude
+                val dy = if (edge) 0f else cos(p * 1.3f) * amplitude
+                val i = (y * (cols + 1) + x) * 2
+                verts[i] = (nx + dx) * src.width
+                verts[i + 1] = (ny + dy) * src.height
+            }
+        }
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        AndroidCanvas(out).drawBitmapMesh(
+            src, cols, rows, verts, 0, null, 0,
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        return out
+    }
+
+    private fun saturate(src: Bitmap, factor: Float): Bitmap {
+        val matrix = ColorMatrix().apply { setSaturation(factor) }
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(matrix)
+        }
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        AndroidCanvas(out).drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
+
+    /** 亮封面补一层薄黑，暗封面补一点白，避免整屏过曝/死黑。 */
+    private fun overlayByLuma(src: Bitmap): Bitmap {
+        val probe = Bitmap.createScaledBitmap(src, 8, 8, false)
+        val pixels = IntArray(64)
+        probe.getPixels(pixels, 0, 8, 0, 0, 8, 8)
+        var sum = 0.0
+        for (p in pixels) {
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        val luma = sum / 64.0 / 255.0
+        val overlay = when {
+            luma > 0.78 -> android.graphics.Color.argb(64, 0, 0, 0)
+            luma < 0.18 -> android.graphics.Color.argb(48, 255, 255, 255)
+            else -> null
+        } ?: return src
+
+        val out = src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
+        AndroidCanvas(out).drawColor(overlay)
+        return out
     }
 }
 
@@ -638,100 +687,6 @@ private fun rememberFluidClock(running: Boolean): MutableFloatState {
 
 /** 时间轴回绕周期（秒），与旧版 `infiniteRepeatable` 的 60 秒一致。 */
 private const val FLUID_PERIOD = 60f
-
-/**
- * 由「已流逝秒数」与周期算出该色块的相位（弧度）。
- *
- * 抽成函数是为了让三个色块共用同一条时间轴（见 [rememberFluidClock]），
- * 且周期一眼可辨。互质周期（9/12/16）保证整组画面约 144 秒才重复一次。
- */
-private fun phase(elapsedSec: Float, periodSec: Float): Float =
-    (2.0 * Math.PI).toFloat() * ((elapsedSec % periodSec) / periodSec)
-
-/* --------------------------- Canvas 路径 --------------------------- */
-
-/**
- * 低版本降级：用 6 个径向渐变色块沿各自轨迹漂移。
- *
- * 相比旧版的 4 个色块，这一版做了一处关键调整：
- * **周期从 26/34/41 秒压到 9/12/16 秒**。旧版的慢周期加上低透明度，
- * 在 3~5 秒的注视间隔内几乎观察不到变化，观感就是"静态渐变"——
- * 这也是用户反馈"背景是静态的"的直接原因。
- * 快一点 + 幅度大一点，流动感才立得住。
- */
-@Composable
-private fun FluidCanvasBackdrop(
-    colors: AlbumColors,
-    blurred: Bitmap?,
-    animationScale: Float,
-) {
-    BlurredCoverBase(blurred = blurred, darken = 0.34f)
-
-    // v1.17.0：与 shader 路径共用同一条自累加时钟（原因见那里的注释）。
-    //
-    // 三个相位由同一个「已流逝秒数」按各自周期取模得出：
-    //   p1 = 2π * (elapsed % 9) / 9，依此类推。
-    // 这样冻结时 elapsed 不动 ⇒ 三个色块全部停在原地，
-    // 且恢复后接着走，不会像原来那样（transition 照跑）瞬移。
-    //
-    // 原来这里是三个 `transition.animateFloat`（9/12/16 秒互质周期），
-    // 已删除 —— 它们由 infiniteTransition 驱动，冻结期照跑，正是瞬移的来源。
-    //
-    // `elapsed` 在下面的 draw 块里读，**不在这里读**：
-    // 组合期读会订阅这个每帧变化的 State ⇒ 每帧重组本函数。
-    val running = animationScale > 0.01f
-    val clock = rememberFluidClock(running)
-
-    Canvas(Modifier.fillMaxSize()) {
-        // v1.13.10：冻结时直接不画，**连色块都不画**。
-        //
-        // 原来这里是 `val a = animationScale` 然后把 t1*t2*t3 乘 0 ——
-        // 色块确实不动了，但每帧仍然要新建 6 个 Brush.radialGradient
-        // （每个都是一次 shader 对象分配），而且底下的模糊封面也在重复绘制。
-        //
-        // 现在直接 return：DrawScope 什么都不画，Compose 会跳过这一帧的绘制，
-        // 屏幕上保留的是最后一帧的画面 —— 视觉上就是"完全静止"，
-        // 而 GPU 与 CPU 的开销归零。
-        //
-        // v1.17.0：这个 return 只是**省开销**，不是冻结的实现 ——
-        // 真正的冻结是 rememberFluidClock 停摆（否则恢复播放会瞬移）。
-        // 暂停时不 return：用冻结的 elapsed 重画同一帧，
-        // 而不是留空让下面更暗的模糊底图露出来（那正是「闪一下变灰」）。
-        val e = clock.floatValue
-        val p1 = phase(e, 9f)
-        val p2 = phase(e, 12f)
-        val p3 = phase(e, 16f)
-
-        fun blob(
-            t: Float, cx: Float, cy: Float,
-            ax: Float, ay: Float, r: Float,
-            color: Color, alpha: Float,
-        ) {
-            val c = Offset(
-                size.width * (cx + ax * cos(t)),
-                size.height * (cy + ay * sin(t)),
-            )
-            val rad = size.minDimension * r
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
-                    center = c,
-                    radius = rad,
-                ),
-                radius = rad,
-                center = c,
-            )
-        }
-
-        blob(p1, 0.28f, 0.26f, 0.20f, 0.14f, 0.60f, colors.primary, 0.55f)
-        blob(p2, 0.74f, 0.34f, 0.16f, 0.18f, 0.52f, colors.secondary, 0.48f)
-        blob(p3, 0.56f, 0.78f, 0.20f, 0.12f, 0.58f, colors.tertiary, 0.42f)
-        blob((p1 + 2.4f), 0.18f, 0.82f, 0.14f, 0.10f, 0.46f, colors.secondary, 0.36f)
-        // 新增两块：让中央区域也有颜色在动，填上旧版中间偏空的观感
-        blob((p2 + 1.1f), 0.50f, 0.50f, 0.24f, 0.16f, 0.52f, colors.primary, 0.30f)
-        blob((p3 + 3.0f), 0.85f, 0.72f, 0.12f, 0.14f, 0.44f, colors.tertiary, 0.28f)
-    }
-}
 
 /**
  * Apple Music 风格背景：静态磨砂专辑封面 + 暗色压暗 + 上下渐变。
