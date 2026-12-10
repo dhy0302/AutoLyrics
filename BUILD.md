@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.11-build89`。
+每个版本一个独立 Release，tag 形如 `v1.19.12-build90`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.11-build89-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.11-build89-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.12-build90-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.12-build90-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 89 / versionName 1.19.11
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 90 / versionName 1.19.12
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2514,3 +2514,38 @@ v1.19.10 已经能看见流动，但用户反馈「好慢、变化很小」。�
 
 ⚠️ 再快就会显得「晃」，而不是「流」。若要继续调整，应做成设置项
 （强度滑块），不要继续改死参数。
+
+## v1.19.12 build90：连续圆轨道替代随机目标
+
+### 现象
+
+用户反馈「色块经常在几乎固定的小范围里动，有时突然复位」，
+并补充「动→停→动，不连贯」。
+
+### 根因
+
+v1.19.11 的 Ken Burns 是「2.2 秒过渡 + 200ms 停顿 + 随机目标」：
+
+- 过渡用 `FastOutSlowInEasing`，首尾都慢 → 每段都有明显的起步/停住；
+- 段间 200ms 停顿 → 观感就是「动一下、停一下」；
+- 随机目标可能反向 → 原地折返；也可能跳到远端 → 像突然复位。
+
+随机采样不产生持续方向感，这是「有变化但不像流动」的根源。
+
+### 改法
+
+单条相位轴 `p`，20 秒走 2π，不再有目标切换与停顿：
+
+```
+panX  = 0.18·sin(p) + 0.04·sin(3p)      // 最大 ±22% 屏宽
+panY  = 0.12·cos(p) + 0.03·cos(2p)      // 最大 ±15% 屏高
+scale = 1.72 + 0.20·sin(2p) + 0.05·cos(3p) // 1.47~1.97
+```
+
+- `LinearEasing` 匀速推进，没有段落感；
+- 所有项 2π 周期；一圈结束 `p -= 2π` 而不是归零，sin/cos 同值，画面严格连续；
+- 3 次谐波让轨迹不是正圆，避免机械；
+- 缩放下限 1.47，横向最大 22% 时仍有 25% 余量，不会露边；
+- 暂停取消协程，相位冻结；恢复从当前相位继续，不跳回起点。
+
+估算：横向约 61 px/s（1080 宽），缩放约 12%/s。

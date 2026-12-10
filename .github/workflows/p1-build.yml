@@ -1,0 +1,117 @@
+# feat 分支：编译与单元测试校验
+#
+# 为什么单独一个工作流：
+#  - build.yml 只监听 master 推送，在 feat/** 上反复试不会误发 Release
+#  - 本机没有 JDK，编译错误只能在 CI 里发现，所以每次提交都要过一遍
+#
+# 跑两件事：assembleDebug（证明能编进包）+ testDebugUnitTest（证明逻辑对）。
+
+name: feat Branch Verify
+
+on:
+  push:
+    branches: ['feat/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: 编译与单测
+    runs-on: ubuntu-latest
+    # 单测里有一条「死循环必须被超时掐断」，若超时机制失效会留下
+    # 一个空转的线程把测试 JVM 拖住。给整条作业设上限，
+    # 免得出问题时卡满 6 小时才失败。
+    timeout-minutes: 25
+    env:
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
+      # 注意：secrets 上下文不能直接用在 if: 里，只能经 env 中转
+      RELEASE_JKS_BASE64: ${{ secrets.RELEASE_JKS_BASE64 }}
+      STORE_PWD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      KEY_PWD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.7'
+
+      # 有正式签名凭据时，debug 包也用同一套签名（见 app/build.gradle.kts 的 debug 块）。
+      # 这样产出的包能直接覆盖安装到已装正式版的手机上，不必先卸载 ——
+      # 「跑上去看一眼」本来应该是最轻的动作。
+      - name: 还原签名密钥（可选）
+        if: ${{ env.RELEASE_JKS_BASE64 != '' && env.STORE_PWD != '' }}
+        run: |
+          echo "$RELEASE_JKS_BASE64" | base64 -d > autolyrics-release.p12
+          echo "::notice::已还原签名密钥，debug 包将使用正式签名"
+
+      - name: 授予 gradlew 执行权限
+        run: chmod +x gradlew
+
+      - name: 编译并跑单测
+        run: |
+          set +e
+          ./gradlew assembleDebug testDebugUnitTest --no-daemon --stacktrace \
+            -PRELEASE_STORE_PASSWORD="$STORE_PWD" \
+            -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
+            -PRELEASE_KEY_PASSWORD="$KEY_PWD" \
+            2>&1 | tee build-p1.log
+          RC=${PIPESTATUS[0]}
+          echo "::notice::gradle 退出码 $RC"
+          if [ "$RC" -ne 0 ]; then
+            # GitHub 每个 step 只留约 10 条 annotation，必须挑信息密度最高的
+            grep -E '^e: |^w: .*(error|Error)|What went wrong|Execution failed|Caused by|Tests? run finished|FAILED|Unresolved reference|Type mismatch' \
+              build-p1.log | head -n 8 | while IFS= read -r l; do echo "::error::$l"; done
+          fi
+          exit $RC
+
+      - name: 汇总单测结果
+        if: always()
+        run: |
+          shopt -s nullglob
+          FILES=(app/build/test-results/testDebugUnitTest/*.xml)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::warning::没有找到单测结果（可能是编译阶段就失败了）"
+            exit 0
+          fi
+          TOTAL=0; FAIL=0
+          for f in "${FILES[@]}"; do
+            T=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | tr -dc '0-9')
+            F=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | tr -dc '0-9')
+            TOTAL=$((TOTAL + ${T:-0}))
+            FAIL=$((FAIL + ${F:-0}))
+          done
+          echo "::notice::单测共 $TOTAL 条，失败 $FAIL 条"
+          grep -h -o 'testcase name="[^"]*"' "${FILES[@]}" | sed 's/testcase name="/  ✓ /; s/"$//' | head -40
+
+      # 真机验证要靠这个包。debug 已带正式签名（凭据齐备时），可直接覆盖安装。
+      - name: 上传 debug APK
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: autolyrics-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: 上传日志与测试报告
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: p1-build
+          path: |
+            build-p1.log
+            app/build/reports/tests/**
+          retention-days: 30
+          if-no-files-found: ignore
