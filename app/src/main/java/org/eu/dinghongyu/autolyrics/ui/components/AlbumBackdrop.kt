@@ -15,17 +15,13 @@ package org.eu.dinghongyu.autolyrics.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Shader
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.os.Build
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -35,21 +31,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import org.eu.dinghongyu.autolyrics.R
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
@@ -61,7 +54,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.random.Random
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -467,26 +459,30 @@ fun FluidBackdrop(
 ) {
     var artwork by remember { mutableStateOf<Bitmap?>(null) }
 
-    // 位图处理只做一次，放 IO；封面切换时保留旧图直到新图算完，避免闪白。
+    // 位图预处理只做一次（模糊/mesh/饱和度），避免主线程卡顿
     LaunchedEffect(cover) {
         if (cover == null) {
             artwork = null
             return@LaunchedEffect
         }
-        val processed = withContext(Dispatchers.Default) {
+        artwork = withContext(Dispatchers.Default) {
             runCatching { FlowingArtwork.process(cover) }.getOrNull()
         }
-        if (processed != null) artwork = processed
     }
 
     val running = animationScale > 0.01f
-
     Box(modifier.fillMaxSize()) {
-        val art = artwork
-        if (art != null) {
-            FlowingArtworkCanvas(art = art, running = running, accent = colors.tertiary)
-        } else {
-            // 没有封面时退回三色渐变；仍不做去饱和
+        AndroidView(
+            factory = { ctx -> FlowingLightView(ctx) },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                view.setArtwork(artwork)
+                view.setAccent(colors.tertiary.toArgb())
+                view.setPaused(!running)
+            },
+        )
+        if (artwork == null) {
+            // 没有封面时仍给一层底色；View 自身是黑底
             Box(
                 Modifier
                     .fillMaxSize()
@@ -498,153 +494,6 @@ fun FluidBackdrop(
             )
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
         }
-    }
-}
-
-/**
- * 连续圆轨道漂移 + 周期缩放。
- *
- * ## 为什么不用「随机目标 + 定时过渡」
- * 上一版每 2.2 秒换一组随机目标：新目标可能和当前方向相反，
- * 观感就是「在原地小幅打转」，下一个目标拉远时又像「突然复位」。
- * 随机采样本来就不产生持续方向，肉眼会觉得不流动。
- *
- * 现在用一条相位轴 p（0→2π，20 秒一圈），所有位置都是 p 的**周期函数**：
- *
- *   panX = 0.18·sin(p) + 0.04·sin(3p)   // 最大 ±22% 屏宽
- *   panY = 0.12·cos(p) + 0.03·cos(2p)   // 最大 ±15% 屏高
- *   scale = 1.72 + 0.20·sin(2p) + 0.05·cos(3p)  // 1.47~1.97
- *
- * 周期结束把相位减 2π 而不是归零：sin/cos 在 2π 与 0 处同值，画面连续。
- * 暂停时取消协程，相位冻结；恢复时从当前相位继续，不会跳回起点。
- */
-@Composable
-private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean, accent: Color) {
-    // 秒数单调累加，不做短周期回绕。
-    // 旧版 20 秒一圈 + 非整数频率 ⇒ 每次回绕都会跳一下；而且视觉上 20 秒
-    // 就能察觉重复。这里让时间一直走，shader 用互不成整数比的频率。
-    val clock = remember(art) { mutableFloatStateOf(0f) }
-    val seconds = clock.floatValue
-
-    LaunchedEffect(art, running) {
-        if (!running) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                clock.floatValue += (now - last) / 1_000_000_000f
-                last = now
-            }
-        }
-    }
-
-    if (Build.VERSION.SDK_INT >= 33) {
-        FlowingWarpCanvas(art = art, time = seconds, accent = accent)
-    } else {
-        FlowingPanFallback(art = art, time = seconds)
-    }
-}
-
-/**
- * Android 13+：AGSL 对封面纹理做 UV 形变。画面内部在流，整体不平移。
- */
-@Composable
-private fun FlowingWarpCanvas(art: Bitmap, time: Float, accent: Color) {
-    val context = LocalContext.current
-    val shader = remember(context) {
-        runCatching {
-            android.graphics.RuntimeShader(
-                context.resources.openRawResource(R.raw.fluid_warp)
-                    .bufferedReader().use { it.readText() }
-            )
-        }.getOrNull()
-    }
-    val artShader = remember(art) {
-        BitmapShader(art, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-            }
-        }
-    }
-
-    // 64px 灰度噪声：均值 128、±40。softLight 用它给平滑色块加颗粒。
-    val noiseShader = remember {
-        val side = 64
-        val rnd = Random(0x5EED)
-        val pixels = IntArray(side * side) {
-            val v = (128 + rnd.nextInt(81) - 40).coerceIn(0, 255)
-            android.graphics.Color.rgb(v, v, v)
-        }
-        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, side, 0, 0, side, side)
-        BitmapShader(bmp, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-            }
-        }
-    }
-
-    if (shader == null) {
-        // 个别 ROM 解析不了 AGSL：退回整体漂移，至少不是静态
-        FlowingPanFallback(art = art, time = time)
-        return
-    }
-
-    val brush = remember(shader) { ShaderBrush(shader) }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Canvas(Modifier.fillMaxSize()) {
-            shader.setInputShader("uArt", artShader)
-            shader.setInputShader("uNoise", noiseShader)
-            shader.setFloatUniform("uResolution", size.width, size.height)
-            shader.setFloatUniform("uArtSize", art.width.toFloat())
-            shader.setFloatUniform("uTime", time)
-            // 每首歌一个相位种子：同一套波形不会在每首歌上完全重复
-            shader.setFloatUniform("uSeed", (art.hashCode() and 0xFFFF) / 65535f * 6.2831853f)
-            shader.setFloatUniform("uNoiseAlpha", 0.35f)
-            shader.setFloatUniform("uColorC", accent.red, accent.green, accent.blue)
-            drawRect(brush = brush, size = size)
-        }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Transparent,
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
-                        )
-                    )
-                )
-        )
-    }
-}
-
-/** 低版本/AGSL 失败时的降级：整体漂移，幅度比 v1.19.12 收敛。 */
-@Composable
-private fun FlowingPanFallback(art: Bitmap, time: Float) {
-    val image = remember(art) { art.asImageBitmap() }
-    // 互不成整数比的慢频率，避免短周期重复
-    val scaleValue = 1.58f + 0.10f * sin(time * 0.21f) + 0.03f * cos(time * 0.13f)
-    val panXValue = 0.08f * sin(time * 0.17f) + 0.02f * sin(time * 0.31f)
-    val panYValue = 0.06f * cos(time * 0.19f) + 0.015f * cos(time * 0.27f)
-
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Image(
-            bitmap = image,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scaleValue
-                    scaleY = scaleValue
-                    translationX = panXValue * size.width
-                    translationY = panYValue * size.height
-                },
-        )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.30f)))
     }
 }
 
