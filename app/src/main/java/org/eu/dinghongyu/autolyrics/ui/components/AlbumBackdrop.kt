@@ -439,9 +439,9 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
  * 中心裁方 → 缩到 160px → CPU 大模糊（半径 14）→ 取平均色作底。
  * 屏幕上把这张模糊图裁方后画三层，各自以 100/70/40 秒线性无限旋转。
  *
- * 关键：每层 scale >= 1.55。方图旋转会露直角，缩放不足就会在层间形成
- * 大三角形硬边（v1.19.27/28 的问题，探针 scripts/salt_probe.py 已复现）。
- * √2≈1.414 是任意角度盖满屏的理论下限，留余量取 1.55+。
+ * 关键：每层 scale >= sqrt(1+(h/w)^2)。竖屏 w:h≈0.45 时该值≈2.44（不是
+ * 正方形的 √2≈1.414）。缩放不足方图旋转就露直角，形成斜直边/三角形硬边。
+ * 探针 scripts/salt_probe.py 用红底验证：1.55 露 3/4 角，2.4 才盖满。取 2.6+。
  * Salt 之所以没有三角硬边，是因为它先把三图合成到一张小 buffer 再整张
  * 模糊、最后只画一张；本实现用「放大到不露角 + 大模糊」达到同样的柔和观感，
  * 且全程纯 CPU + Compose，绕开会产出纯黑图的软件 Canvas / mesh / RenderScript。
@@ -513,10 +513,11 @@ fun FluidBackdrop(
             val texture = current.texture.asImageBitmap()
             // 三层同源纹理，各自不同角度/缩放。
             //
-            // v1.19.29：scale 必须 >= 1.55。方图旋转时会露出四个直角，
-            // 缩放不足（旧值 1.06/1.14/1.22）就会在层间形成大三角形硬边
-            // （用户截图「鬼样子」，纯 Python 探针 salt_probe.py 已复现）。
-            // √2≈1.414 是「任意角度都盖满屏」的理论下限，取 1.55+ 留余量。
+            // v1.19.30：scale 必须 >= sqrt(1 + (h/w)^2)。竖屏 view 宽高比约
+            // 0.45（w=1080,h=2400），值 = 2.437 —— 不是正方形的 sqrt2≈1.414！
+            // v1.19.29 误用 1.55，方图旋转仍露角，用户截图里的斜直边/「边框」
+            // 就是它。探针 scripts/salt_probe.py 用红底验证：1.55 露 3/4 角，
+            // 2.4 才全盖住。取 2.6+ 覆盖最坏角度（约 66°）并留余量。
             Image(
                 bitmap = texture,
                 contentDescription = null,
@@ -525,8 +526,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a1
-                        scaleX = 1.55f
-                        scaleY = 1.55f
+                        scaleX = 2.6f
+                        scaleY = 2.6f
                     },
             )
             Image(
@@ -537,8 +538,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a2
-                        scaleX = 1.7f
-                        scaleY = 1.7f
+                        scaleX = 2.7f
+                        scaleY = 2.7f
                         alpha = 0.45f
                     },
             )
@@ -550,8 +551,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a3
-                        scaleX = 1.9f
-                        scaleY = 1.9f
+                        scaleX = 2.8f
+                        scaleY = 2.8f
                         alpha = 0.28f
                     },
             )

@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.29-build107`。
+每个版本一个独立 Release，tag 形如 `v1.19.30-build108`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.29-build107-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.29-build107-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.30-build108-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.30-build108-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 107 / versionName 1.19.29
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 108 / versionName 1.19.30
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3094,3 +3094,47 @@ Salt 没有三角是因为它先把三图合成到一张 buffer、整张模糊�
 
 - 「不像」这类主观反馈，务必反编译参照实现 + 探针复刻，别靠参数微调试错。
 - 方图旋转的露角是几何问题：scale 必须 >= √2，与动画速度、插值器无关。
+
+## v1.19.30 build108：修正缩放下限（v1.19.29 仍露斜边）
+
+### 现象
+
+v1.19.29 把 scale 提到 1.55 后仍说「不像，还有边框」——背景有斜的直边、
+角落色差。截图与探针复刻一致。
+
+### 根因：√2 只适用于正方形，竖屏要 2.437
+
+v1.19.29 用正方形的 `√2≈1.414` 当下限，取 1.55。但 view 是竖屏
+（w:h≈0.45，1080×2400），方图 Crop 成竖矩形后旋转，盖满屏需要：
+
+```
+scale >= sqrt(1 + (h/w)^2)
+       = sqrt(1 + 2.222^2) = 2.437     （最坏角度 atan(h/w)≈65.8°）
+```
+
+1.55 和 2.4 都不够，所以又露角。
+
+### 探针（scripts/salt_probe.py 重写）
+
+关键修正：第一次探针用 PIL `rotate(expand=False)`，旋转超出画布的部分被
+填成黑色，而我检测的是红色底色 → 误报 leak=0/4。**数字不会骗人，但度量
+对象会**：改用「大画布 + 红底 + 中心裁切」精确复刻 Compose 的
+`Crop(方图→竖屏 view) + graphicsLayer(scale,rotate)` 后：
+
+| scale | 露红角 | 结论 |
+| --- | --- | --- |
+| 1.55 | 3/4 | 与真机斜边一致 |
+| 2.0 | 2/4 | 仍露 |
+| 2.4 | 0/4（45°） | 45° 够，但最坏 65.8° 不够 |
+| 2.6 | 0/4 | 盖满 |
+
+### 本次改动
+
+三层 scale 1.55/1.7/1.9 → 2.6/2.7/2.8（均 > 2.437，留余量）。
+机制、模糊、颜色、动画全部不变。纯数值 bug 修复。
+
+### 教训
+
+- **「√2 盖满屏」只对方形成立**。竖屏/横屏一律用 `sqrt(1+(h/w)^2)`。
+- 探针判定「有没有露底」时，先确认填充色就是你要检测的颜色——
+  PIL 默认填黑，差点得出错误结论。
