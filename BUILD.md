@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.26-build104`。
+每个版本一个独立 Release，tag 形如 `v1.19.27-build105`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.26-build104-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.26-build104-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.27-build105-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.27-build105-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 104 / versionName 1.19.26
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 105 / versionName 1.19.27
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2969,3 +2969,35 @@ mesh 只在 `FlowingLightView.onDraw` 的硬件 Canvas 上做。
 2. 三层以不同速度缓慢旋转；
 3. 暂停冻结、恢复继续；
 4. 切歌后能立刻换成新封面。
+
+## v1.19.27 build105：Salt 的 mesh / 三动画器 / 同源三层
+
+### 1. meshVertices
+
+`ui/components/SaltMesh.kt`：直接写入 SaltPlayer `ju3` 枚举解出的 5 组
+`float[72]`（6×6 顶点 / 5×5 网格）。
+
+Salt 用 `Canvas.drawBitmapMesh`；本机 ROM 上任何**软件 Bitmap Canvas** 绘制
+都会产出纯黑图，因此改为纯 CPU 位移场：
+
+```
+offset_ij = (preset_ij - ideal_ij) * size
+disp(x,y) = 双线性插值(offset 四角)
+src(x - disp.x, y - disp.y) = 双线性采样
+```
+
+视觉等价于同一组顶点造成的扭曲，且完全不碰 Canvas。
+
+### 2. 三个 ValueAnimator
+
+`0→360/100s`、`0→-360/70s`、`0→-360/40s`，LinearInterpolator，无限。
+
+### 3. 三层同源
+
+Salt 实际是把同一张 currentBitmap 用三个 Matrix 画三次；本实现同样用同一张
+扭曲纹理，三层不同 rotationZ / scale / alpha。
+
+### 4. 平均色底
+
+Salt 在 `setArtwork` 里采样封面求平均色并用它擦底，旋转露边时不会露黑。
+本实现同样用平均色作底色，消除硬边斜带。
