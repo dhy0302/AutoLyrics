@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 
 /**
@@ -32,6 +33,12 @@ class NewSourcesTest {
 
     @Test
     fun kuwoSearchAndFetch() = runBlocking {
+        // 外部接口测试：CI 出口 IP 常被第三方限流，默认跳过。
+        // 需要真机/本机验证时设 RUN_NETWORK_TESTS=1。
+        Assume.assumeTrue(
+            "外部接口测试默认跳过（RUN_NETWORK_TESTS=1 开启）",
+            System.getenv("RUN_NETWORK_TESTS") == "1",
+        )
         val search = KuwoSource.search(track)
         assertFalse("酷我搜索不应报失败", search.failed)
         assertTrue("酷我应有候选", search.candidates.isNotEmpty())
@@ -64,6 +71,10 @@ class NewSourcesTest {
 
     @Test
     fun qqSearchAndFetch() = runBlocking {
+        Assume.assumeTrue(
+            "外部接口测试默认跳过（RUN_NETWORK_TESTS=1 开启）",
+            System.getenv("RUN_NETWORK_TESTS") == "1",
+        )
         val search = QQSource.search(track)
         assertFalse("QQ 搜索不应报失败", search.failed)
         assertTrue("QQ 应有候选", search.candidates.isNotEmpty())
