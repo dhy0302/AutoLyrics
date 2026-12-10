@@ -11,6 +11,26 @@
 
 ---
 
+## v1.19.26 · build104
+
+### 回到纯 Compose 绘制，删除自定义 View
+
+排查出统一规律：**凡是往软件 Bitmap Canvas 里画的步骤都会产出纯黑图**
+（预处理的 saturate / overlayByLuma / meshWarp、View 里的离屏 sceneCanvas），
+而纯 CPU 的 `BitmapBlur` 和 Compose 的硬件绘制始终正常——
+静态背景正是 Compose 画的，所以它一直是对的。
+
+这一版：
+
+- 删除 `FlowingLightView`（自定义 View + 离屏 Canvas）；
+- `FluidBackdrop` 回到纯 Compose：CPU 模糊出三张纹理，
+  三层 `Image` + `graphicsLayer` 旋转；
+- 三个 `Animatable`：100s / 70s / 40s 线性无限旋转，与 SaltPlayer 一致；
+- 去掉 mesh / 饱和度 / luma / RenderScript 等所有 Canvas 参与的处理；
+- 保留上下渐变遮罩。
+
+目标：先稳定拿到「有颜色 + 有模糊 + 会旋转」。
+
 ## v1.19.25 · build103
 
 ### 收敛到最小可用管线

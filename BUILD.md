@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.25-build103`。
+每个版本一个独立 Release，tag 形如 `v1.19.26-build104`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.25-build103-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.25-build103-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.26-build104-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.26-build104-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 103 / versionName 1.19.25
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 104 / versionName 1.19.26
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2941,3 +2941,31 @@ centerCrop → 160px → BitmapBlur → finalize(96/128/64)
 ```
 
 mesh 只在 `FlowingLightView.onDraw` 的硬件 Canvas 上做。
+
+## v1.19.26 build104：删除自定义 View，回到纯 Compose
+
+### 统一规律
+
+| 操作 | 结果 |
+| --- | --- |
+| `BitmapBlur`（CPU getPixels/setPixels） | 正常有颜色 |
+| Compose `Image` + `graphicsLayer`（硬件） | 正常 |
+| `AndroidCanvas(bitmap).drawBitmap*`（软件 Canvas） | **纯黑** |
+| `ScriptIntrinsicBlur`（平台 RS） | 纯黑 / 无效 |
+
+静态背景走的是 CPU + Compose，所以一直正常；流动背景里凡是碰软件 Canvas
+或平台 RS 的步骤都会把颜色吃掉，最终整屏黑。
+
+### 本版
+
+- 删除 `FlowingLightView.kt`；
+- `FluidBackdrop` 纯 Compose：三张 CPU 模糊纹理 + 三个 `Animatable`
+  （100s / 70s / 40s 线性无限旋转）+ `graphicsLayer`；
+- 无 mesh、无 ColorMatrix、无 luma、无 RenderScript、无离屏 Canvas。
+
+### 验证标准
+
+1. 背景有颜色；
+2. 三层以不同速度缓慢旋转；
+3. 暂停冻结、恢复继续；
+4. 切歌后能立刻换成新封面。
