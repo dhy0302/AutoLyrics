@@ -258,7 +258,9 @@ fun HomeScreen(
         //  3. 正常播放 → 全速
         val animScale = when {
             !visible -> 0f
-            settings.freezeBackdropOnPause && !playing -> 0f
+            // 外部播放器（Spotify 等）的 MediaSession 可能短暂不报 PLAYING；
+            // 只要还有当前歌曲，就不要因为 playing=false 把背景冻死。
+            settings.freezeBackdropOnPause && !playing && state.track == null -> 0f
             else -> 1f
         }
         FluidBackdrop(

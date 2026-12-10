@@ -11,6 +11,25 @@
 
 ---
 
+## v1.19.21 · build99
+
+### 修两处确定错误
+
+1. **最终三张 Bitmap 没有二次模糊**  
+   之前 `finalize()` 只把 720px mesh 图缩到 96/128/64，没有再糊。
+   RenderScript 一旦没生效，边缘就是清晰的。现在缩放后再做一次
+   `BitmapBlur`（radius=4），保证不会保留锐边。
+
+2. **启动条件多加了 `visible`**  
+   SaltPlayer 的 `Ϳ()` 只检查 `paused / allowDynamicRunning / dynamic`；
+   可见性通过 `setPaused(true)` 表达。多出的 `visible` 在初次
+   `onVisibilityChanged` 时会把动画锁死。现在改为 `visibilityPaused`，
+   不再额外阻断。
+
+3. **播放状态误冻结**  
+   `freezeBackdropOnPause` 默认 true，外部播放器短暂不报 PLAYING 时
+   背景会冻死。现在只有「没有当前歌曲」时才因暂停冻结。
+
 ## v1.19.20 · build98
 
 ### 对齐 SaltPlayer 的启动条件

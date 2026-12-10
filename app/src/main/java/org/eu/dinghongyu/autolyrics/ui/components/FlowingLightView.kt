@@ -39,7 +39,7 @@ class FlowingLightView @JvmOverloads constructor(
     private var reducedEffects = false
     private var dynamic = true
     private var allowDynamicRunning = true
-    private var visible = true
+    private var visibilityPaused = false
 
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -181,7 +181,9 @@ class FlowingLightView @JvmOverloads constructor(
      * 否则暂停；状态变化后必须重新调用。
      */
     private fun updateAnimatorState() {
-        val shouldRun = visible && !paused && allowDynamicRunning && dynamic && attached
+        // 与 SaltPlayer 的 Ϳ() 一致：可见性用 paused/visibilityPaused 表达，
+        // 不要再额外加 visible 条件（初次 onVisibilityChanged 会把动画锁死）。
+        val shouldRun = attached && !paused && !visibilityPaused && allowDynamicRunning && dynamic
         if (shouldRun) {
             if (!animator1.isStarted) {
                 animator1.start(); animator2.start(); animator3.start()
@@ -205,13 +207,13 @@ class FlowingLightView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
-        visible = true
+        visibilityPaused = false
         updateAnimatorState()
     }
 
     override fun onDetachedFromWindow() {
         attached = false
-        visible = false
+        visibilityPaused = false
         animator1.cancel()
         animator2.cancel()
         animator3.cancel()
@@ -220,7 +222,7 @@ class FlowingLightView @JvmOverloads constructor(
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        this.visible = visibility == VISIBLE
+        visibilityPaused = visibility != VISIBLE
         updateAnimatorState()
     }
 
