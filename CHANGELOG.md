@@ -11,6 +11,25 @@
 
 ---
 
+## v1.19.24 · build102
+
+### 修复：预处理阶段移除软件 drawBitmapMesh
+
+关掉流动背景开关后静态背景正常，说明封面和 BitmapBlur 都没问题，
+黑色来自 `FlowingArtwork.process` 这条新链路。预处理里的
+`AndroidCanvas(out).drawBitmapMesh(...)` 在部分 ROM 上会输出纯黑；
+现在预处理只做 BitmapBlur + 饱和度，mesh 统一交给 View 的 onDraw。
+
+同时每帧按顺序兜底：
+
+1. 模糊结果非黑 -> 用模糊结果；
+2. 否则 mesh 结果非黑 -> 直接用 mesh；
+3. 否则 scene 非黑 -> 直接用 scene；
+4. 全黑才画黑底。
+
+这样即使某一级在特定 ROM 上失败，也不会整屏全黑；同时保留
+“3 层旋转 → 合成 → mesh → 模糊 → alpha64 清晰层”的顺序。
+
 ## v1.19.23 · build101
 
 ### 修复：背景变纯黑

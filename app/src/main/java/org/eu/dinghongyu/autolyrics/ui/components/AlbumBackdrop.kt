@@ -53,8 +53,6 @@ import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -518,15 +516,12 @@ private object FlowingArtwork {
         //    platform RenderScript 在 API 26+ 可用，失败再退回 Box blur）
         val small = Bitmap.createScaledBitmap(square, 160, 160, true)
         val soft = rsBlur(context, small, 20f)
-        // 2) 网格扭曲：打散重复感
-        val warped = meshWarp(soft, phase = 0.0f, amplitude = 0.055f)
-        // 3) 放大后再扭曲一次，避免拉伸后的规则波纹
-        val big = Bitmap.createScaledBitmap(warped, 720, 720, true)
-        val warped2 = meshWarp(big, phase = 1.7f, amplitude = 0.035f)
-        // 4) 三张独立位图：不同分辨率/饱和度，供 View 的三层分别使用
-        val base = finalize(warped2, 96, 1.45f)
-        val mid = finalize(warped2, 128, 1.30f)
-        val top = finalize(warped2, 64, 1.60f)
+        // 2) 不再在预处理里 drawBitmapMesh——这条软件 Canvas 路径在部分 ROM
+        //    会输出纯黑；mesh 统一交给 FlowingLightView 的硬件 onDraw。
+        //    静态背景已经证明“BitmapBlur 原图”是正常有颜色的。
+        val base = finalize(soft, 96, 1.45f)
+        val mid = finalize(soft, 128, 1.30f)
+        val top = finalize(soft, 64, 1.60f)
         return arrayOf(base, mid, top)
     }
 
@@ -551,32 +546,6 @@ private object FlowingArtwork {
         val y = (src.height - side) / 2
         return if (side == src.width && side == src.height) src
         else Bitmap.createBitmap(src, x, y, side, side)
-    }
-
-    /** 5×5 网格扭曲：边界点不动，内部按正弦场偏移，避免撕边。 */
-    private fun meshWarp(src: Bitmap, phase: Float, amplitude: Float): Bitmap {
-        val cols = 5
-        val rows = 5
-        val verts = FloatArray((cols + 1) * (rows + 1) * 2)
-        for (y in 0..rows) {
-            for (x in 0..cols) {
-                val nx = x / cols.toFloat()
-                val ny = y / rows.toFloat()
-                val edge = x == 0 || x == cols || y == 0 || y == rows
-                val p = nx * 2.7f + ny * 3.9f + phase
-                val dx = if (edge) 0f else sin(p) * amplitude
-                val dy = if (edge) 0f else cos(p * 1.3f) * amplitude
-                val i = (y * (cols + 1) + x) * 2
-                verts[i] = (nx + dx) * src.width
-                verts[i + 1] = (ny + dy) * src.height
-            }
-        }
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        AndroidCanvas(out).drawBitmapMesh(
-            src, cols, rows, verts, 0, null, 0,
-            Paint(Paint.FILTER_BITMAP_FLAG),
-        )
-        return out
     }
 
     private fun saturate(src: Bitmap, factor: Float): Bitmap {

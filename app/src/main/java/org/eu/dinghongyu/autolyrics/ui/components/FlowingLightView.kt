@@ -283,13 +283,25 @@ class FlowingLightView @JvmOverloads constructor(
         }
         mc.drawBitmapMesh(sceneBmp, 5, 5, meshPx, 0, null, 0, meshPaint)
 
-        // 3) 对合成+mesh 后的结果做模糊（每帧），再铺满屏幕
+        // 3) 对合成+mesh 后的结果做模糊（每帧），再铺满屏幕。
+        // 逐级兜底：某些 ROM 上某一级可能输出纯黑，不能直接铺黑。
         val blurred = BitmapBlur.blur(meshBmp, downSize = 160, radius = 5)
         dstRect.set(0, 0, w, h)
-        canvas.drawBitmap(blurred, null, dstRect, blurPaint)
-
-        // 4) SaltPlayer 会再叠一层 alpha=64 的清晰图，增加纹理/层次
-        canvas.drawBitmap(meshBmp, null, dstRect, sharpPaint)
+        val source = when {
+            !isMostlyBlack(blurred) -> blurred
+            !isMostlyBlack(meshBmp) -> meshBmp
+            !isMostlyBlack(sceneBmp) -> sceneBmp
+            else -> null
+        }
+        if (source != null) {
+            canvas.drawBitmap(source, null, dstRect, blurPaint)
+            if (source === blurred) {
+                // 只有模糊成功时才叠清晰层；否则会把黑图又叠出来
+                canvas.drawBitmap(meshBmp, null, dstRect, sharpPaint)
+            }
+        } else {
+            canvas.drawColor(Color.BLACK)
+        }
 
         // 5) 可读性遮罩
         val shade = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -305,6 +317,18 @@ class FlowingLightView @JvmOverloads constructor(
             Shader.TileMode.CLAMP,
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), shade)
+    }
+
+    private fun isMostlyBlack(bitmap: Bitmap): Boolean {
+        val n = 8
+        var sum = 0L
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                val p = bitmap.getPixel(bitmap.width * x / n, bitmap.height * y / n)
+                sum += (((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF)) / 3
+            }
+        }
+        return sum / (n * n) < 8
     }
 
     private fun ensureScene(): Bitmap {

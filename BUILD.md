@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.23-build101`。
+每个版本一个独立 Release，tag 形如 `v1.19.24-build102`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.23-build101-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.23-build101-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.24-build102-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.24-build102-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 101 / versionName 1.19.23
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 102 / versionName 1.19.24
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2916,3 +2916,28 @@ SaltPlayer `onDraw`：
 - 不再有平台 RenderScript 分支，也不再有黑图误判。
 
 这是 Box blur，不是 SaltPlayer 的 Toolkit，但确定有效；先保证颜色/模糊。
+
+## v1.19.24 build102：逐级黑图兜底
+
+`isMostlyBlack(bitmap)` 8×8 采样平均亮度 < 8 判黑。每帧：
+
+```
+blurred 非黑 ? blurred : meshBmp 非黑 ? meshBmp : sceneBmp 非黑 ? sceneBmp : null
+```
+
+只有 `blurred` 成功时才叠 alpha64 清晰层，避免把黑图又叠回去。
+
+用途：定位并规避特定 ROM 上 drawBitmapMesh / blur 输出黑图；
+同时保证用户至少看到颜色，而不是全黑。
+
+### v1.19.24 追加：移除预处理 mesh
+
+关掉流动背景正常 → 封面/BitmapBlur 正常，黑在 `FlowingArtwork.process`。
+根因是预处理里的软件 Canvas `drawBitmapMesh` 在部分 ROM 输出黑。
+现在预处理只做：
+
+```
+centerCrop → 160px → BitmapBlur → finalize(96/128/64)
+```
+
+mesh 只在 `FlowingLightView.onDraw` 的硬件 Canvas 上做。
