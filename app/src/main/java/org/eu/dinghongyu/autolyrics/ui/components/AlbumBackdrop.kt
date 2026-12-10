@@ -511,7 +511,7 @@ fun FluidBackdrop(
 @Composable
 private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
     val image = remember(art) { art.asImageBitmap() }
-    val scale = remember(art) { Animatable(1.28f) }
+    val scale = remember(art) { Animatable(1.46f) }
     val panX = remember(art) { Animatable(0f) }
     val panY = remember(art) { Animatable(0f) }
     // 关键：在**组合期**读动画值。写进 graphicsLayer 的块里读 State
@@ -525,22 +525,23 @@ private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
         if (!running) return@LaunchedEffect
         val random = Random(art.hashCode())
         while (true) {
-            val targetScale = 1.28f + random.nextFloat() * 0.22f
-            val targetX = (random.nextFloat() * 2f - 1f) * 0.10f
-            val targetY = (random.nextFloat() * 2f - 1f) * 0.08f
+            val targetScale = 1.42f + random.nextFloat() * 0.48f  // 1.42~1.90
+            val targetX = (random.nextFloat() * 2f - 1f) * 0.16f
+            val targetY = (random.nextFloat() * 2f - 1f) * 0.13f
+            // 2.2s 过渡，目标之间只停 200ms：上一版 3.6s + 600ms 停顿，
+            // 实际每秒位移不到 3% 屏宽，用户反馈「好慢、变化很小」。
             coroutineScope {
                 launch {
-                    scale.animateTo(targetScale, tween(3600, easing = FastOutSlowInEasing))
+                    scale.animateTo(targetScale, tween(2200, easing = FastOutSlowInEasing))
                 }
                 launch {
-                    panX.animateTo(targetX, tween(3600, easing = FastOutSlowInEasing))
+                    panX.animateTo(targetX, tween(2200, easing = FastOutSlowInEasing))
                 }
                 launch {
-                    panY.animateTo(targetY, tween(3600, easing = FastOutSlowInEasing))
+                    panY.animateTo(targetY, tween(2200, easing = FastOutSlowInEasing))
                 }
             }
-            // 到目标后停一小会儿，再换下一组；纯连续运动会显得机械
-            kotlinx.coroutines.delay(600)
+            kotlinx.coroutines.delay(200)
         }
     }
 
