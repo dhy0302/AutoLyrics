@@ -12,8 +12,8 @@ android {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 89
-        versionName = "1.19.11"
+        versionCode = 90
+        versionName = "1.19.12"
     }
 
     compileOptions {

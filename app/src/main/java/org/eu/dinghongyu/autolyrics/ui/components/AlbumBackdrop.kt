@@ -22,7 +22,6 @@ import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,9 +54,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.random.Random
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+import androidx.compose.animation.core.LinearEasing
+import kotlin.math.PI
 
 /** 专辑封面相关的取图、取色与背景。 */
 object AlbumArt {
@@ -498,52 +496,45 @@ fun FluidBackdrop(
 }
 
 /**
- * Ken Burns 式运动：每 3.6 秒换一组随机目标（缩放 1.28~1.50、平移 ±10%），
- * 用 `Animatable` 平滑过渡。
+ * 连续圆轨道漂移 + 周期缩放。
  *
- * 为什么不用 draw 里读时钟：绘制阶段读 State 是否触发重绘依赖具体 Compose 版本，
- * 很容易变成「参数在变、画面不动」。`graphicsLayer` 的属性动画由渲染层驱动，
- * 不经过重组，也不依赖 draw 阶段的订阅，稳定得多。
+ * ## 为什么不用「随机目标 + 定时过渡」
+ * 上一版每 2.2 秒换一组随机目标：新目标可能和当前方向相反，
+ * 观感就是「在原地小幅打转」，下一个目标拉远时又像「突然复位」。
+ * 随机采样本来就不产生持续方向，肉眼会觉得不流动。
  *
- * 暂停时 `running=false` 取消 LaunchedEffect，Animatable 停在当前值；
- * 画面原地冻结，不会跳变，也不会切到另一张图。
+ * 现在用一条相位轴 p（0→2π，20 秒一圈），所有位置都是 p 的**周期函数**：
+ *
+ *   panX = 0.18·sin(p) + 0.04·sin(3p)   // 最大 ±22% 屏宽
+ *   panY = 0.12·cos(p) + 0.03·cos(2p)   // 最大 ±15% 屏高
+ *   scale = 1.72 + 0.20·sin(2p) + 0.05·cos(3p)  // 1.47~1.97
+ *
+ * 周期结束把相位减 2π 而不是归零：sin/cos 在 2π 与 0 处同值，画面连续。
+ * 暂停时取消协程，相位冻结；恢复时从当前相位继续，不会跳回起点。
  */
 @Composable
 private fun FlowingArtworkCanvas(art: Bitmap, running: Boolean) {
     val image = remember(art) { art.asImageBitmap() }
-    val scale = remember(art) { Animatable(1.46f) }
-    val panX = remember(art) { Animatable(0f) }
-    val panY = remember(art) { Animatable(0f) }
-    // 关键：在**组合期**读动画值。写进 graphicsLayer 的块里读 State
-    // 不保证触发图层失效（v1.19.9 实测仍静止）。这里每帧重组本函数，
-    // 把新值作为参数交给 graphicsLayer，保证画面真的更新。
-    val scaleValue = scale.value
-    val panXValue = panX.value
-    val panYValue = panY.value
+    val phase = remember(art) { Animatable(0f) }
+    // 组合期读，保证每帧重组并更新图层（v1.19.9 的教训）
+    val p = phase.value
 
     LaunchedEffect(art, running) {
         if (!running) return@LaunchedEffect
-        val random = Random(art.hashCode())
+        val twoPi = (2.0 * PI).toFloat()
         while (true) {
-            val targetScale = 1.42f + random.nextFloat() * 0.48f  // 1.42~1.90
-            val targetX = (random.nextFloat() * 2f - 1f) * 0.16f
-            val targetY = (random.nextFloat() * 2f - 1f) * 0.13f
-            // 2.2s 过渡，目标之间只停 200ms：上一版 3.6s + 600ms 停顿，
-            // 实际每秒位移不到 3% 屏宽，用户反馈「好慢、变化很小」。
-            coroutineScope {
-                launch {
-                    scale.animateTo(targetScale, tween(2200, easing = FastOutSlowInEasing))
-                }
-                launch {
-                    panX.animateTo(targetX, tween(2200, easing = FastOutSlowInEasing))
-                }
-                launch {
-                    panY.animateTo(targetY, tween(2200, easing = FastOutSlowInEasing))
-                }
-            }
-            kotlinx.coroutines.delay(200)
+            phase.animateTo(
+                targetValue = phase.value + twoPi,
+                animationSpec = tween(20_000, easing = LinearEasing),
+            )
+            // 回绕而不是归零：sin/cos 周期为 2π，画面严格连续
+            phase.snapTo(phase.value - twoPi)
         }
     }
+
+    val scaleValue = 1.72f + 0.20f * sin(2f * p) + 0.05f * cos(3f * p)
+    val panXValue = 0.18f * sin(p) + 0.04f * sin(3f * p)
+    val panYValue = 0.12f * cos(p) + 0.03f * cos(2f * p)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Image(
