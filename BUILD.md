@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.30-build108`。
+每个版本一个独立 Release，tag 形如 `v1.19.31-build109`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.30-build108-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.30-build108-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.31-build109-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.31-build109-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 108 / versionName 1.19.30
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 109 / versionName 1.19.31
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3138,3 +3138,40 @@ scale >= sqrt(1 + (h/w)^2)
 - **「√2 盖满屏」只对方形成立**。竖屏/横屏一律用 `sqrt(1+(h/w)^2)`。
 - 探针判定「有没有露底」时，先确认填充色就是你要检测的颜色——
   PIL 默认填黑，差点得出错误结论。
+
+## v1.19.31 build109：歌词页白天/夜间两套配色（Salt 风格）
+
+### 需求来源
+
+用户看到 Salt 的歌词字色有两套（白天一套、夜间一套），要求搬到本项目。
+先反编译 Salt 流光类确认过 APK 可解，但从**开源的 SaltUI 2.0.10**
+（`salt-ui-android-2.0.10-sources.jar`）直接拿到准确配色，比反编译 App 层更可靠：
+
+```
+lightSaltColors.text = Color(0xFF1E1715)   // 白天近黑
+darkSaltColors.text  = Color(0xFFEBEEF1)   // 夜间近白
+```
+
+### 用户确认的形态（动手前问过）
+
+- 两套都能各自自定义（默认填上面两个值，随主题切换）；
+- 只作用于 App 内歌词页，桌面悬浮歌词维持原样。
+
+### 改动
+
+- `SettingsStore`：删单一 `inAppTextColor`，改为 `inAppTextColorLight` /
+  `inAppTextColorDark` 两个字段 + 各自的 load/save 键。
+- 旧配置迁移：旧 `inAppTextColor` 非默认白（用户改过）→ 两套都沿用旧值，
+  不突兀；仍是默认白（没调过）→ 用 Salt 两套默认值。
+- `HomeScreen.kt`：`lyricColor` 按 `darkMode` 选 light/dark。
+- `SettingsPages.kt`：歌词颜色区改为两套取色盘，各标「当前生效」；
+  「当前生效」摘要按主题显示对应那套。
+- `Theme.kt`：更新过时注释（歌词页现在随主题变色）。
+- 悬浮窗 `overlayTextColor` 全程未动，确认过是独立字段。
+
+### 验证标准
+
+1. 切到白天模式，歌词字变近黑；切到夜间，变近白；
+2. 设置页能分别改两套颜色，改完对应模式下歌词跟着变；
+3. 桌面悬浮歌词颜色不受影响；
+4. 从旧版本升级（配置里只有 inAppTextColor）不崩溃、颜色不突兀跳变。

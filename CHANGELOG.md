@@ -11,6 +11,20 @@
 
 ---
 
+## v1.19.31 · build109
+
+### 歌词页配色改成白天/夜间两套（对齐 SaltPlayer）
+
+Salt 的歌词字色是两套：白天近黑、夜间近白，随主题自动切。原来本项目
+歌词页只有一个自选主色（默认纯白），白天黑夜都用同一个。本次：
+
+- 新增 `inAppTextColorLight`（默认 `0xFF1E1715`）与 `inAppTextColorDark`
+  （默认 `0xFFEBEEF1`），取自 SaltUI 的 lightSaltColors.text / darkSaltColors.text；
+- 歌词页按 `darkMode` 自动选色，两套颜色都能在设置页各自用取色盘自定义；
+- 设置页「歌词颜色」区改为两套取色盘，并标出当前哪套生效；
+- 旧配置迁移：用户改过歌词色（非默认白）则两套沿用旧值，没改过则用 Salt 默认；
+- **只作用于 App 内歌词页**，桌面悬浮歌词仍是独立的 `overlayTextColor`，不受影响。
+
 ## v1.19.30 · build108
 
 ### 修正 v1.19.29 仍露斜边/「边框」的缩放计算错误

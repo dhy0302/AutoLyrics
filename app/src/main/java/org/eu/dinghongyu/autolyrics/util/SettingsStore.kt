@@ -185,8 +185,18 @@ data class Settings(
      * 「不看了」，冻住它能省下可观的电量。默认开启——这是省电的保守选择。
      */
     val freezeBackdropOnPause: Boolean = true,
-    /** **歌词页**高亮色（已唱歌词/ 逐字擦亮的亮色）；未唱色由它按比例派生 */
-    val inAppTextColor: Int = 0xFFFFFFFF.toInt(),
+    /**
+     * **歌词页**高亮色（已唱歌词/ 逐字擦亮的亮色）；未唱色由它按比例派生。
+     *
+     * v1.19.31：歌词页改成白天/夜间两套配色（对齐 SaltPlayer 的做法），
+     * 这两个字段分别对应白天与夜间，随 [darkMode] 自动选。
+     * 默认值取自 SaltUI 的 lightSaltColors.text / darkSaltColors.text：
+     * 白天近黑 0xFF1E1715、夜间近白 0xFFEBEEF1。
+     *
+     * 注意 [overlayTextColor]（悬浮窗）不在本次范围内，仍是独立的单一自选色。
+     */
+    val inAppTextColorLight: Int = 0xFF1E1715.toInt(),
+    val inAppTextColorDark: Int = 0xFFEBEEF1.toInt(),
     /** **歌词页**歌词字号（sp） */
     val inAppFontSizeSp: Float = 21f,
     /** 歌词页精简模式：隐藏封面/歌名/歌手/进度条，只留歌词 */
@@ -446,7 +456,21 @@ object SettingsStore {
                 fluidBackground = jo.optBoolean("fluid", true),
                 freezeBackdropOnPause = jo.optBoolean("freezeBackdrop", true),
                 keepScreenOn = jo.optBoolean("keepScreenOn", false),
-                inAppTextColor = jo.optInt("inAppTextColor", 0xFFFFFFFF.toInt()),
+                // v1.19.31：旧版只有一个歌词色 inAppTextColor。迁移规则：
+                // 用户自定义过（非默认白）→ 两套都沿用旧值，不突兀改掉；
+                // 仍是默认白（没调过）→ 用 Salt 的白天近黑/夜间近白两套。
+                inAppTextColorLight = jo.optInt(
+                    "inAppTextColorLight",
+                    jo.optInt("inAppTextColor", 0xFF1E1715.toInt()).let {
+                        if (it == 0xFFFFFFFF.toInt()) 0xFF1E1715.toInt() else it
+                    }
+                ),
+                inAppTextColorDark = jo.optInt(
+                    "inAppTextColorDark",
+                    jo.optInt("inAppTextColor", 0xFFEBEEF1.toInt()).let {
+                        if (it == 0xFFFFFFFF.toInt()) 0xFFEBEEF1.toInt() else it
+                    }
+                ),
                 inAppFontSizeSp = jo.optDouble("inAppFont", 21.0).toFloat().coerceIn(12f, 40f),
                 inAppMinimal = jo.optBoolean("inAppMinimal", false),
                 hideOverlayInLyricsPage = jo.optBoolean("hideOverlayInLyrics", true),
@@ -498,7 +522,8 @@ object SettingsStore {
         jo.put("wordByWord", s.wordByWordEnabled)
         jo.put("fluid", s.fluidBackground)
         jo.put("freezeBackdrop", s.freezeBackdropOnPause)
-        jo.put("inAppTextColor", s.inAppTextColor)
+        jo.put("inAppTextColorLight", s.inAppTextColorLight)
+        jo.put("inAppTextColorDark", s.inAppTextColorDark)
         jo.put("inAppFont", s.inAppFontSizeSp.toDouble())
         jo.put("inAppMinimal", s.inAppMinimal)
         jo.put("keepScreenOn", s.keepScreenOn)

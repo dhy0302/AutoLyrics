@@ -212,9 +212,13 @@ fun HomeScreen(
     // 点击歌词行要反算回播放器的时间轴：加上全局偏移与歌词自带偏移
     val timeOffset = settings.globalOffsetMs + (state.lyric?.offsetMs ?: 0L)
 
-    // 歌词页高亮色：用户在设置里自选，默认纯白。
+    // 歌词页高亮色：v1.19.31 起白天/夜间两套，随 darkMode 自动切。
+    // 两套都由用户在设置里各自选（默认 Salt 的白天近黑 / 夜间近白）。
     // 未唱色由它按 0.45 透明度自动派生，保证配色协调。
-    val lyricColor = Color(settings.inAppTextColor)
+    // 注意：悬浮窗歌词色是独立的 overlayTextColor，不受这里影响。
+    val lyricColor = Color(
+        if (settings.darkMode) settings.inAppTextColorDark else settings.inAppTextColorLight
+    )
     val lyricDim = lyricColor.copy(alpha = 0.45f)
     val lyricFontSize = settings.inAppFontSizeSp.sp
 

@@ -131,28 +131,56 @@ fun LyricPageSettings() {
             SettingDivider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    "歌词颜色",
+                    "歌词颜色（白天 / 夜间各一套）",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "只调一个主色，未唱部分会自动按它降低亮度",
+                    "随白天/夜间主题自动切换；只影响 App 内歌词页，桌面悬浮歌词不受影响。未唱部分自动降低亮度。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(12.dp))
+                // 白天色（Salt 默认近黑 0xFF1E1715）。当前生效时加标记。
+                Text(
+                    if (s.darkMode) "白天色（夜间模式中，暂未生效）" else "白天色（当前生效）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ColorWheel(
-                        initial = s.inAppTextColor,
-                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
+                        initial = s.inAppTextColorLight,
+                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorLight = argb) } },
                         onCancel = {},
                         size = 150.dp,
                     )
                     Spacer(Modifier.width(16.dp))
                     QuickColorRow(
-                        current = s.inAppTextColor,
-                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
+                        current = s.inAppTextColorLight,
+                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorLight = argb) } },
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                // 夜间色（Salt 默认近白 0xFFEBEEF1）
+                Text(
+                    if (s.darkMode) "夜间色（当前生效）" else "夜间色（白天模式中，暂未生效）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ColorWheel(
+                        initial = s.inAppTextColorDark,
+                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorDark = argb) } },
+                        onCancel = {},
+                        size = 150.dp,
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    QuickColorRow(
+                        current = s.inAppTextColorDark,
+                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorDark = argb) } },
                     )
                 }
             }
@@ -211,11 +239,13 @@ fun LyricPageSettings() {
             ) { v -> SettingsStore.update { it.copy(freezeBackdropOnPause = v) } }
         }
 
-        GroupHeader("当前生效")
+        val modeLabel = if (s.darkMode) "夜间" else "白天"
+        GroupHeader("当前生效（$modeLabel）")
         SettingCard {
-            InfoRow("已唱 / 逐字擦亮色", colorLabel(Color(s.inAppTextColor), s.inAppTextColor))
+            val activeColor = if (s.darkMode) s.inAppTextColorDark else s.inAppTextColorLight
+            InfoRow("已唱 / 逐字擦亮色", colorLabel(Color(activeColor), activeColor))
             SettingDivider()
-            InfoRow("未唱部分", colorLabel(Color(s.inAppTextColor).copy(alpha = 0.45f), s.inAppTextColor))
+            InfoRow("未唱部分", colorLabel(Color(activeColor).copy(alpha = 0.45f), activeColor))
         }
     }
 }
