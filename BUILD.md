@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.8-build86`。
+每个版本一个独立 Release，tag 形如 `v1.19.9-build87`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.8-build86-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.8-build86-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.9-build87-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.9-build87-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 86 / versionName 1.19.8
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 87 / versionName 1.19.9
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2416,3 +2416,40 @@ API 26+ 统一走位图管线；不再有「低版本效果差一些」的分叉
 - SaltPlayer 闭源，主仓库只放 APK/issue；仅采用公开文章描述的**思路**，
   未复制代码。因此不写入「开源许可」页。
 - Metrolist（GPL-3.0）仍作为流动背景形态参考保留在许可页。
+
+
+## v1.19.9 build87：Ken Burns 修复「静态」
+
+### 根因
+
+v1.19.8 的平移/缩放写在 `Canvas` 的 draw 块里：
+
+```kotlin
+Canvas { val e = clock.floatValue; ... }
+```
+
+`clock` 是 `MutableFloatState`，但**在绘制阶段读 State 并不保证触发重绘**
+（取决于 Compose 版本/节点实现）。于是时钟在累加、参数在变，
+画面却没有重画 —— 用户看到完全静态。
+
+### 改法
+
+运动改由 `Modifier.graphicsLayer` + `Animatable` 驱动：
+
+- `LaunchedEffect(art, running)` 里循环：每 3.6 秒随机生成
+  `scale ∈ [1.28, 1.50]`、`panX ∈ ±10%`、`panY ∈ ±8%`；
+- 三个 `Animatable` 并行 `animateTo(..., tween(3600, FastOutSlowInEasing))`；
+- `graphicsLayer { scaleX = scale.value; translationX = panX.value * size.width }`
+  —— 属性动画由渲染层（RenderNode）执行，不经过重组；
+- 暂停时 `running=false` 取消协程，Animatable 保留当前值，画面冻结。
+
+### 为什么这样更稳
+
+- 不依赖 draw 阶段订阅；
+- 不每帧重组：只有一个渲染层在改 matrix；
+- 与椒盐音乐使用的 KenBurnsView 行为一致：随机目标 + 定时过渡，
+  不是连续正弦漂移（后者在一张很糊的图上本来就看不出）。
+
+### 删除
+
+`rememberFluidClock`、`FLUID_PERIOD` 已无调用者，一并删除。
