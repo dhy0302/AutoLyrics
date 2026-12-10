@@ -537,10 +537,11 @@ private fun FluidShaderBackdrop(
         }.getOrNull()
     }
 
-    // 双层模糊：先把封面缩到 96px，再盒式模糊两趟。96px 足够保留色块分布，
-    // 又足够小，三次采样都不会出现「糊成一片死色」的细节噪点。
+    // 双层模糊：先把封面缩到 160px，再盒式模糊两趟。
+    // 96px 时细节被抹得太平，三层采样几乎看不出差异；160px 保留足够的色块边界，
+    // 放大后仍是「高斯模糊」观感，但流动时能看出层与层在错位。
     val blurred = remember(cover) {
-        cover?.let { BitmapBlur.blur(it, downSize = 96, radius = 2) }
+        cover?.let { BitmapBlur.blur(it, downSize = 160, radius = 2) }
     }
     // 没有封面时必须仍绑定一个输入 shader，否则 RuntimeShader 的 uArt 未绑定。
     val placeholder = remember { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }

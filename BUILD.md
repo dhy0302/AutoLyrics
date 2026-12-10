@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.7-build85`。
+每个版本一个独立 Release，tag 形如 `v1.19.8-build86`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.7-build85-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.7-build85-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.8-build86-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.8-build86-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 85 / versionName 1.19.7
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 86 / versionName 1.19.8
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2365,3 +2365,24 @@ Coil3 依赖。已加入 App 内「开源许可」页与 README 致谢表。
 - 纯解析测试（QRC 两种写法、`tx` 字段、酷我换算、ID 稳定性）仍然全跑。
 - 需要真实验证外部接口时：
   `RUN_NETWORK_TESTS=1 ./gradlew testDebugUnitTest`。
+
+
+## v1.19.8 build86：把流光调到「看得见在动」
+
+v1.19.7 首版实测被用户判定为「静态模糊图」，原因不是逻辑错，而是参数区间太小：
+
+| 参数 | v1.19.7 | v1.19.8 |
+| --- | --- | --- |
+| 旋转幅度 | ±0.10 rad（±5.7°） | **±0.55 rad（±31°）** |
+| 位移 | 纹理 1.8%/1.4%/1.1% | **14%/10%/7.5%** |
+| 层缩放 | 1.18 / 1.30 / 1.42 | **1.30 / 1.55 / 1.80** |
+| 纹理边长 | 96px | **160px** |
+| 蒙层 | ×0.58 | **×0.66** |
+| 色度 | 无 | **×1.35（亮度不变）** |
+
+估算可见速度：位移约 16px/s（1080 宽屏），旋转约 3.3°/s，
+几秒内应能看出层与层错开。旧版一秒只动 0.6°，等同于静止。
+
+⚠️ 这里仍是「模糊封面 + 三层错位」的近似，不是 Apple Music 的原始算法。
+若观感仍不对，应调整分层方式（例如真正的多层镜像/边缘反射），
+而不是继续把数字往大调。

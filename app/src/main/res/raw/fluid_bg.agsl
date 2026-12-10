@@ -48,37 +48,46 @@ half4 main(float2 fragCoord) {
         float2 texCenter = float2(uArtSize * 0.5);
         float2 base = (fragCoord - center) / max(res.x, res.y) * uArtSize + texCenter;
 
-        float a1 = 0.100 * sin(t);
-        float a2 = 0.085 * sin(t * 2.0 + 1.7);
-        float a3 = 0.070 * sin(t * 3.0 + 3.1);
+        // 旋转幅度必须够大才看得出流动：±0.55 rad ≈ ±31°，
+        // 每秒约 3.3°，几秒内就能看出错位；旧版 ±0.1 rad 几乎不可见。
+        float a1 = 0.55 * sin(t);
+        float a2 = 0.38 * sin(t * 2.0 + 1.2);
+        float a3 = 0.28 * sin(t * 3.0 + 2.4);
 
-        float2 offset1 = float2(cos(t), sin(t)) * uArtSize * 0.018;
-        float2 offset2 = float2(cos(t * 2.0 + 1.0), sin(t * 2.0 + 1.0)) * uArtSize * 0.014;
-        float2 offset3 = float2(cos(t * 3.0 + 2.0), sin(t * 3.0 + 2.0)) * uArtSize * 0.011;
+        // 位移和旋转一起用，形成有视差的漂移，而不是整张图原地转
+        float2 offset1 = float2(cos(t), sin(t)) * uArtSize * 0.140;
+        float2 offset2 = float2(cos(t * 2.0 + 1.0), sin(t * 2.0 + 1.0)) * uArtSize * 0.100;
+        float2 offset3 = float2(cos(t * 3.0 + 2.0), sin(t * 3.0 + 2.0)) * uArtSize * 0.075;
 
-        // 1.18 / 1.30 / 1.42 的放大倍数是为了旋转后不露出纹理边缘
-        float2 p1 = rotate2(base - texCenter, a1) * 1.18 + texCenter + offset1;
-        float2 p2 = rotate2(base - texCenter, a2) * 1.30 + texCenter + offset2;
-        float2 p3 = rotate2(base - texCenter, a3) * 1.42 + texCenter + offset3;
+        // 三层的缩放差要大，才有「前后景」层次；否则叠在一起等于一张图
+        float2 p1 = rotate2(base - texCenter, a1) * 1.30 + texCenter + offset1;
+        float2 p2 = rotate2(base - texCenter, a2) * 1.55 + texCenter + offset2;
+        float2 p3 = rotate2(base - texCenter, a3) * 1.80 + texCenter + offset3;
 
         float3 l1 = float3(uArt.eval(p1).rgb);
         float3 l2 = float3(uArt.eval(p2).rgb);
         float3 l3 = float3(uArt.eval(p3).rgb);
 
-        // 主层占 62%，避免三层等权平均把颜色洗成灰
-        col = l1 * 0.62 + l2 * 0.23 + l3 * 0.15;
+        // 主层 55%，后两层提供色块与流动感
+        col = l1 * 0.55 + l2 * 0.28 + l3 * 0.17;
     }
 
-    // 暗色蒙层：压明度、不压饱和度。0.58 是「白歌词可读」与「颜色仍看得见」的折中。
-    col *= 0.58;
+    // 色度增强：亮度不变，只把颜色从灰里拉回来（1.0=原样，>1 更鲜艳）
+    float gray = dot(col, float3(0.2126, 0.7152, 0.0722));
+    col = float3(gray) + (col - float3(gray)) * 1.35;
+    col = clamp(col, 0.0, 1.0);
+
+    // 暗色蒙层：压明度、不压饱和度。0.66 比上一版 0.58 更亮一些，
+    // 给封面颜色留出可见空间；白歌词靠下面的暗角与文字本身保证可读。
+    col *= 0.66;
 
     // 暗角：把视线收到中间，但不做成纯黑矩形
     float r = length(float2((uv.x - 0.5) * 0.85, (uv.y - 0.40) * 0.85));
-    col *= 1.0 - 0.38 * pow(clamp(r / 0.88, 0.0, 1.0), 1.7);
+    col *= 1.0 - 0.32 * pow(clamp(r / 0.88, 0.0, 1.0), 1.7);
 
     // 上下渐隐：顶部接状态栏、底部接播放条
     float vfade = smoothstep(0.0, 0.12, uv.y) * smoothstep(1.0, 0.82, uv.y);
-    col *= 0.78 + 0.22 * vfade;
+    col *= 0.82 + 0.18 * vfade;
 
     float3 outColor = clamp(col, 0.0, 1.0);
     return half4(outColor.x, outColor.y, outColor.z, 1.0);
