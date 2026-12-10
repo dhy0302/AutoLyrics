@@ -515,9 +515,9 @@ private object FlowingArtwork {
         val big = Bitmap.createScaledBitmap(warped, 720, 720, true)
         val warped2 = meshWarp(big, phase = 1.7f, amplitude = 0.035f)
         // 4) 再模糊到 240px：最终由 Compose 双线性放大，形成柔和的大模糊
-        val blurred = BitmapBlur.blur(warped2, downSize = 240, radius = 3)
+        val blurred = BitmapBlur.blur(warped2, downSize = 96, radius = 5)
         // 5) 饱和度提升：颜色来自封面，但避免被模糊洗灰
-        val colored = saturate(blurred, 1.65f)
+        val colored = saturate(blurred, 1.45f)
         return overlayByLuma(colored)
     }
 
