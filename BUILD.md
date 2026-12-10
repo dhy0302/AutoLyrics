@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.15-build93`。
+每个版本一个独立 Release，tag 形如 `v1.19.16-build94`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.15-build93-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.15-build93-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.16-build94-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.16-build94-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 93 / versionName 1.19.15
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 94 / versionName 1.19.16
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2657,3 +2657,39 @@ AGSL 仍只能在真机验证；CI 只保证 Kotlin 编译。若 shader 解析�
 - AGSL 只能真机验证；失败会走 `FlowingPanFallback`。
 - 网格是逐顶点随机相位，不是严格物理流体；可能出现局部拉伸感，
   但比整图平移更接近 SaltPlayer 的“鼓起/塌陷”。
+
+## v1.19.16 build94：完全改为 SaltPlayer 式自定义 View
+
+### 为什么换
+
+AGSL 路线反复出现「灰、静态、整图摆动、像塑料」，而且 SaltPlayer 本身的
+流光并不是纯 shader。DEX 分析确认它是自定义 View（`androidx.media3.c10`）：
+3 层 Bitmap + 3 个 ValueAnimator + `Canvas.drawBitmapMesh` + RenderScript 模糊。
+
+### 新实现
+
+新增 `ui/components/FlowingLightView.kt`：
+
+- `onDraw` 先 `drawBitmapMesh`，12×12 网格；每个顶点按 `(x+y)*0.16`
+  延迟，形成从左到右的波；
+- 3 层独立 `drawBitmap`，各自 Matrix：
+  `setScale(fill*layerScale) → postRotate(sin*3.2°) → postTranslate(±3.5%w, ±2.5%h)`；
+- `ValueAnimator` 0→1、20s、无限循环、LinearInterpolator；
+- `setPaused` 暂停/恢复 ValueAnimator；
+- 顶部/底部 LinearGradient 压暗，保留白歌词可读性；
+- 低透明度补充色（`colors.tertiary`）。
+
+封面预处理仍由 `FlowingArtwork.process` 在 IO 线程做一次：
+中心裁方 → 160px → 模糊 → mesh → 720px → 再 mesh → 240px → 饱和度 1.65。
+
+### 删除
+
+`fluid_warp.agsl`、`FlowingWarpCanvas`、`FlowingPanFallback`、
+所有 AGSL/Compose 动画路径。API 26+ 统一走 View。
+
+### 与 SaltPlayer 的差异（已知）
+
+- 它是 3 张独立预处理 Bitmap，我们目前 3 层共用同一张；
+- 它用 RenderScript Toolkit 模糊，我们用 Box blur；
+- 它有 FPS 监听/`setReducedEffects`，我们暂未做帧率限制。
+  这三点是后续可继续对齐的部分。

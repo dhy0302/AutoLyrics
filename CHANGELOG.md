@@ -11,6 +11,22 @@
 
 ---
 
+## v1.19.16 · build94
+
+### 完全改为 SaltPlayer 式自定义 View
+
+不再使用 AGSL。新增 `FlowingLightView`，结构对照 SaltPlayer 的
+`androidx.media3.c10`：
+
+- `onDraw` 内 `drawBitmapMesh` 做 12×12 网格形变；
+- 每个顶点按 `(x+y)` 延迟，形成延迟波，不是整块同步抖；
+- 3 层独立 Bitmap，各自 Matrix 做 scale / rotate / translate；
+- `ValueAnimator` 驱动相位，暂停/恢复控制；
+- 底部/顶部渐变压暗，保留补充色。
+
+删除 `fluid_warp.agsl` 与全部 AGSL/Compose 动画路径。
+API 26+ 统一走自定义 View。
+
 ## v1.19.15 · build93
 
 ### 按 SaltPlayer 的结构重做流光
