@@ -11,9 +11,7 @@ import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
 import android.view.Choreographer
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
 
 /**
  * SaltPlayer 式流动背景。
@@ -42,21 +40,63 @@ class FlowingLightView @JvmOverloads constructor(
 
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val matrix = Matrix()
     private val layerMatrices = Array(3) { Matrix() }
 
-    // SaltPlayer 里是 5×5 网格 + meshDelayCounter；这里用 12×12，
-    // 每个顶点按 (x+y) 延迟，形成从左到右的波浪，而不是整块同步抖动。
-    private val cols = 12
-    private val rows = 12
-    private val mesh = FloatArray((cols + 1) * (rows + 1) * 2)
+    // SaltPlayer 的 5 组预设顶点数组（6×6 顶点，5×5 网格）。
+    // 从 APK 的 ju3 枚举里解出来的真实数据，归一化到 0..1。
+    private val meshPresets = arrayOf(
+        floatArrayOf(
+            0f,0f, 0.2f,0f, 0.4f,0f, 0.6f,0f, 0.8f,0f, 1f,0f,
+            0f,0.2f, -0.0933f,0.4f, 0.4f,0.2f, 0.6f,0.2f, 0.3653f,0.1335f, 1f,0.2f,
+            0f,0.4f, 0.4232f,0.359f, 0.3429f,0.5349f, 0.6f,0.4f, 0.832f,0.4148f, 1f,0.4f,
+            0f,0.6f, 0.2f,0.6f, 0.2293f,0.7775f, 0.7829f,0.5595f, 0.6514f,0.7302f, 1f,0.6f,
+            0f,0.8f, 0.2f,0.8f, 0.28f,0.9195f, 0.4773f,0.8f, 0.8f,0.8f, 1f,0.8f,
+            0f,1f, 0.6514f,1.1073f, 0.4f,1f, 1.0317f,1f, 1.1302f,1f, 1f,1f,
+        ),
+        floatArrayOf(
+            0f,0f, 0.2f,0f, 0.4f,0f, 0.6f,0f, 0.8f,0f, 1f,0f,
+            0f,0.2f, 0.3265f,0.3839f, 0.4f,0.2f, 0.462f,0.3424f, 0.683f,0.2797f, 1f,0.2f,
+            0f,0.4f, 0.2f,0.4f, 0.4f,0.4f, 0.6f,0.4903f, 0.6574f,0.4903f, 1f,0.4f,
+            0f,0.6f, -0.1173f,0.4597f, 0.3771f,0.4384f, 0.6415f,0.5947f, 0.8254f,0.6935f, 1f,0.6f,
+            0f,0.8f, -0.0437f,0.6533f, 0.2f,0.6618f, 0.683f,0.7362f, 0.8139f,0.833f, 1f,0.8f,
+            0f,1f, 0.2f,1f, 0.4f,1f, 0.6f,1f, 0.8f,1f, 1f,1f,
+        ),
+        floatArrayOf(
+            0f,0f, 0.2f,0f, 0.4f,0f, 0.7465f,-0.0935f, 0.9702f,-0.0872f, 1.5935f,-0.0308f,
+            -0.1675f,0.2878f, 0.7185f,0.3087f, 0.5952f,0.0728f, 0.7823f,0.0815f, 0.9318f,0.301f, 1.1369f,0.3756f,
+            0f,0.4f, 0.3295f,0.4607f, 0.7823f,0.3087f, 0.7465f,0.365f, 0.9514f,0.4305f, 1.1514f,0.4424f,
+            0f,0.6f, 0.2f,0.6f, 0.3295f,0.4424f, 0.5703f,0.5f, 0.7887f,0.4847f, 1f,0.6f,
+            0f,0.8f, 0.2414f,0.7926f, 0.0418f,0.7303f, 0.5952f,0.4688f, 0.9433f,0.6929f, 1f,0.8f,
+            0f,1f, 0.2f,1f, 0.4f,1f, 0.6f,1f, 0.8f,1f, 1f,1f,
+        ),
+        floatArrayOf(
+            -0.1739f,-0.0461f, 0.0712f,-0.0699f, 0.4773f,-0.0551f, 0.5871f,-0.0342f, 0.8f,0f, 1f,0f,
+            -0.1192f,0.0943f, 0.1034f,0.0661f, 0.3712f,0.1801f, 0.6161f,0.2997f, 0.8f,0.2f, 1f,0.2f,
+            -0.2158f,0.2997f, 0.1034f,0.1515f, 0.3712f,0.2244f, 0.6676f,0.3435f, 0.8f,0.3911f, 1.2928f,0.4824f,
+            0f,0.6f, 0.4225f,0.5539f, 0.8283f,0.5345f, 0.6676f,0.4601f, 0.9739f,0.4542f, 1.4767f,0.5345f,
+            0f,0.8f, 0.2f,0.8f, 0.6512f,0.8179f, 0.6f,0.8f, 1.2928f,0.7271f, 1.6892f,0.9235f,
+            0f,1f, 0.2f,1f, 0.4f,1f, 0.6f,1f, 0.8f,1f, 1f,1f,
+        ),
+        floatArrayOf(
+            -0.2351f,-0.0967f, 0.2135f,-0.1414f, 0.9221f,-0.0908f, 0.9221f,-0.0685f, 1.3027f,0.0253f, 1.2351f,0.1786f,
+            -0.3768f,0.1851f, 0.2f,0.2f, 0.6615f,0.3146f, 0.9543f,0f, 0.6969f,0.1911f, 1f,0.2f,
+            0f,0.4f, 0.2f,0.4f, 0.0776f,0.2318f, 0.6f,0.4f, 0.6615f,0.3851f, 1f,0.4f,
+            0f,0.6f, 0.1291f,0.6f, 0.4f,0.6f, 0.4f,0.4304f, 0.4264f,0.5792f, 1.2029f,0.8188f,
+            -0.1192f,1f, 0.6f,0.8f, 0.4264f,0.8104f, 0.6f,0.8f, 0.8f,0.8f, 1f,0.8f,
+            0f,1f, 0.0776f,1.0283f, 0.4f,1f, 0.6f,1f, 0.8f,1f, 1.1868f,1.0283f,
+        ),
+    )
 
-    private val layerScale = floatArrayOf(1.20f, 1.50f, 1.80f)
-    private val layerAlpha = intArrayOf(120, 80, 48)
-    private val layerPhase = floatArrayOf(0f, 2.1f, 4.2f)
-    private val layerSpeed = floatArrayOf(1.0f, -0.83f, 0.67f)
+    private var meshIndex = 0
+    private var meshPx = FloatArray(0)
+    private var meshW = -1
+    private var meshH = -1
 
-    private var phaseSeconds = 0f
+    private val layerScale = floatArrayOf(1.0f, 1.14f, 1.28f)
+    private val layerAlpha = intArrayOf(255, 96, 64)
+    private var angle1 = 0f
+    private var angle2 = 0f
+    private var angle3 = 0f
     private var lastFrameNanos = 0L
     private var framePosted = false
 
@@ -65,10 +105,13 @@ class FlowingLightView @JvmOverloads constructor(
             framePosted = false
             if (paused || !attached) return
             if (lastFrameNanos != 0L) {
-                phaseSeconds += (frameTimeNanos - lastFrameNanos) / 1_000_000_000f
+                val dt = (frameTimeNanos - lastFrameNanos) / 1_000_000_000f
+                // 三个 ValueAnimator 的真实时长：100s / 70s / 40s，线性、无限
+                angle1 = (angle1 + dt * 360f / 100f) % 360f
+                angle2 = (angle2 - dt * 360f / 70f) % 360f
+                angle3 = (angle3 - dt * 360f / 40f) % 360f
             }
             lastFrameNanos = frameTimeNanos
-            // 普通 60fps；省电/减弱模式 30fps
             val minInterval = if (reducedEffects) 33_000_000L else 0L
             if (frameTimeNanos - lastDrawNanos >= minInterval) {
                 lastDrawNanos = frameTimeNanos
@@ -87,6 +130,8 @@ class FlowingLightView @JvmOverloads constructor(
     fun setArtwork(bitmaps: Array<Bitmap>?) {
         if (layers === bitmaps) return
         layers = bitmaps
+        meshIndex = ((bitmaps?.firstOrNull()?.hashCode() ?: 0) and Int.MAX_VALUE) % meshPresets.size
+        meshPx = FloatArray(0)
         invalidate()
     }
 
@@ -135,51 +180,36 @@ class FlowingLightView @JvmOverloads constructor(
         canvas.drawColor(Color.BLACK)
         if (bmp == null || w <= 0f || h <= 0f) return
 
-        val t = phaseSeconds
-
-        // ---- 网格层：内部形变，不是整图平移 ----
-        val cw = w / cols
-        val ch = h / rows
-        var idx = 0
-        for (y in 0..rows) {
-            for (x in 0..cols) {
-                val nx = x / cols.toFloat()
-                val ny = y / rows.toFloat()
-                // 边缘留 6% overscan，形变后不露黑边
-                val bx = 0.5f + (nx - 0.5f) * 1.12f
-                val by = 0.5f + (ny - 0.5f) * 1.12f
-                val delay = (x + y) * 0.16f
-                val wave = sin(t * 1.3f - delay) * 0.025f
-                val wave2 = cos(t * 0.9f + delay * 1.7f) * 0.018f
-                mesh[idx++] = (bx + wave) * w
-                mesh[idx++] = (by + wave2) * h
-            }
-        }
-        canvas.drawBitmapMesh(bmp, cols, rows, mesh, 0, null, 0, meshPaint)
-
-        // ---- 3 个独立层：scale / rotate / translate 各自不同 ----
+        // ---- 3 个独立层：对应 SaltPlayer 的 3 个 ValueAnimator ----
+        // 100s 正转 / 70s 反转 / 40s 反转，全部线性无限。
+        val angles = floatArrayOf(angle1, angle2, angle3)
         val layerCount = if (reducedEffects) 1 else 3
         for (i in 0 until layerCount) {
             val layer = layers?.getOrNull(i) ?: bmp
             val m = layerMatrices[i]
             m.reset()
-            // 位图只有 240px，必须先按屏幕铺满，不能直接 setScale(1.x)
             val fill = max(w / layer.width, h / layer.height)
-            val tl = t * layerSpeed[i] + layerPhase[i]
-            val scale = fill * layerScale[i] * (1f + 0.05f * sin(tl * 0.7f))
+            val scale = fill * layerScale[i]
             m.setScale(scale, scale, w * 0.5f, h * 0.5f)
-            m.postRotate(
-                sin(tl * 0.55f) * 4.5f,
-                w * 0.5f,
-                h * 0.5f,
-            )
-            m.postTranslate(
-                sin(tl * 0.45f) * w * 0.045f,
-                cos(tl * 0.35f) * h * 0.032f,
-            )
+            m.postRotate(angles[i], w * 0.5f, h * 0.5f)
             layerPaint.alpha = layerAlpha[i]
             canvas.drawBitmap(layer, m, layerPaint)
         }
+
+        // ---- 静态 mesh：SaltPlayer 是从 5 组预设里随机选一组 ----
+        val preset = meshPresets[meshIndex]
+        if (meshPx.size != preset.size || meshW != width || meshH != height) {
+            meshPx = FloatArray(preset.size)
+            var i = 0
+            while (i < preset.size) {
+                meshPx[i] = preset[i] * w
+                meshPx[i + 1] = preset[i + 1] * h
+                i += 2
+            }
+            meshW = width
+            meshH = height
+        }
+        canvas.drawBitmapMesh(bmp, 5, 5, meshPx, 0, null, 0, meshPaint)
 
         // 补充色：极低透明度，给画面一点封面衍生色
         meshPaint.color = accentColor

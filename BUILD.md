@@ -2723,33 +2723,33 @@ Choreographer.getInstance().postFrameCallback(frameCallback)
 - 模糊仍是 Box blur，不是 RenderScript Toolkit；
 - 没有 FPS 限制 / reduced effects。
 
-## v1.19.18 build96：三张独立 Bitmap / RenderScript / reduced
+## v1.19.18 build96：按 SaltPlayer 真实机制重做
 
-### 对齐的三项
+### 从字节码确认的机制
 
-1. **3 张独立 Bitmap**
-   `FlowingArtwork.process` 现在一次产出 3 张：
-   - base 96px / saturation 1.45
-   - mid 128px / saturation 1.30
-   - top 64px / saturation 1.60
-   `FlowingLightView` 的 mesh 层用 base，另外两层分别用 mid/top，
-   不再共用同一张。
+1. **mesh 静态**：`ju3` 枚举里有 5 组 `float[72]` 顶点数组
+   （6×6 顶点 / 5×5 网格），`setArtwork` 用 `Random.nextInt` 选一组，
+   `drawBitmapMesh(bitmap, 5, 5, verts, ...)`，不是逐帧变形。
+2. **三动画器**：`<init>` 里创建 3 个 `ValueAnimator.ofFloat(0, ±360)`：
+   - duration 100000ms，LinearInterpolator，repeat -1
+   - duration 70000ms，LinearInterpolator，repeat -1
+   - duration 40000ms，LinearInterpolator，repeat -1
+3. **三层**：`onDraw` 里 3 个 Matrix 各自 setScale + postRotate，
+   对应 3 个动画值；`ColorMatrix.setSaturation`；RenderScript 模糊。
+4. **切封面**：`AlphaAnimation` 500ms + `PathInterpolator(0,0,0.3,1)`。
 
-2. **RenderScript 模糊**
-   `rsBlur(context, bitmap, 20f)`：`RenderScript.create` +
-   `ScriptIntrinsicBlur` + `Allocation`，失败时 `runCatching` 退回
-   `BitmapBlur`（Box blur）。注意 platform RenderScript 已废弃，
-   但 minSdk 26 仍可用；若未来编译工具移除，需要换
-   `androidx.renderscript:renderscript-toolkit`。
+### 本版实现
 
-3. **FPS / reduced effects**
-   - `FlowingLightView.setReducedEffects(true)`：30fps，只画底层；
-   - `FluidBackdrop` 读取 `PowerManager.isPowerSaveMode` 自动开启；
-   - 普通模式仍按屏幕刷新率逐帧。
+- `FlowingLightView.meshPresets`：直接写入 5 组解出的归一化顶点；
+  按封面 hash 选组，按 View 尺寸缩放；
+- `angle1/angle2/angle3` 由 Choreographer 帧循环按 100/70/40s 累加；
+- 3 张 Bitmap（96/128/64，饱和度 1.45/1.30/1.60）；
+- RenderScript `ScriptIntrinsicBlur(20f)`，失败回退 Box blur；
+- 省电模式 30fps + 只画底层。
 
-### 仍需注意
+### 已知差异
 
-- 3 张图来自同一张 720px 中间图，只是分辨率/饱和度不同，
-  不是 SaltPlayer 那种完全独立的三套处理；
-- RenderScript 在部分 ROM 可能初始化失败，会自动走 Box blur；
-- reduced 目前只由系统省电模式触发，没有独立 UI 开关。
+- 动画驱动是 Choreographer 帧循环，不是 3 个独立 ValueAnimator 对象，
+  但角度/时长/线性插值完全一致；
+- 没有复刻 AlphaAnimation 的封面交叉淡化与 Path/BitmapShader 裁切；
+- 三层 alpha 与 scale 比例来自观感调参，不是字节码常量。
