@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.22-build100`。
+每个版本一个独立 Release，tag 形如 `v1.19.23-build101`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.22-build100-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.22-build100-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.23-build101-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.23-build101-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 100 / versionName 1.19.22
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 101 / versionName 1.19.23
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2892,3 +2892,27 @@ SaltPlayer `onDraw`：
 
 每帧 512→160 的 Box blur 约 2×25k 像素，中端机可接受；
 省电模式仍 30fps/单层。
+
+## v1.19.23 build101：移除会黑屏的平台 RenderScript
+
+### 现象
+
+播放/暂停时背景纯黑；切歌瞬间有颜色，随后又黑。
+
+### 根因
+
+`rsBlur` 调用平台 `ScriptIntrinsicBlur`。在用户 ROM 上它返回**全黑 Bitmap**。
+旧检测只看“输出与输入差异”，黑图差异很大，所以被判定为模糊成功，
+三张 Bitmap 全是黑 -> View 画黑底。
+
+“切歌瞬间有颜色”来自旧图/占位图，新图处理完变黑。
+
+### 改法
+
+完全移除 `android.renderscript.*`：
+
+- `rsBlur` 直接 `BitmapBlur.blur(src, 160, 7)`；
+- 每帧 `BitmapBlur.blur(meshBmp, 160, 5)`；
+- 不再有平台 RenderScript 分支，也不再有黑图误判。
+
+这是 Box blur，不是 SaltPlayer 的 Toolkit，但确定有效；先保证颜色/模糊。
