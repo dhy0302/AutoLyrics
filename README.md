@@ -23,9 +23,9 @@
 
 ### 版本与历史
 
-每个版本对应一个独立 Release，tag 形如 `v1.19.6-build84`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+每个版本对应一个独立 Release，tag 形如 `v1.19.7-build85`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
 
-APK 文件名格式：`AutoLyrics-1.19.6-build84-{提交短SHA}-release.apk`
+APK 文件名格式：`AutoLyrics-1.19.7-build85-{提交短SHA}-release.apk`
 （版本名 - 构建号 - 提交短 SHA - 签名类型）
 
 > 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
@@ -195,7 +195,7 @@ search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
 连续改动设计的，选色用它会留下「改完立刻被杀就丢」的窗口。
 
 | 通知栏 | **只显示当前歌曲信息**（v1.18.7 起不再显示歌词）；点通知直接跳歌词页；展开后只有一个「开启/关闭桌面歌词」按钮 |
-| App 内歌词页 | 全屏歌词 + 专辑封面流体背景（60 秒无缝循环，色域约 8 秒一次形态变化）+ 高亮色取自封面主色 + 精简模式 + 夜间/白天主题 |
+| App 内歌词页 | 全屏歌词 + 专辑封面流光背景（模糊封面三层错位采样，60 秒无缝循环）+ 高亮色取自封面主色 + 精简模式 + 夜间/白天主题 |
 | 歌词页顶部 | 封面 + 歌名/歌手/歌词源，右上角「重取」与精简切换 |
 
 歌词页的**高亮行固定在屏幕从上往下 7/16 处**（约 43.8%），不是垂直居中：
@@ -454,6 +454,7 @@ CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 17 + Gradle 8.7 �
 | [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi) | GPL-3.0 | 第三方网关接口契约参考 |
 | [Replica0110/Lyrico-Plugins](https://github.com/Replica0110/Lyrico-Plugins) | 上游未声明 | 酷我加密通道与 QQ QRC 解密的**协议**参考（本项目为 Kotlin 重写，未复制代码） |
 | [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC) | GPL-3.0 | 酷我协议与 `[kuwo:xxx]` 逐字换算的原始说明；其 `tripledes.py` 是 QQ QRC 解密的同族实现 |
+| [MetrolistGroup/Metrolist](https://github.com/MetrolistGroup/Metrolist) | GPL-3.0 | 流动背景的参考：模糊封面多层错位采样 + 暗色蒙层（本项目为 Android-only AGSL 独立实现） |
 
 上述参考仅用于**理解协议与格式**。所有解析器（`KrcParser` / `YrcParser` / `QrcParser` / `LyricParser`）
 以及酷我 XOR 通道、QQ 3DES 解密均为本项目独立实现的 Kotlin 重写，未复制上述项目的源代码。

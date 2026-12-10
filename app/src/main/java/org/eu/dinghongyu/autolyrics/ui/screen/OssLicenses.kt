@@ -252,6 +252,15 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         usage = "第三方歌词网关的接口契约参考",
     ),
     OssLib(
+        name = "Metrolist",
+        artifact = "MetrolistGroup/Metrolist",
+        version = null,
+        license = "GNU General Public License v3.0",
+        url = "https://github.com/MetrolistGroup/Metrolist",
+        usage = "播放器流动背景的参考：以模糊封面为纹理做多层错位采样 + 暗色蒙层；" +
+            "本项目为 Android-only 的 AGSL 独立实现",
+    ),
+    OssLib(
         name = "LDDC",
         artifact = "chenmozhijin/LDDC",
         version = null,

@@ -15,6 +15,8 @@ package org.eu.dinghongyu.autolyrics.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
@@ -338,50 +340,9 @@ fun rememberAlbumAccent(cover: Bitmap?, fallback: Color): Color {
 data class AlbumColors(
     val primary: Color,
     val secondary: Color,
-    /** 主色相偏移 40° 得到的第三色，供着色器做第三色域 */
+    /** 主色相偏移 40° 得到的第三色；仅在没有封面时作兜底渐变 */
     val tertiary: Color,
 )
-
-/**
- * **v1.8.3：把取到的三色钉进受控区间，再交给着色器。**
- *
- * ## 为什么必须多这一步
- * 着色器里已经做了亮度收敛（压到 [0.13, 0.32]）和"不出现纯色块"的混色设计，
- * 但那是在**三色已经混完之后**才起作用的。如果三色本身天差地别
- * —— 比如 `lightMutedSwatch` 是个接近白的亮灰蓝 ——
- * 那么它即便被压暗，也仍然是一块"发脏的浅色"，和旁边的深蓝一对比
- * 依旧刺眼。v1.8.2 的白块问题正是这么来的：
- * 用户录屏里能看到深蓝底上糊着一片 (127,146,154) 的灰蓝亮斑。
- *
- * 所以约束要**提前到取色那一刻**：
- * 1. 饱和度封顶 —— 超过 [maxSat] 就往灰色混，
- *    避免暖色封面被推成纯橙红直接抢歌词的注意力；
- * 2. 亮度归一 —— 三色按**彼此的相对亮度**线性映射到 [lo, hi] 这条窄带，
- *    谁都不许独占高亮或独占暗部。
- *
- * 参数是离线用 numpy 复刻同一套着色器算法实测出来的
- * （见 `tools/shader_lab.py`），不是拍脑袋定的。
- */
-fun AlbumColors.forShader(): AlbumColors = AlbumColors(
-    primary = normalizeForShader(primary),
-    secondary = normalizeForShader(secondary),
-    tertiary = normalizeForShader(tertiary),
-)
-
-/** 亮度相对提升到这个区间（对比度靠"深底"而不是"亮块"）。 */
-private const val SHADER_LUMA_LO = 0.24f
-private const val SHADER_LUMA_HI = 0.46f
-/** 饱和度上限。超过就往灰色混。 */
-private const val SHADER_MAX_SAT = 0.30f
-
-private fun normalizeForShader(color: Color): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(color.toArgbInt(), hsv)
-    hsv[1] = hsv[1].coerceIn(0f, SHADER_MAX_SAT)
-    hsv[2] = hsv[2].coerceIn(SHADER_LUMA_LO, SHADER_LUMA_HI)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}
-
 
 /** 一次性从封面取到的全部颜色信息。 */
 private data class AlbumPalette(
@@ -498,8 +459,9 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
  * AGSL 版把这部分全部交给 GPU，CPU 每帧只有一次 `setFloatUniform`，
  * 且不触发任何 Compose 重组。
  *
- * @param animationScale 动画时间缩放。暂停时传 0 可以完全静止（省电），
- *   过渡处用 [androidx.compose.animation.core.animate] 平滑降到 0，避免突然定格。
+ * @param animationScale 动画时间缩放。暂停时传 0，时间轴冻结在当前时刻；
+ *   着色器仍用同一个 uTime 计算同一帧，所以画面会**停在原处**，
+ *   而不是切换到另一张平涂图。
  */
 @Composable
 fun FluidBackdrop(
@@ -508,21 +470,17 @@ fun FluidBackdrop(
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
-    // v1.8.3：三色先归一化再进背景。着色器内部还有一层亮度收敛，
-    // 但那是混色之后的事 —— 混色之前必须先把三色钉进同一区间。
-    val shaderColors = colors.forShader()
-
     Box(modifier.fillMaxSize()) {
-        // AGSL 路径：完全由着色器生成，不需要任何位图
+        // AGSL 路径：以模糊封面为纹理，三层错位采样
         if (Build.VERSION.SDK_INT >= 33) {
-            FluidShaderBackdrop(colors = shaderColors, animationScale = animationScale)
+            FluidShaderBackdrop(colors = colors, cover = cover, animationScale = animationScale)
         } else {
             // 降级路径要靠模糊封面兜底，所以只在真的要走 Canvas 时才算 ——
             // 旧版两条路径都算，切歌时白做一次降采样 + 两趟模糊。
             val blurred = remember(cover) {
                 cover?.let { BitmapBlur.blur(it, downSize = 64, radius = 4) }
             }
-            FluidCanvasBackdrop(colors = shaderColors, blurred = blurred, animationScale = animationScale)
+            FluidCanvasBackdrop(colors = colors, blurred = blurred, animationScale = animationScale)
         }
     }
 }
@@ -555,22 +513,19 @@ private fun BlurredCoverBase(blurred: Bitmap?, darken: Float, modifier: Modifier
 /* ---------------------------- AGSL 路径 ---------------------------- */
 
 /**
- * AGSL 梯度噪声背景（Android 13+）。
+ * AGSL 封面流光背景（Android 13+）。
  *
- * 用 [androidx.compose.ui.graphics.ShaderBrush] 包装 `RuntimeShader`，
- * 交给 Compose 自己做缓存，动画推进只改 uniform 里的时间。
+ * 与旧实现最大的区别：**颜色来源是模糊后的封面纹理**，不再从 Palette 取
+ * 三个色再重建。取色会丢色相，纹理不会 —— 这是「背景发灰」的直接修复。
  *
- * ## v1.8.3：这里不再画模糊封面底图
- * v1.8.2 在着色器下面垫了一层模糊封面，注释说是"增加实物质感"。
- * 但着色器返回的是**不透明**颜色（alpha 恒为 1.0），后画的全屏 Canvas
- * 会把前一层的模糊底图一像素不剩地盖掉 —— 那层图层从来没被看见过，
- * 只是一次白做的降采样 + 两趟模糊（切歌时多花几毫秒）。
- * 要让底图透出来就得给着色器加 alpha，但半透明背景会露出后面的窗口内容，
- * 在这个全屏承载歌词的场景里不值得。直接删掉。
+ * 着色器里对同一张纹理做三层不同角度/缩放的采样，叠加后压一层暗色蒙层；
+ * 动画只推进 uTime。暂停时 uTime 冻结，着色器仍按同一帧计算，
+ * 因此不会出现「暂停后跳一下再变平涂」。
  */
 @Composable
 private fun FluidShaderBackdrop(
     colors: AlbumColors,
+    cover: Bitmap?,
     animationScale: Float,
 ) {
     val context = LocalContext.current
@@ -582,71 +537,51 @@ private fun FluidShaderBackdrop(
         }.getOrNull()
     }
 
+    // 双层模糊：先把封面缩到 96px，再盒式模糊两趟。96px 足够保留色块分布，
+    // 又足够小，三次采样都不会出现「糊成一片死色」的细节噪点。
+    val blurred = remember(cover) {
+        cover?.let { BitmapBlur.blur(it, downSize = 96, radius = 2) }
+    }
+    // 没有封面时必须仍绑定一个输入 shader，否则 RuntimeShader 的 uArt 未绑定。
+    val placeholder = remember { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
+    val artShader = remember(blurred, placeholder) {
+        BitmapShader(
+            blurred ?: placeholder,
+            Shader.TileMode.MIRROR,
+            Shader.TileMode.MIRROR,
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // 96px 放大到整屏，必须线性过滤；否则低端机可能拿到块状边缘。
+                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+            }
+        }
+    }
+
     // shader 创建失败（AGSL 语法在某些厂商 ROM 上解析不过）时退回 Canvas
     if (shader == null) {
-        FluidCanvasBackdrop(colors = colors, blurred = null, animationScale = animationScale)
+        FluidCanvasBackdrop(colors = colors, blurred = blurred, animationScale = animationScale)
         return
     }
 
-    // v1.17.0：**自己累加**的时间轴，不再直接读 infiniteTransition 的值。
-    //
-    // ## 为什么原来会「暂停后背景突然变掉」
-    //
-    // 原来写的是 `iTime = timeSec * animationScale`，而 `timeSec` 由
-    // `rememberInfiniteTransition` 驱动 —— 它**完全不受 animationScale 影响**，
-    // 暂停期间照样累加。于是：
-    //
-    //   播放 3 秒后暂停：iTime 从 3.0 变成 3.0 * 0 = 0，画面**倒回起点**
-    //   暂停 30 秒     ：timeSec 从 3.0 跑到 33.0，画面仍显示 t=0
-    //   恢复播放       ：animationScale 回到 1，iTime 突然 = 33.0
-    //                   ⇒ 整个背景瞬移到 33 秒时的样子
-    //
-    // 用户说的「暂停后背景突然变掉」就是恢复播放那一刻的瞬移
-    // （实测跳变 = 暂停时长，可达几十分钟）。
-    //
-    // 顺带一提：即使不瞬移，`iTime = 0` 本身也不对 ——
-    // 暂停应该保留暂停前的画面，而不是倒回动画起点。
-    //
-    // ## 现在的做法
-    //
-    // 一条**只由自己推进**的时间轴：跑的时候按帧累加，冻结时原地不动。
-    // 画面位置只由它决定，与全局时钟彻底解耦，
-    // 所以恢复后从停住的地方接着走，跳变只剩一帧（实测 0.1s）。
-    //
-    // 为什么不用 `rememberInfiniteTransition`：它的动画由框架驱动，
-    // 我们只能「读」它的值，没法让它在暂停时真的停住。
-    // `InfiniteTransition.animateFloat` 也没有「暂停」这个概念。
+    // 自己累加的时间轴：暂停时原地冻结，着色器用同一个 uTime 重算同一帧。
+    // 这里**没有** frozen 分支 —— 暂停不再切换成另一张平涂图，
+    // 因此不会出现「暂停一瞬间跳变/闪烁」。详见 fluid_bg.agsl 顶部说明。
     val running = animationScale > 0.01f
     val clock = rememberFluidClock(running)
 
-    val brush = remember(shader, colors) {
-        ShaderBrush(shader)
-    }
+    val brush = remember(shader) { ShaderBrush(shader) }
 
     Canvas(Modifier.fillMaxSize()) {
-        // 色彩 uniform：只在颜色变化时写
-        shader.setFloatUniform("iColorA", colors.primary.red, colors.primary.green, colors.primary.blue)
-        shader.setFloatUniform("iColorB", colors.secondary.red, colors.secondary.green, colors.secondary.blue)
-        shader.setFloatUniform("iColorC", colors.tertiary.red, colors.tertiary.green, colors.tertiary.blue)
-        // 分辨率：每帧都要写（旋转屏幕/尺寸变化）
-        shader.setFloatUniform("iResolution", size.width, size.height)
-        // 时间：唯一每帧变化的量。
-        // v1.17.0：不再乘 animationScale，也不再读 transition ——
-        // 冻结由 rememberFluidClock 自己停住（详见上方注释）。
-        //
-        // 注意 `clock.floatValue` 在**这里**（draw 块内）读，而不是组合期。
-        // 组合期读会订阅这个 State，而它每帧都在变 ⇒ 每帧重组本函数，
-        // 正好把v1.8.2 省下来的「CPU 每帧只写一次 uniform、不重组」又还回去。
-        // draw 块只读不订阅，所以时间推进不触发任何重组。
-        shader.setFloatUniform("iTime", clock.floatValue)
-        // v1.13.10：动画开关。**这才是真正省电的那一行。**
-        //
-        // 以前只把 iTime 乘 0，画面静止了但GPU 仍在满速跑
-        // 4 阶 fbm —— GPU 不会因为「输出恒定」就偷懒。
-        // 现在把开关交给着色器，由它在 main() 开头短路，
-        // 省掉整屏每帧的全部噪声指令。
-        shader.setFloatUniform("uAnimating", if (running) 1f else 0f)
-
+        shader.setInputShader("uArt", artShader)
+        shader.setFloatUniform("uResolution", size.width, size.height)
+        shader.setFloatUniform("uArtSize", (blurred?.width ?: 1).toFloat())
+        shader.setFloatUniform("uHasArt", if (blurred != null) 1f else 0f)
+        // 兜底纯色：只在没有封面时参与计算；有封面时渲染路径完全不读它们。
+        shader.setFloatUniform("uColorA", colors.primary.red, colors.primary.green, colors.primary.blue)
+        shader.setFloatUniform("uColorB", colors.secondary.red, colors.secondary.green, colors.secondary.blue)
+        shader.setFloatUniform("uColorC", colors.tertiary.red, colors.tertiary.green, colors.tertiary.blue)
+        // 时间在 draw 块内读：组合期读会每帧重组，正好把省下的开销还回去。
+        shader.setFloatUniform("uTime", clock.floatValue)
         drawRect(brush = brush, size = size)
     }
 }
@@ -729,7 +664,7 @@ private fun FluidCanvasBackdrop(
     blurred: Bitmap?,
     animationScale: Float,
 ) {
-    BlurredCoverBase(blurred = blurred, darken = 0.42f)
+    BlurredCoverBase(blurred = blurred, darken = 0.34f)
 
     // v1.17.0：与 shader 路径共用同一条自累加时钟（原因见那里的注释）。
     //
@@ -759,9 +694,8 @@ private fun FluidCanvasBackdrop(
         //
         // v1.17.0：这个 return 只是**省开销**，不是冻结的实现 ——
         // 真正的冻结是 rememberFluidClock 停摆（否则恢复播放会瞬移）。
-        if (!running) return@Canvas
-
-        // 在 draw 块内读，且此时 running 为真，直接用当前值算相位。
+        // 暂停时不 return：用冻结的 elapsed 重画同一帧，
+        // 而不是留空让下面更暗的模糊底图露出来（那正是「闪一下变灰」）。
         val e = clock.floatValue
         val p1 = phase(e, 9f)
         val p2 = phase(e, 12f)
