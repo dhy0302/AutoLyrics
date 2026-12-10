@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.28-build106`。
+每个版本一个独立 Release，tag 形如 `v1.19.29-build107`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.28-build106-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.28-build106-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.29-build107-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.29-build107-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 106 / versionName 1.19.28
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 107 / versionName 1.19.29
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3048,3 +3048,49 @@ Salt 在 `setArtwork` 里采样封面求平均色并用它擦底，旋转露边�
 2. 三层以不同速度缓慢旋转（100/70/40 秒一圈）；
 3. 暂停冻结、恢复继续；
 4. 切歌后能立刻换成新封面。
+
+## v1.19.29 build107：消除三角形硬边（Salt 观感对齐）
+
+### 反编译取得源码级证据
+
+下载 SaltPlayer 12.9.0 APK，androguard 反编译流光类 `androidx.media3/c10;`
+（`salt_c10_decompiled.txt`，外层分析产物、不随仓库发布）。`onDraw` 615 条指令
+揭示真实管线：
+
+```
+封面 → 离屏小 buffer（边长 = 宽/5+56）
+     → 三张封面用 Matrix(scale 1.33 + rotate + translate)合成到 buffer
+     → 每帧 drawBitmapMesh（顶点 = meshVertices × buffer尺寸，5×5）
+     → 大半径模糊（r = min(25, 短边)，内嵌 Toolkit 或平台 RenderScript）
+     → BitmapShader(模糊图) + localMatrix 铺到 Path → 只画这一张
+```
+
+三个 ValueAnimator：`0→360/100s`、`0→-360/70s`、`0→-360/40s`，Linear，无限；
+另有 500ms AlphaAnimation 做交叉淡化。平均色采样为 5×5 网格。
+
+### 为什么之前一直不像（真正根因）
+
+本实现是**三张方图各自旋转直接叠屏**，scale 只有 1.06/1.14/1.22。
+方图旋转会露出四个直角，缩放不足（< √2≈1.414）就盖不满屏，层与层之间
+露出下面一层 → 形成大三角形硬边。**这与 mesh 无关**，v1.19.28 删掉 mesh 后
+三角形仍在，正说明根因是 scale。
+
+Salt 没有三角是因为它先把三图合成到一张 buffer、整张模糊后再只画一张。
+
+### 探针验证（scripts/salt_probe.py，外层）
+
+用带明暗方块的测试图复刻两种结构：
+- 当前（scale 1.06/1.14/1.22，无模糊）→ 输出与真机截图一致的大三角形硬边；
+- 修复（scale 1.55/1.7/1.9 + 模糊 r18）→ 三角形完全消失，变成柔和流光。
+
+### 本次改动
+
+- 三层 scale → 1.55/1.7/1.9（任意角度盖满屏，√2 下限留余量）；
+- 模糊半径 6 → 14；
+- 保留三层旋转与平均色底；清理过时 KDoc。
+- 纯 CPU + Compose，不引入会出黑图的软件 Canvas / mesh / RenderScript。
+
+### 教训
+
+- 「不像」这类主观反馈，务必反编译参照实现 + 探针复刻，别靠参数微调试错。
+- 方图旋转的露角是几何问题：scale 必须 >= √2，与动画速度、插值器无关。

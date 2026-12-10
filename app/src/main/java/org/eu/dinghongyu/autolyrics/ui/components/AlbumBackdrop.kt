@@ -435,16 +435,19 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
 /**
  * 流动背景：盐系「流光」做法。
  *
- * ## 为什么不用 AGSL 程序噪声
- * 旧版从封面取 3 个色再重建，取色阶段会把饱和度压到 0.30，观感是灰雾。
- * 这里改为**直接处理封面位图**：
- *   中心裁方 → 缩到 160px → 高斯模糊 → 网格扭曲 → 放大到 720px
- *   → 再扭曲 → 再模糊到 240px → 饱和度 1.65 → 按亮度补一层薄蒙层
- * 然后每帧只做平移/缩放（Ken Burns），颜色来自封面本身，不会丢色相。
+ * ## 结构（v1.19.29，对齐 SaltPlayer c10.onDraw 的观感）
+ * 中心裁方 → 缩到 160px → CPU 大模糊（半径 14）→ 取平均色作底。
+ * 屏幕上把这张模糊图裁方后画三层，各自以 100/70/40 秒线性无限旋转。
+ *
+ * 关键：每层 scale >= 1.55。方图旋转会露直角，缩放不足就会在层间形成
+ * 大三角形硬边（v1.19.27/28 的问题，探针 scripts/salt_probe.py 已复现）。
+ * √2≈1.414 是任意角度盖满屏的理论下限，留余量取 1.55+。
+ * Salt 之所以没有三角硬边，是因为它先把三图合成到一张小 buffer 再整张
+ * 模糊、最后只画一张；本实现用「放大到不露角 + 大模糊」达到同样的柔和观感，
+ * 且全程纯 CPU + Compose，绕开会产出纯黑图的软件 Canvas / mesh / RenderScript。
  *
  * ## 暂停
- * [rememberFluidClock] 在暂停时停止累加；绘制仍用同一个 elapsed，
- * 所以画面停在原处，不会切到另一张平涂图。
+ * animationScale<=0 时三个 Animatable 停止累加，画面停在原处。
  */
 @Composable
 fun FluidBackdrop(
@@ -508,7 +511,12 @@ fun FluidBackdrop(
             Box(Modifier.fillMaxSize().background(Color(current.averageColor)))
 
             val texture = current.texture.asImageBitmap()
-            // 三层同源纹理，各自不同角度/缩放（Salt 用同一张 currentBitmap 三次）
+            // 三层同源纹理，各自不同角度/缩放。
+            //
+            // v1.19.29：scale 必须 >= 1.55。方图旋转时会露出四个直角，
+            // 缩放不足（旧值 1.06/1.14/1.22）就会在层间形成大三角形硬边
+            // （用户截图「鬼样子」，纯 Python 探针 salt_probe.py 已复现）。
+            // √2≈1.414 是「任意角度都盖满屏」的理论下限，取 1.55+ 留余量。
             Image(
                 bitmap = texture,
                 contentDescription = null,
@@ -517,8 +525,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a1
-                        scaleX = 1.06f
-                        scaleY = 1.06f
+                        scaleX = 1.55f
+                        scaleY = 1.55f
                     },
             )
             Image(
@@ -529,8 +537,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a2
-                        scaleX = 1.14f
-                        scaleY = 1.14f
+                        scaleX = 1.7f
+                        scaleY = 1.7f
                         alpha = 0.45f
                     },
             )
@@ -542,8 +550,8 @@ fun FluidBackdrop(
                     .fillMaxSize()
                     .graphicsLayer {
                         rotationZ = a3
-                        scaleX = 1.22f
-                        scaleY = 1.22f
+                        scaleX = 1.9f
+                        scaleY = 1.9f
                         alpha = 0.28f
                     },
             )
@@ -593,8 +601,8 @@ private object FlowingArtwork {
      */
     fun prepare(src: Bitmap): FlowingArt {
         val square = centerCropSquare(src)
-        // 1) CPU 模糊（大色块）
-        val soft = BitmapBlur.blur(square, downSize = 160, radius = 6)
+        // 1) CPU 模糊（大色块）。半径 14 让画面足够柔，接近 Salt 的大模糊观感。
+        val soft = BitmapBlur.blur(square, downSize = 160, radius = 14)
         // 2) 封面平均色：旋转露边时作为底色，避免硬边
         val avg = averageColor(soft)
         return FlowingArt(soft, avg)
