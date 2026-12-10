@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.10-build88`。
+每个版本一个独立 Release，tag 形如 `v1.19.11-build89`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.10-build88-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.10-build88-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.11-build89-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.11-build89-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 88 / versionName 1.19.10
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 89 / versionName 1.19.11
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -2496,3 +2496,21 @@ val panXValue = panX.value
 
 - 缓存清理后当前歌词会重新联网，离线时可能短暂无词，这是预期行为。
 - 横屏取色盘缩小到 110dp 后色轮可点区域变小；如需更大，可后续改成可展开。
+
+
+## v1.19.11 build89：流光提速/加大
+
+v1.19.10 已经能看见流动，但用户反馈「好慢、变化很小」。实测参数：
+
+| 参数 | v1.19.10 | v1.19.11 |
+| --- | --- | --- |
+| 缩放 | 1.28~1.50 | **1.42~1.90** |
+| 平移 | ±10% / ±8% | **±16% / ±13%** |
+| 过渡 | 3600ms | **2200ms** |
+| 停顿 | 600ms | **200ms** |
+
+缩放下限 1.42 是安全边界：此时每侧余量 21%，平移 16% 后仍有 5% 余量，
+不会露出图片边缘。垂直同理（余量 21% - 平移 13% = 8%）。
+
+⚠️ 再快就会显得「晃」，而不是「流」。若要继续调整，应做成设置项
+（强度滑块），不要继续改死参数。
