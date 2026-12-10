@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.27-build105`。
+每个版本一个独立 Release，tag 形如 `v1.19.28-build106`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.27-build105-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.27-build105-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.28-build106-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.28-build106-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 105 / versionName 1.19.27
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 106 / versionName 1.19.28
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3001,3 +3001,50 @@ Salt 实际是把同一张 currentBitmap 用三个 Matrix 画三次；本实现�
 
 Salt 在 `setArtwork` 里采样封面求平均色并用它擦底，旋转露边时不会露黑。
 本实现同样用平均色作底色，消除硬边斜带。
+
+## v1.19.28 build106：撤销 mesh，修复撕裂（回归止损）
+
+### 现象与根因
+
+用户截图 v1.19.27 的流动背景是"鬼样子"：大片三角形色块、斜向切割、糊成一片，
+像被处理过的图。用纯 Python 复刻 `SaltMesh.warp`（`scripts/mesh_probe.py`，外层、
+不随仓库发布）输入一张规则网格测试图，输出网格线被撕成破碎虚线并出现白色三角
+撕裂区 —— 与截图吻合，确认 warp 是罪魁，不是模糊、不是三层叠加。
+
+两层错误认知：
+
+1. **数据是绝对坐标，不是偏移**：`ju3` 的 5 组 `float[72]` 是 `drawBitmapMesh`
+   的绝对顶点坐标，含 `-0.3768` / `1.6892` 这类越界值。我按
+   `(preset - ideal) * size` 当偏移算，反采样时 `x - disp` 跑出图像边界，
+   `coerceIn` 夹到边缘 → 大片同色三角区 + 撕裂。
+2. **机制是逐帧重算，不是静态扭一次**：Salt 每帧用三个 ValueAnimator 的角度
+   重新计算 mesh 顶点再喂 `drawBitmapMesh`；我"静态扭一张 + 三层旋转"从机制上
+   就不等价，只是把静态图扭坏了。
+
+本机 ROM 上软件 Bitmap Canvas 绘制会产出纯黑图（v1.19.20~24 已确认），所以
+不能直接用 `drawBitmapMesh` 复刻。在无法本地编译、无法真机验证的条件下，
+不在错误机制上继续叠加复杂度，先回归止损。
+
+### 本次改动
+
+- 删除 `ui/components/SaltMesh.kt`（已无任何调用，死代码）。
+- `FlowingArtwork.prepare` 去掉 warp，纹理直接用规则模糊图（回到 v1.19.26 基线）。
+- 三层 `ContentScale.FillBounds` → `Crop`（FillBounds 把方图非等比拉伸铺满屏，放大撕裂感）。
+- 保留平均色底与 100/70/40s 三层旋转（这两样本身正确且无害）。
+- 清掉一处重复的 `asImageBitmap` import 与一段过时 KDoc。
+
+### 教训（写进长期记忆）
+
+- **回归线索优先**：用户说"变成这副鬼样子"，这是相对 v1.19.26 的回归，第一动作
+  应是对比两版差异、定位新增量，而不是继续在 Salt 源码里找新机制。
+- **视觉 bug 用探针复刻，别靠推理**：改前先用 Python 把算法跑出来看图，
+  一次就把范围从"模糊/三层/mesh 三选一"缩小到"就是 mesh"。
+- 遇到含负值的坐标数组，先确认它是绝对坐标还是相对偏移 —— 这个二选一
+  直接决定 `+` 还是 `-`，错了就是撕裂。
+
+### 验证标准
+
+1. 背景是柔和模糊的封面，无三角形色块 / 无斜向硬切割 / 无撕裂白块；
+2. 三层以不同速度缓慢旋转（100/70/40 秒一圈）；
+3. 暂停冻结、恢复继续；
+4. 切歌后能立刻换成新封面。

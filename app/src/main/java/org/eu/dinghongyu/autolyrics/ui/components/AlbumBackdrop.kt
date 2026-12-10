@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -513,7 +512,7 @@ fun FluidBackdrop(
             Image(
                 bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -525,7 +524,7 @@ fun FluidBackdrop(
             Image(
                 bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -538,7 +537,7 @@ fun FluidBackdrop(
             Image(
                 bitmap = texture,
                 contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -578,27 +577,27 @@ fun FluidBackdrop(
     }
 }
 
-/**
- * 封面位图预处理（模仿 SaltPlayer 的 FlowingLightView 思路，独立 Kotlin 实现）。
- *
- * 参数不是照抄：网格偏移用固定相位的正弦场生成，避免复制别人的 mesh 数组。
- */
-/** 流动背景素材：扭曲纹理 + 平均色底。 */
+/** 流动背景素材：模糊纹理 + 封面平均色。 */
 data class FlowingArt(val texture: Bitmap, val averageColor: Int)
 
 private object FlowingArtwork {
 
-    /** 流动背景素材：扭曲后的纹理 + 封面平均色。 */
+    /**
+     * 流动背景素材：模糊后的封面纹理 + 封面平均色。
+     *
+     * v1.19.28：撤掉 SaltMesh.warp。那 5 组预设顶点是 drawBitmapMesh 的
+     * **绝对顶点坐标**（含负值/大于 1），不是相对规则网格的偏移；当成偏移
+     * 做反采样会把采样点拉出边界、coerceIn 后撕成大片三角形色块（用户截图
+     * 「鬼样子」）。且 Salt 每帧由 ValueAnimator 角度重算顶点，不是静态扭一次。
+     * 回归先止损：回到 v1.19.26 的规则模糊图，只保留平均色底与三层旋转。
+     */
     fun prepare(src: Bitmap): FlowingArt {
         val square = centerCropSquare(src)
         // 1) CPU 模糊（大色块）
         val soft = BitmapBlur.blur(square, downSize = 160, radius = 6)
-        // 2) Salt 的 5 组预设网格之一，做静态扭曲
-        val preset = SaltMesh.presetFor(square.hashCode())
-        val warped = SaltMesh.warp(soft, preset)
-        // 3) 封面平均色：旋转露边时作为底色，避免硬边
+        // 2) 封面平均色：旋转露边时作为底色，避免硬边
         val avg = averageColor(soft)
-        return FlowingArt(warped, avg)
+        return FlowingArt(soft, avg)
     }
 
     /** Salt 在 setArtwork 里同样会采样封面求平均色。 */
