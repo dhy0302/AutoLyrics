@@ -13,6 +13,21 @@
     <!-- API 34 起foregroundServiceType 必须声明权限，否则 startForeground 抛异常。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- ============ v1.19.63 音乐触感 ============
+         每项权限都对应真实用途，不做「合规式」批量声明。
+
+         VIBRATE：输出触感。没有它振动调用直接被忽略。
+         FOREGROUND_SERVICE_MEDIA_PROJECTION：Android 14+ 强制要求，
+           mediaProjection 类型的前台服务必须持有此权限，否则启动即崩。
+         RECORD_AUDIO：AudioPlaybackCapture 底层走 AudioRecord，
+           API 29+ 需要此权限（不是普通录音，但权限模型相同）。
+           注意：它与 MediaProjection 是**两套独立机制**，
+           都需要，且都不能互相替代。
+         POST_NOTIFICATIONS 已在上面声明（前台服务需要通知）。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -62,6 +77,15 @@
             android:name=".media.LyricsForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- v1.19.63：音乐触感前台服务。
+             独立于 LyricsForegroundService —— 用户不开歌词也能用，
+             歌词服务被回收也不影响它。类型必须是 mediaProjection：
+             Android 14+ 要求先 startForeground 才能 getMediaProjection。 -->
+        <service
+            android:name=".music.haptics.MusicHapticsService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <receiver
             android:name=".ui.notify.OverlayActionReceiver"

@@ -29,6 +29,107 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.63 · build141
+
+### New: Music Haptics — system-level haptics from captured audio / 新增：音乐触感（系统级）
+
+**English**
+
+A new standalone module `music/haptics/` that reads capture-permitted system
+playback audio and drives the vibration motor from real-time DSP analysis. It runs
+in its own foreground service, independent of the lyrics overlay — nothing needs to
+be on screen.
+
+Pipeline: `MediaProjection` → `AudioPlaybackCapture` → `AudioRecord` → ring buffer →
+DSP (`FFT` → band energies → spectral flux → onset → BPM) → `MusicFeatureFrame` →
+`MusicHapticMapper` → rate limiting → vibrator.
+
+Settings → Music haptics adds: master switch, intensity (light/medium/strong),
+sensitivity 0–100, lyric-assist fallback, power saving, test button, and collapsible
+diagnostics (sample rate, analysis rate, cost per frame, BPM, confidences, energies,
+output mode).
+
+**Honest limits, shown in the UI rather than hidden:**
+
+- `AudioPlaybackCapture` yields a **mix of capture-permitted apps**, not separate
+  vocal/drum/bass tracks. Low-frequency energy is labelled "bass energy", never
+  "bass track detected".
+- A player with `allowAudioPlaybackCapture=false` produces silence, not an error. The
+  state machine distinguishes `NO_AUDIO_DATA` from `CAPTURE_NOT_ALLOWED` and
+  `PROJECTION_REVOKED` so the diagnostics say which one actually happened.
+- No BPM is reported below a confidence threshold — the estimate is suppressed
+  rather than fabricated.
+- Lyric assist is explicitly a **fallback**, marked in the UI as "not music
+  analysis".
+
+**DSP notes**: 2048-sample window / 512 hop at 44.1 kHz (~86 frames/s), Hann
+window, adaptive peak tracking for band normalisation, Spectral-Flux onset with a
+mean+k·σ adaptive threshold, and BPM from an interval histogram. All buffers are
+allocated once; the steady-state path allocates nothing, and nothing touches the
+main thread.
+
+**Tests**: `AudioAnalysisTest` and `HapticEngineTest` cover FFT correctness, PCM16
+signed decoding, stereo→mono averaging, band separation with synthetic sines,
+silence handling, event priority, the 100 ms rate limit, the 10-per-second cap, and
+mapper reset semantics. These run locally (`./gradlew test`); CI deliberately does
+not run tests, per the existing project rule.
+
+**中文**
+
+新增独立模块 `music/haptics/`：读取系统允许捕获的播放音频，
+经实时 DSP 分析驱动振动马达。跑在独立前台服务里，与歌词悬浮窗完全解耦——
+不需要任何界面在前台。
+
+链路：`MediaProjection` → `AudioPlaybackCapture` → `AudioRecord` → 环形缓冲 →
+DSP（`FFT` → 频段能量 → 谱通量 → 瞬态 → BPM）→ `MusicFeatureFrame` →
+`MusicHapticMapper` → 限流 → 振动器。
+
+设置 → 音乐触感 提供：总开关、强度（轻柔/适中/强烈）、灵敏度 0~100、
+歌词辅助回退、省电模式、测试按钮，以及可折叠的诊断信息
+（采样率、帧率、单帧耗时、BPM、置信度、能量、输出模式）。
+
+**把限制写在界面上，而不是藏起来：**
+
+- `AudioPlaybackCapture` 拿到的是**符合条件应用的混音**，不是人声/鼓/贝斯分轨。
+  低频能量只叫「低频能量」，绝不宣称「识别出贝斯轨」。
+- 播放器设 `allowAudioPlaybackCapture=false` 时得到的是**静音而不是报错**。
+  状态机区分 `NO_AUDIO_DATA` / `CAPTURE_NOT_ALLOWED` / `PROJECTION_REVOKED`，
+  诊断页显示具体是哪一种。
+- 置信度不足时**不输出 BPM**，宁可显示「不足以判定」也不编造数值。
+- 歌词辅助明确标为**降级方案**，界面上写清「这不是音乐分析」。
+
+**DSP 参数**：44.1kHz 下窗 2048 / 步长 512（约 86 帧/秒）、Hann 窗、
+自适应峰值归一化、谱通量瞬态检测（均值 + k·σ 自适应阈值）、
+间隔直方图估 BPM。所有缓冲一次分配，稳态零分配，全流程不碰主线程。
+
+**测试**：`AudioAnalysisTest` 与 `HapticEngineTest` 覆盖 FFT 正确性、
+PCM16 有符号解码、双声道混单声道、合成正弦的频段分离、静音处理、
+事件优先级、100ms 限流、每秒 10 次上限、映射器重置语义。
+本地 `./gradlew test` 运行；按项目既有约定，CI 不执行测试。
+
+### Note: Android 16 Envelope API not used / 说明：未采用 Android 16 Envelope API
+
+**English**
+
+The spec asks for Envelope-based haptics on supported devices. The builder API for
+it (`VibrationEffect.startWaveform().addControlPoint(long, int, float)`) is `@hide`,
+not public SDK — implementing it literally would not compile. This release therefore
+uses only public API: `createWaveform(long[], int[])` with a four-segment amplitude
+envelope to approximate the same "attack-sustain-release" feel, and falls back to
+single-shot `createOneShot` when the device lacks amplitude control. Frequency
+profiles are not guessed; they wait for a confirmed public API.
+
+**中文**
+
+规格要求在有支持的设备上使用 Envelope 触感，但它的 builder API
+（`VibrationEffect.startWaveform().addControlPoint(long, int, float)`）属于
+`@hide`，不在公开 SDK 内，照字面实现根本编译不过。
+因此本版只用公开 API：`createWaveform(long[], int[])` 配四段振幅包络，
+近似同一种「起振—保持—收尾」手感；设备不支持振幅控制时退回 `createOneShot`。
+频率相关能力不做猜测性实现，等确认公开 API 后再补。
+
+---
+
 ## v1.19.62 · build140
 
 ### New: Traditional Chinese (Taiwan) — fully translated, not character conversion / 新增繁体中文（台湾）：逐条翻译，不是字形转换

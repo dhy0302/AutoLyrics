@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 手机 + 声波：音乐触感 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M8,2 L16,2 A2,2 0 0,1 18,4 L18,20 A2,2 0 0,1 16,22 L8,22 A2,2 0 0,1 6,20 L6,4 A2,2 0 0,1 8,2 Z M8,4 L8,18 L16,18 L16,4 Z M10.6,19.6 A1.4,1.4 0 1,0 13.4,19.6 A1.4,1.4 0 1,0 10.6,19.6 Z" />
+    <!-- 左侧声波 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M3.2,8.6 L4.4,8.6 L4.4,15.4 L3.2,15.4 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M0.8,10.4 L2,10.4 L2,13.6 L0.8,13.6 Z" />
+    <!-- 右侧声波 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M19.6,8.6 L20.8,8.6 L20.8,15.4 L19.6,15.4 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M22,10.4 L23.2,10.4 L23.2,13.6 L22,13.6 Z" />
+</vector>

@@ -59,6 +59,14 @@ enum class SettingsPage(
     @DrawableRes val icon: Int,
     private val titleEn: String = titleZh,
     private val summaryEn: String = summaryZh,
+    /**
+     * v1.19.63：台湾惯用繁体。
+     *
+     * 默认回退到简体原文；新加的页面必须显式填，否则繁体模式下这一行
+     * 会显示简体。check_i18n.py 会检查这里的缺失（见 enum 白名单说明）。
+     */
+    private val titleZhTw: String = titleZh,
+    private val summaryZhTw: String = summaryZh,
 ) {
     /**
      * v1.19.52：外观——收纳所有「长什么样」的设置：界面风格 / 强调色（Monet）/
@@ -123,6 +131,16 @@ enum class SettingsPage(
         titleEn = "Advanced",
         summaryEn = "Cache lifetime and size",
     ),
+    /** v1.19.63：音乐触感——独立的系统级振动反馈功能。 */
+    HAPTICS(
+        titleZh = "音乐触感",
+        summaryZh = "随音乐节奏振动",
+        icon = R.drawable.ic_cat_haptics,
+        titleEn = "Music haptics",
+        summaryEn = "Vibrate with the music",
+        titleZhTw = "音樂觸感",
+        summaryZhTw = "隨音樂節奏振動",
+    ),
     ABOUT(
         titleZh = "关于",
         summaryZh = "版本、仓库、许可",
@@ -138,8 +156,8 @@ enum class SettingsPage(
      *
      * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
      */
-    val title: String get() = tr(titleZh, titleEn)
-    val summary: String get() = tr(summaryZh, summaryEn)
+    val title: String get() = tr(titleZh, titleEn, titleZhTw)
+    val summary: String get() = tr(summaryZh, summaryEn, summaryZhTw)
 }
 
 /**
@@ -361,6 +379,7 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
             SettingsPage.ALIASES -> ArtistAliasesPage()
             SettingsPage.ENGINE -> EngineSettings()
             SettingsPage.ADVANCED -> AdvancedPage()
+            SettingsPage.HAPTICS -> MusicHapticsPage()
             SettingsPage.ABOUT -> AboutPage()
         }
     }

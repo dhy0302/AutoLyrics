@@ -92,23 +92,24 @@ def main() -> int:
                         ahead = '\n'.join(lines[i:i + 6])
                         if 'usageEn =' in ahead:
                             continue
-                    # 枚举双语参数：titleZh=/summaryZh=/labelZh=/descZh= 附近
-                    # 6 行内出现同名的 *En=，说明走 getter 按语言取，属已翻译。
-                    for zh_key in ('titleZh', 'summaryZh', 'labelZh', 'descZh'):
-                        if f'{zh_key} =' in line:
+                    # 枚举多语参数模式：titleZh=/summaryZh=/labelZh=/descZh=
+                    # 以及 v1.19.63 新增的 titleZhTw=/summaryZhTw=。
+                    # 只要附近 7 行内能同时找到对应的 *En=（英文）或本身就是
+                    # *ZhTw（繁体数据），就说明这一条走 getter 按语言取，属已翻译。
+                    enum_keys = ('titleZh', 'summaryZh', 'labelZh', 'descZh')
+                    # 繁体参数本身就是译文，直接豁免
+                    if any(f'{k}Tw =' in line or f'{k}_TW =' in line for k in enum_keys):
+                        continue
+                    handled = False
+                    for k in enum_keys:
+                        if f'{k} =' in line:
                             ahead = '\n'.join(lines[i:i + 7])
-                            if f'{zh_key[:-2]}En =' in ahead:
-                                break
-                    else:
-                        pass
-                    if any(f'{k} =' in line for k in ('titleZh','summaryZh','labelZh','descZh')):
-                        en_key = None
-                        for k in ('titleZh','summaryZh','labelZh','descZh'):
-                            if f'{k} =' in line:
-                                en_key = f'{k[:-2]}En ='
-                                break
-                        if en_key and en_key in '\n'.join(lines[i:i + 7]):
-                            continue
+                            # 有英文（*En=）或繁体（*ZhTw=）任一即算已翻译
+                            if f'{k[:-2]}En =' in ahead or f'{k}Tw =' in ahead:
+                                handled = True
+                            break
+                    if handled:
+                        continue
                     missing.append((rel, i + 1, lit[:70]))
 
     # ---------- 三语完整性（v1.19.62）----------

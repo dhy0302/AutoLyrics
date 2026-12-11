@@ -1,0 +1,131 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.music.haptics
+
+import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import org.eu.dinghongyu.autolyrics.util.SettingsStore
+
+/**
+ * 音乐触感的对外入口（v1.19.63 新增）。
+ *
+ * 界面只跟这个对象打交道，不直接碰服务或捕获层。
+ *
+ * ## 授权流程的责任划分
+ *
+ * MediaProjection 必须由 **Activity** 发起（`startActivityForResult`），
+ * 服务拿不到。所以这里的 [createProjectionRequestIntent] 只负责「给出
+ * 请求 Intent」，由界面去 startActivityForResult，拿到结果后再调
+ * [startWithPermission]。
+ *
+ * 规格要求：「禁止在用户未主动开启功能时自动弹出授权界面」。
+ * 所以本类**不会**自己去弹窗，只在用户点了开关之后才被调用。
+ */
+object MusicHapticsManager {
+
+    /** 记住最近一次授权结果，供「服务被回收后重建」时复用。 */
+    private var lastResultCode: Int = 0
+    private var lastResultData: Intent? = null
+
+    /**
+     * 创建 MediaProjection 授权请求 Intent。
+     *
+     * 调用方（Activity）应用 `registerForActivityResult` 或
+     * `startActivityForResult` 发起它。
+     */
+    fun createProjectionRequestIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val manager = context.getSystemService(MediaProjectionManager::class.java)
+        return manager?.createScreenCaptureIntent()
+    }
+
+    /**
+     * 用户授权成功后启动服务。
+     *
+     * @param resultCode Activity 回调的 resultCode（必须 RESULT_OK）
+     * @param data 回调的 Intent（含授权凭据）
+     * @return true 表示已发起启动
+     */
+    fun startWithPermission(context: Context, resultCode: Int, data: Intent): Boolean {
+        if (resultCode != android.app.Activity.RESULT_OK) return false
+        lastResultCode = resultCode
+        lastResultData = data
+
+        SettingsStore.updateNow { it.copy(hapticsEnabled = true) }
+        MusicHapticsStatus.update {
+            it.copy(enabled = true, captureState = org.eu.dinghongyu.autolyrics.music.haptics.model.CaptureState.WAITING_PERMISSION)
+        }
+
+        val intent = MusicHapticsService.startIntent(context, resultCode, data)
+        return try {
+            ContextCompat.startForegroundService(context, intent)
+            true
+        } catch (t: Throwable) {
+            // 前台服务启动失败（权限被拒/系统限制）也是要**如实上报**的状态，
+            // 不能假装成功（规格明令禁止）。
+            MusicHapticsStatus.update {
+                it.copy(
+                    captureState = org.eu.dinghongyu.autolyrics.music.haptics.model.CaptureState.ERROR,
+                    captureDetail = t.javaClass.simpleName + ": " + (t.message ?: ""),
+                )
+            }
+            false
+        }
+    }
+
+    /**
+     * 停止功能并释放资源。
+     *
+     * 会同时把设置里的开关置 false —— 因为「停止」是用户的明确意图，
+     * 下次不应自动恢复（规格：不要定时器无限重启已关闭的功能）。
+     */
+    fun stop(context: Context) {
+        SettingsStore.updateNow { it.copy(hapticsEnabled = false) }
+        try {
+            context.startService(MusicHapticsService.stopIntent(context))
+        } catch (_: Throwable) {
+            // 服务不在运行也算停止成功
+        }
+        MusicHapticsStatus.update {
+            it.copy(
+                enabled = false,
+                captureState = org.eu.dinghongyu.autolyrics.music.haptics.model.CaptureState.DISABLED,
+                captureDetail = null,
+            )
+        }
+        MusicHapticsStatus.resetRuntimeFields()
+    }
+
+    /** 是否有可复用的授权（服务重建时判断）。 */
+    fun hasRecentPermission(): Boolean = lastResultData != null
+
+    /** 手动测试一次振动（只测输出，不代表音乐分析可用）。 */
+    fun testHaptic(context: Context) {
+        val engine = org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy(context)
+        val s = SettingsStore.current()
+        val intensity = when (s.hapticsIntensity) {
+            0 -> 0.45f
+            2 -> 0.95f
+            else -> 0.7f
+        }
+        engine.play(
+            org.eu.dinghongyu.autolyrics.music.haptics.model.MusicHapticEvent(
+                timestampMs = 0L,
+                type = org.eu.dinghongyu.autolyrics.music.haptics.model.HapticEventType.BEAT,
+                intensity = intensity,
+                durationMs = 40L,
+                confidence = 1f,
+            ),
+        )
+        engine.release()
+    }
+}

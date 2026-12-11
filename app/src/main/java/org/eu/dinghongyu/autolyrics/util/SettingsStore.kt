@@ -329,6 +329,46 @@ data class Settings(
     /** 磁盘缓存体积上限，**单位：MB**。0 = 不限。默认 20。 */
     val cacheMaxMegabytes: Int = 20,
 
+    // ---------------- v1.19.63：音乐触感 ----------------
+    //
+    // 全部默认关闭（hapticsEnabled = false）：这个功能要授权 MediaProjection、
+    // 常驻前台服务、持续读取音频，属于「重」功能，不能默认替用户开启。
+
+    /** 音乐触感总开关。默认关。 */
+    val hapticsEnabled: Boolean = false,
+
+    /**
+     * 强度档位：0 = 轻柔，1 = 适中（默认），2 = 强烈。
+     *
+     * 存 Int 而不是枚举，是为了让它直接进滑条/选项组而不必转换；
+     * 取值范围由 UI 约束，读取时 coerceIn 兜底。
+     */
+    val hapticsIntensity: Int = 1,
+
+    /**
+     * 灵敏度 0~100，默认 50。
+     *
+     * 影响**触发门槛**（越高越容易触发），不影响振幅——
+     * 与强度是两个正交的旋钮。
+     */
+    val hapticsSensitivity: Int = 50,
+
+    /**
+     * 歌词辅助回退是否启用，默认开。
+     *
+     * 含义：当完整音频捕获不可用（播放器禁止捕获/授权失效）时，
+     * 用现有逐字歌词时间轴产生轻微触感。
+     * 规格要求这只能作为**降级方案**，且界面上不能宣称是「音乐分析」。
+     */
+    val hapticsLyricFallback: Boolean = true,
+
+    /**
+     * 省电模式，默认关。
+     *
+     * 开启后降低分析频率、降低触感密度、暂停时停止读取音频。
+     */
+    val hapticsPowerSaving: Boolean = false,
+
     /**
      * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
      * 跟随系统壁纸（`dynamicLight/DarkColorScheme`，Android 12+ 才有此 API；
@@ -642,6 +682,12 @@ object SettingsStore {
                 cacheNegativeTtlDays = jo.optInt("cacheNegativeTtlDays", 3),
                 cacheMaxFiles = jo.optInt("cacheMaxFiles", 500),
                 cacheMaxMegabytes = jo.optInt("cacheMaxMegabytes", 20),
+                // v1.19.63：音乐触感。缺省与 Settings 默认值一致（全关）。
+                hapticsEnabled = jo.optBoolean("hapticsEnabled", false),
+                hapticsIntensity = jo.optInt("hapticsIntensity", 1),
+                hapticsSensitivity = jo.optInt("hapticsSensitivity", 50),
+                hapticsLyricFallback = jo.optBoolean("hapticsLyricFallback", true),
+                hapticsPowerSaving = jo.optBoolean("hapticsPowerSaving", false),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -708,6 +754,11 @@ object SettingsStore {
         jo.put("cacheNegativeTtlDays", s.cacheNegativeTtlDays)
         jo.put("cacheMaxFiles", s.cacheMaxFiles)
         jo.put("cacheMaxMegabytes", s.cacheMaxMegabytes)
+        jo.put("hapticsEnabled", s.hapticsEnabled)
+        jo.put("hapticsIntensity", s.hapticsIntensity)
+        jo.put("hapticsSensitivity", s.hapticsSensitivity)
+        jo.put("hapticsLyricFallback", s.hapticsLyricFallback)
+        jo.put("hapticsPowerSaving", s.hapticsPowerSaving)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

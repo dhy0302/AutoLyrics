@@ -128,6 +128,53 @@ fun SettingCard(
     }
 }
 
+/**
+ * 纯展示行：左侧标题 + 可选副标题，右侧可选尾随内容。
+ *
+ * v1.19.63：音乐触感页需要大量「只是展示状态」的行（采样率、BPM、
+ * 设备能力…），它们既不需要开关也不需要点击。之前这类内容散落在
+ * 各页里手写 Row + Text，样式容易走形。抽成一个组件后，
+ * 字体、颜色、内边距、换行规则只维护一处。
+ *
+ * 与 [SwitchRow] / [NavigationRow] 的关系：那两者是「可交互行」，
+ * 本组件是「只读行」，三者的左内边距与字号刻意保持一致，
+ * 这样混在同一个 SettingCard 里不会参差。
+ */
+@Composable
+fun SettingRow(
+    label: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            subtitle?.let {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.let {
+            Spacer(Modifier.width(8.dp))
+            it()
+        }
+    }
+}
+
 /** 行间分隔线：只画线不画块，是让卡片内部「透气」的关键。 */
 @Composable
 fun SettingDivider(startIndent: androidx.compose.ui.unit.Dp = 16.dp) {
