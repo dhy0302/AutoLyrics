@@ -1361,6 +1361,58 @@ throughout.
 
 ## v1.19.39 · build117
 
+### Lyric colour aligned exactly with SaltPlayer: black/white base plus dynamic alpha (overturns v1.19.38) / 严格对齐 Salt：推翻 v1.19.38
+
+**English**
+
+User feedback: "your lyric colour still differs from Salt in both light and dark
+mode — go decompile and work out how its text colour is actually computed, don't
+guess."
+
+**Complete decompilation finding** (SaltPlayer 12.9.0, play-page lyric component
+`androidx.media3.kh3`):
+
+```java
+// ① read the user-configured lyric colour (default pure black)
+yg2 base = ((ʝ) config).Ԩ(vg2.Ԯ, l64.ՠ);
+
+// ② force it to greyscale: red=0, blue=0, keep only green, zero the alpha
+//    (mask=13 → bit0 red / bit2 blue / bit3 alpha, green keeps its value)
+yg2 gray = wh0.ࡤ(base, 0, k, 0, 0, 13);
+
+// ③ apply the dynamically computed alpha (mask=10 → green and alpha set to k)
+yg2 c = cu4.ׯ(gray, k);
+```
+
+where `k = uh0.ދ(of(ʝ.Ԫ() - 64.0f), of(v4_7 - 12.0f))` (a division, floored at
+0) — an alpha **computed at runtime**.
+
+**So Salt's lyric colour = one base colour (default pure black, user-changeable)
+plus a dynamic alpha. It is not derived from the cover's hue.**
+
+One key fact also confirmed: **`PlayerTheme.playerActivityMainColor` (pure white for
+dark flowing, #282828 for light) has zero call sites in 12.9.0** — the play page
+never uses it as text colour. The light/dark difference is expressed in the
+**background scrim** (dark `#52000000`/`#1A000000` darkening, light
+`#95FFFFFF`/`#2AFFFFFF` brightening), which we already reproduce.
+
+**Therefore "different songs have different lyric colours" comes from differing
+background brightness, not from one hue per song.**
+
+**Changes**:
+
+- `util/AlbumTextColor.kt` rewritten: pick the base colour by **theme tendency**
+  (light flowing → black text, dark flowing → white text), fall back to the
+  opposite extreme when background contrast is insufficient, and return an
+  **opaque** colour (a translucent colour multiplied by alpha again in the UI
+  becomes invisible — the v1.19.36 pitfall);
+- `ui/screen/HomeScreen.kt`: lyric colour uses that logic and tracks the live
+  background (twice per second);
+- removed v1.19.38's "derive from cover hue" implementation (wrong direction).
+
+
+**中文**
+
 ### 歌词颜色严格对齐 SaltPlayer：纯黑/纯白 + 动态透明度（推翻 v1.19.38）
 
 用户反馈「你的歌词字体颜色在白天模式和黑夜模式下还是和 Salt 不一样，去反编译搞清楚
@@ -2160,6 +2212,27 @@ v1.19.27 引入的 `SaltMesh.warp` 会把封面撕成大片三角形色块、糊
 
 ## v1.19.27 · build105
 
+### Filled in three of Salt's mechanisms / 补齐 Salt 的三项机制
+
+**English**
+
+1. **meshVertices**: uses the five preset vertex sets decoded from SaltPlayer's
+   `ju3` enum directly (6×6 vertices / 5×5 grid). Because software Canvas drawing
+   yields a black image on this ROM, it is implemented as a pure-CPU displacement
+   field: offsets from the regular grid are bilinearly interpolated, then
+   inverse-sampled — visually equivalent and never black.
+2. **three ValueAnimators**: `0→360°/100 s`, `0→-360°/70 s`, `0→-360°/40 s`, with
+   LinearInterpolator and infinite looping — parameters identical to the bytecode.
+3. **three layers from one bitmap**: Salt actually draws the same `currentBitmap`
+   three times with three Matrixes; we likewise reuse one warped texture with
+   different angles, scales and alphas.
+
+Also added Salt's key detail: **the base colour is the cover's average colour**.
+Corners exposed during rotation are the same colour, so the hard diagonal bands
+seen in the screenshot do not appear.
+
+**中文**
+
 ### 补齐 Salt 的三项机制
 
 1. **meshVertices**：直接使用 SaltPlayer `ju3` 枚举里解出的 5 组预设顶点
@@ -2175,6 +2248,30 @@ v1.19.27 引入的 `SaltMesh.warp` 会把封面撕成大片三角形色块、糊
 不会出现你截图里那种硬边斜带。
 
 ## v1.19.26 · build104
+
+### Back to pure Compose drawing; custom View removed / 回到纯 Compose 绘制
+
+**English**
+
+A consistent rule emerged: **every step that draws into a software Bitmap Canvas
+produces a black image** (pre-processing saturate / overlayByLuma / meshWarp, and
+the offscreen sceneCanvas in the View), while pure-CPU `BitmapBlur` and Compose's
+hardware drawing always work — the static background is drawn by Compose, which is
+why it was always correct.
+
+This release:
+
+- removed `FlowingLightView` (custom View plus offscreen Canvas);
+- `FluidBackdrop` returns to pure Compose: CPU-blur three textures, then three
+  `Image` layers rotated via `graphicsLayer`;
+- three `Animatable`s: linear infinite rotation at 100 / 70 / 40 s, matching
+  SaltPlayer;
+- dropped every Canvas-involving step: mesh, saturation, luma, RenderScript;
+- kept the vertical gradient scrim.
+
+Goal: first get a stable "has colour + blurred + rotating" baseline.
+
+**中文**
 
 ### 回到纯 Compose 绘制，删除自定义 View
 
@@ -2196,6 +2293,25 @@ v1.19.27 引入的 `SaltMesh.warp` 会把封面撕成大片三角形色块、糊
 
 ## v1.19.25 · build103
 
+### Reduced to the minimum viable pipeline / 收敛到最小可用管线
+
+**English**
+
+The black image persisted after removing the mesh pre-processing, so there was
+more than one source. Rather than stacking more features, this release keeps only
+verified operations:
+
+- pre-processing: `centerCrop → BitmapBlur(64,4)` (exactly the same path as the
+  static background), with no ColorMatrix or luma overlay;
+- per frame in the View: `3 rotated layers → 512 scene → BitmapBlur(160,5) → fill`,
+  **not using drawBitmapMesh** for now;
+- when a cover is missing, fall back to its dominant colour instead of black.
+
+First guarantee "colour + blur + rotation"; mesh and saturation will be verified
+separately and added back later.
+
+**中文**
+
 ### 收敛到最小可用管线
 
 黑图在移除预处理 mesh 后依旧存在，说明黑源不止一处。这次不再叠加功能，
@@ -2210,6 +2326,29 @@ v1.19.27 引入的 `SaltMesh.warp` 会把封面撕成大片三角形色块、糊
 先确保「有颜色 + 有模糊 + 有旋转」，mesh 与饱和度后续单独验证再加回。
 
 ## v1.19.24 · build102
+
+### Fix: removed software drawBitmapMesh from pre-processing / 预处理移除软件 mesh
+
+**English**
+
+Turning the flowing background off made the static background render correctly,
+proving the cover and BitmapBlur were fine and that the black came from the new
+`FlowingArtwork.process` path. `AndroidCanvas(out).drawBitmapMesh(...)` in
+pre-processing outputs solid black on some ROMs; pre-processing now only does
+BitmapBlur plus saturation, and mesh is left to the View's onDraw.
+
+Each frame also falls back in order:
+
+1. blur result not black → use it;
+2. otherwise mesh result not black → use mesh;
+3. otherwise scene not black → use scene;
+4. only if everything is black, paint black.
+
+So even if one stage fails on a particular ROM, the whole screen does not go
+black. The order "3 rotated layers → composite → mesh → blur → alpha-64 crisp
+layer" is preserved.
+
+**中文**
 
 ### 修复：预处理阶段移除软件 drawBitmapMesh
 
@@ -2229,6 +2368,27 @@ v1.19.27 引入的 `SaltMesh.warp` 会把封面撕成大片三角形色块、糊
 “3 层旋转 → 合成 → mesh → 模糊 → alpha64 清晰层”的顺序。
 
 ## v1.19.23 · build101
+
+### Fix: background turned solid black / 修复背景纯黑
+
+**English**
+
+Platform RenderScript returns a **solid black bitmap** on some ROMs. The old check
+only asked whether "output differs from input", and a black image differs a lot,
+so it was misread as a successful blur — all three bitmaps ended up black. The
+colour glimpsed during a track change was the leftover old/placeholder image.
+
+Platform RenderScript is now removed entirely:
+
+- both pre-processing and per-frame blur use `BitmapBlur` (box blur);
+- the per-frame order is still: 3 rotated layers → composite → 5×5 mesh → blur →
+  alpha-64 crisp layer;
+- there is no path left where a black image can be mistaken for a blur result.
+
+It is not SaltPlayer's Toolkit, but it is deterministic — first make sure colour
+and blur both appear.
+
+**中文**
 
 ### 修复：背景变纯黑
 
@@ -2353,7 +2513,7 @@ v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又�
 
 不再使用逐帧 mesh 波动，也不再使用正弦摆动。
 
-## v1.19.17 · build95## v1.19.17 · build95
+## v1.19.17 · build95
 
 ### 修复：自定义 View 不动，且背景太“实”
 
