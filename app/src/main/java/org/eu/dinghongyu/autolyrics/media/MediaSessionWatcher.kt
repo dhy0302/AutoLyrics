@@ -157,12 +157,14 @@ object MediaSessionWatcher {
      * [ART_RECHECK_INTERVAL_MS] 重解析一次，用 [MetaInfo.artKey] 比内容：
      * 真的换了就采用新图，没换就复用旧对象（不产生任何下游发射）。
      *
-     * v1.19.45（用户拍板）：间隔 3s → **0.5s**（占位图换真图要尽快跟上）；
-     * 且同一首歌**换过一次封面后就此收摊**（[MetaCacheEntry.artChanged]）——
+     * v1.19.45（用户拍板）：间隔 3s → 0.5s，且同一首歌**换过一次封面后就此收摊**
+     * （[MetaCacheEntry.artChanged]）——
      * 真图到位后基本不会再变，继续反复 getBitmap/downsample 是白烧 CPU。
+     * v1.19.46：0.5s → **0.2s**（占位图换真图要更快跟上；换过一次就停的
+     * 省电闸不变，所以高频只发生在「还没换过」的观察期内）。
      * 换歌时条目整体重建，标记自然复位，切歌取新封面不受影响。
      */
-    private const val ART_RECHECK_INTERVAL_MS = 500L
+    private const val ART_RECHECK_INTERVAL_MS = 200L
     private const val ART_RECHECK_WINDOW_MS = 30_000L
 
     private val controllers = LinkedHashMap<String, MediaController>()
@@ -252,7 +254,8 @@ object MediaSessionWatcher {
          * 让 [PlaybackMonitor.applySession] 的「引用相同不发射」防抖照常生效，
          * 避免观察期内每次重解析都误发一次「封面变了」。
          *
-         * v1.19.45：观察间隔 3s → 0.5s（用户拍板）；同一首歌换过一次封面
+         * v1.19.45：观察间隔 3s → 0.5s（用户拍板）；v1.19.46：0.5s → 0.2s。
+         * 同一首歌换过一次封面
          * 后不再重观察（[MetaCacheEntry.artChanged]）。
          */
         val artKey: Long = 0L,
@@ -293,7 +296,7 @@ object MediaSessionWatcher {
          * v1.19.45：同一首歌的封面内容**已经换过一次**（典型：占位图 → 真图）。
          *
          * 用户拍板的省电策略：换过一次就不再重观察 —— 真图到位后基本
-         * 不会再变，继续 0.5 秒一次的 getBitmap/downsample 是白烧 CPU。
+         * 不会再变，继续 0.2 秒一次的 getBitmap/downsample 是白烧 CPU。
          * 换歌时本条目整体重建（fingerprint 不同 → 新实例），此标记
          * 自然复位，切歌取新封面不受影响。
          */

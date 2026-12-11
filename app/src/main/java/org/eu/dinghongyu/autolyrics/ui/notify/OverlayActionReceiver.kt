@@ -42,8 +42,11 @@ class OverlayActionReceiver : BroadcastReceiver() {
         val app = context ?: return
         when (intent?.action) {
             ACTION_TOGGLE_OVERLAY -> toggleOverlay(app)
-            // v1.18.7：透明与锁定两个 action 已删除。
-            // 广播 action 常量也一并删除，避免留下无人处理的死常量。
+            // v1.18.7 曾删掉透明与锁定两个通知按钮（迁进悬浮窗）。
+            // v1.19.46：应用户要求，锁定/解锁以通知按钮回归 ——
+            // 锁定后悬浮窗整体点击穿透（v1.18.8 起解锁小窗也已删除），
+            // 此前解锁只能回设置页；通知按钮让解锁不用离开当前 App。
+            ACTION_TOGGLE_LOCK -> toggleLock(app)
         }
     }
 
@@ -70,13 +73,33 @@ class OverlayActionReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * v1.19.46：锁定/解锁悬浮窗。
+     *
+     * 只翻 [SettingsStore.Settings.overlayLocked]，不动透明背景等其他样式 ——
+     * 与悬浮窗工具栏里的锁定按钮（[org.eu.dinghongyu.autolyrics.ui.overlay.OverlayContent]
+     * 的 `onToggleLock`）行为完全一致。悬浮窗关闭时按了也不报错：
+     * 设置照样翻转，下次开启悬浮窗直接以对应状态出现
+     * （但通知栏「开启桌面歌词」会把锁定归零，见 [toggleOverlay]）。
+     */
+    private fun toggleLock(app: Context) {
+        val was = SettingsStore.current().overlayLocked
+        SettingsStore.update { it.copy(overlayLocked = !was) }
+        Toast.makeText(
+            app,
+            if (was) "桌面歌词已解锁" else "桌面歌词已锁定",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
     companion object {
         /**
          * 广播 action。用自定义字符串，避免与其他 Receiver 的隐式 intent 冲突。
          *
-         * v1.18.7：透明（`TOGGLE_TRANSPARENT_BG`）与锁定（`TOGGLE_LOCK`）
-         * 两个 action 已随它们的按钮一起迁进悬浮窗，常量不再需要。
+         * v1.18.7：透明（`TOGGLE_TRANSPARENT_BG`）action 已随按钮迁进悬浮窗。
+         * v1.19.46：锁定以通知按钮回归（[ACTION_TOGGLE_LOCK]）。
          */
         const val ACTION_TOGGLE_OVERLAY = "org.eu.dinghongyu.autolyrics.action.TOGGLE_OVERLAY"
+        const val ACTION_TOGGLE_LOCK = "org.eu.dinghongyu.autolyrics.action.TOGGLE_LOCK"
     }
 }

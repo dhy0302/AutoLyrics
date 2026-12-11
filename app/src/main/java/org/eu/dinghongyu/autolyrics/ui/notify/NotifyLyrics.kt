@@ -107,6 +107,9 @@ object NotifyLyrics {
     /** v1.18.7：上次发通知时的桌面歌词开关状态——按钮文案随它翻转，故须参与去重。 */
     private var lastOverlayOn = false
 
+    /** v1.19.46：上次发通知时的锁定状态——「锁定/解锁」按钮文案随它翻转，参与去重。 */
+    private var lastLocked = false
+
     fun attach(context: Context) {
         val app = context.applicationContext
         appContext = app
@@ -134,8 +137,10 @@ object NotifyLyrics {
             combine(
                 LyricEngine.state.map { it.track },
                 SettingsStore.settings.map { it.overlayEnabled },
-            ) { track, overlayOn -> track to overlayOn }
-                .collect { (track, overlayOn) -> postTrackOnly(track, overlayOn) }
+                SettingsStore.settings.map { it.overlayLocked },
+            ) { track, overlayOn, locked ->
+                postTrackOnly(track, overlayOn, locked)
+            }
         }
     }
 
@@ -186,6 +191,7 @@ object NotifyLyrics {
     private fun resetDedup() {
         lastTitle = ""
         lastOverlayOn = false
+        lastLocked = false
     }
 
     /**
@@ -201,16 +207,17 @@ object NotifyLyrics {
     private fun postTrackOnly(
         track: org.eu.dinghongyu.autolyrics.data.TrackInfo?,
         overlayOn: Boolean,
+        locked: Boolean,
     ) {
         val context = appContext ?: return
         val title = track?.let { "${it.title} - ${it.artist}" } ?: "AutoLyrics 运行中"
 
         // v1.18.7：去重键只剩「标题 + 悬浮窗开关」。
-        // 曾经还要比对透明与锁定两个状态，是因为通知栏有三个按钮、
-        // 文案都随它们翻转；现在只剩一个按钮，歌词状态也不再影响文案。
-        if (title == lastTitle && overlayOn == lastOverlayOn) return
+        // v1.19.46：锁定状态回归通知栏（第二个按钮），文案随它翻转 → 加入去重键。
+        if (title == lastTitle && overlayOn == lastOverlayOn && locked == lastLocked) return
         lastTitle = title
         lastOverlayOn = overlayOn
+        lastLocked = locked
 
         val builder = baseBuilder(context, title)
             // 副标题用专辑名（若有）。原来这里写的是「通知栏歌词已关闭」，
@@ -218,7 +225,7 @@ object NotifyLyrics {
             .setContentText(track?.album?.takeIf { it.isNotBlank() })
             .setOngoing(false)
             .setCategory(Notification.CATEGORY_STATUS)
-        addOverlayActions(builder, overlayOn)
+        addOverlayActions(builder, overlayOn, locked)
         runCatching { manager?.notify(NOTIFICATION_ID, builder.build()) }
     }
 
@@ -263,21 +270,21 @@ object NotifyLyrics {
         )
 
     /**
-     * 桌面歌词开关。**v1.18.7 起通知栏只剩这一个按钮。**
+     * 通知栏按钮。v1.18.7 起只剩「开启/关闭桌面歌词」；
+     * **v1.19.46：锁定/解锁以第二个按钮回归**（用户要求）。
      *
-     * 原先有三个：开启/关闭桌面歌词、歌词背景透明/不透明、锁定/解锁。
-     * 后两个已迁进悬浮窗内部（见 [org.eu.dinghongyu.autolyrics.ui.overlay.OverlayContent]）。
+     * 锁定后悬浮窗整体点击穿透（`FLAG_NOT_TOUCHABLE`），悬浮窗内
+     * 点不了任何东西；v1.18.8 起解锁小窗也已按用户要求删除，
+     * 此前解锁只能回设置页 —— 通知栏按钮让解锁不用离开当前 App。
      *
-     * 锁定这个按钮曾**必须**放在通知栏，因为锁定后悬浮窗
-     * `FLAG_NOT_TOUCHABLE` 点不动自己。现在解锁入口搬进了悬浮窗，
-     * 锁定时另开一个独立小窗，所以通知栏不再需要它。
-     *
-     * 文案是**双向**的：开着给「关闭桌面歌词」，关着给「开启桌面歌词」——
+     * 文案都是**双向**的：开着给「关闭桌面歌词」，关着给「开启桌面歌词」；
+     * 锁着给「解锁桌面歌词」，没锁给「锁定桌面歌词」——
      * 用户不用先判断当前状态。
      */
     private fun addOverlayActions(
         builder: Notification.Builder,
         overlayOn: Boolean,
+        locked: Boolean,
     ) {
         val context = appContext ?: return
         builder.addAction(
@@ -285,6 +292,16 @@ object NotifyLyrics {
                 null,
                 if (overlayOn) "关闭桌面歌词" else "开启桌面歌词",
                 broadcast(context, if (overlayOn) 1001 else 1002, OverlayActionReceiver.ACTION_TOGGLE_OVERLAY),
+            ).build(),
+        )
+        // v1.19.46：锁定/解锁。requestCode 新增往下排（1005/1006），
+        // 与既有 1001/1002 不复用 —— FLAG_UPDATE_CURRENT 按 (requestCode, action)
+        // 整体替换，复用码会让两个按钮互相覆盖 Extras。
+        builder.addAction(
+            Notification.Action.Builder(
+                null,
+                if (locked) "解锁桌面歌词" else "锁定桌面歌词",
+                broadcast(context, if (locked) 1006 else 1005, OverlayActionReceiver.ACTION_TOGGLE_LOCK),
             ).build(),
         )
     }
@@ -298,8 +315,8 @@ object NotifyLyrics {
      * 而 `FLAG_UPDATE_CURRENT` 会**就地替换** Extras。
      * 若几个按钮复用同一组码，后发的会把先发的覆盖掉，
      * 结果就是所有按钮都触发同一个动作。
-     * v1.18.7 起只剩开启/关闭桌面歌词一组（1001/1002）——
-     * 透明与锁定两个按钮已迁进悬浮窗。
+     * v1.18.7 起只剩开启/关闭桌面歌词一组（1001/1002）；
+     * v1.19.46 锁定/解锁回归，往下新增一组（1005/1006）。
      */
     private fun broadcast(context: Context, requestCode: Int, action: String): PendingIntent =
         PendingIntent.getBroadcast(

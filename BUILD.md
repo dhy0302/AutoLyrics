@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.45-build123`。
+每个版本一个独立 Release，tag 形如 `v1.19.46-build124`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.45-build123-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.45-build123-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.46-build124-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.46-build124-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 123 / versionName 1.19.45
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 124 / versionName 1.19.46
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3673,3 +3673,26 @@ v1.19.38 的重试只认 `albumArt == null`，但播放器切歌时先发的**�
 - 酷狗：KRC `[language:<base64>]` type=1 译文提取，正确传递；
 - 酷我：`<0,0>` 译文行收集成 LRC 译文，正确传递；
 - Lrclib：接口只有 synced/plain，**不提供译文**，非 bug。
+
+
+## v1.19.46 build124：封面重比对 0.2 秒 + 通知栏锁定/解锁按钮
+
+### ① 封面重比对 0.5s → 0.2s（用户拍板）
+
+`ART_RECHECK_INTERVAL_MS` 500L → 200L。省电闸（`artChanged` 换过
+一次就停）不变，高频只发生在「还没换过」的观察窗内；切歌时条目
+重建、标记复位，取新封面不受影响。
+
+### ② 通知栏新增「锁定/解锁桌面歌词」按钮
+
+- 背景：v1.18.7 把锁定按钮从通知栏迁进悬浮窗；v1.18.8 又按用户
+  要求删除了解锁小窗（锁定时屏幕上除歌词外什么都不出现），
+  解锁只剩设置页一个入口。锁定后窗口 `FLAG_NOT_TOUCHABLE`
+  整体穿透，用户在别的 App 里想解锁必须切回设置页。
+- 改法：通知栏加第二个按钮（没锁→「锁定桌面歌词」，锁着→
+  「解锁桌面歌词」），`OverlayActionReceiver` 新增
+  `ACTION_TOGGLE_LOCK` 只翻 `overlayLocked`；requestCode
+  按约定往下排 1005/1006（1001/1002 是开关，不复用）。
+- `NotifyLyrics` 的 collect 加第三个流（overlayLocked），
+  去重键同步加 `lastLocked`——按钮文案随状态翻转。
+- 不违反 v1.18.8 决定：通知是系统 UI 不是屏幕上的新悬浮元素。
