@@ -779,7 +779,9 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
             val art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
             val down = art?.let { AlbumArt.downsample(it) }
-            info = MetaInfo(
+            // v1.19.43：注意 `info` 是延迟赋值的 val（上面 reusable 分支已占一次），
+            // 这里只能赋一次 —— 先算到局部 var，复用判定做完再落到 info。
+            var parsed = MetaInfo(
                 track = TrackInfo(title, artist.orEmpty(), album.orEmpty(), duration, packageName),
                 // downsample 在锁外做。它要把 1000×1000 缩到 320px，
                 // 是本函数里最耗 CPU 的一段，绝不能占着锁。
@@ -787,16 +789,17 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
                 albumArtUri = artUri,
                 artKey = down?.let(::bitmapKey) ?: 0L,
             )
-            // v1.19.43：重观察触发的重解析里，若封面内容其实没变（还是同一张图，
+            // 重观察触发的重解析里，若封面内容其实没变（还是同一张图，
             // 只是又 getBitmap 了一次），复用旧 MetaInfo —— 下游 applySession
             // 靠「引用相同」防抖，新实例会被误当成「封面变了」多发射一次。
             if (cached != null &&
                 cached.info.albumArt != null &&
-                info.artKey != 0L &&
-                info.artKey == cached.info.artKey
+                parsed.artKey != 0L &&
+                parsed.artKey == cached.info.artKey
             ) {
-                info = cached.info
+                parsed = cached.info
             }
+            info = parsed
             synchronized(lock) {
                 metaCache[key] = MetaCacheEntry(
                     fingerprint,
