@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.41-build119`。
+每个版本一个独立 Release，tag 形如 `v1.19.42-build120`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.41-build119-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.41-build119-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.42-build120-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.42-build120-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 119 / versionName 1.19.41
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 120 / versionName 1.19.42
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3562,3 +3562,19 @@ Salt 是把半透明字**直接画在流光上**：合成发生在绘制时，�
 实测：暗底→白 alpha≈0.51、亮底→黑 alpha≈0.60、暖橙底→黑 0.77
 （合成后偏暖棕）、深蓝底→白 0.65（合成后偏蓝白）—— 有色背景上字色
 明显带背景色调，即「每首歌不同」。
+
+
+## v1.19.42 build120：修复「暂停时冻结背景动画」开关失效
+
+### 根因
+
+v1.8.2 起冻结条件写成 `freezeBackdropOnPause && !playing &&
+state.track == null` —— 暂停时曲目还在（`track != null`），条件永远
+不成立，开关形同虚设（用户实测：开着开关暂停，背景照常动）。
+
+### 改法
+
+`!playing` **持续 2 秒**才真正冻结（`PAUSE_FREEZE_DELAY_MS`，
+`LaunchedEffect` + `pausedLongEnough`）。不直接用 `!playing` 是因为
+外部播放器切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让背景在正常
+播放中反复卡住；真暂停 2 秒后画面停下，间隙不受影响。

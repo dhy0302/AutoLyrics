@@ -11,6 +11,29 @@
 
 ---
 
+## v1.19.42 · build120
+
+### 修复：「暂停时冻结背景动画」开关失效
+
+用户实测：开关开着、暂停播放，背景照样在动。
+
+**根因**：v1.8.2 起冻结条件写成了
+`freezeBackdropOnPause && !playing && state.track == null` ——
+暂停时曲目明明还在（`track != null`，界面还显示着歌名），这个条件
+永远不成立，开关形同虚设。
+
+**修法**：`!playing` **持续 2 秒**才真正冻结（`PAUSE_FREEZE_DELAY_MS`）。
+不能直接改成 `!playing` 就冻结 —— 外部播放器（Spotify 等）的
+MediaSession 在切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让背景在
+正常播放中反复卡住；真暂停 2 秒后画面停下，切歌间隙（远短于 2 秒）
+不受影响。
+
+- `ui/screen/HomeScreen.kt`：冻结判定改为延迟确认
+  （`LaunchedEffect` + `pausedLongEnough`），去掉失效的
+  `state.track == null` 条件。
+
+---
+
 ## v1.19.41 · build119
 
 ### 歌词字色与 Salt 完全同构：真·半透明字直接画在流光上

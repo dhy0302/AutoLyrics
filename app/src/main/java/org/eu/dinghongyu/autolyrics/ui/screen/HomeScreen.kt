@@ -109,6 +109,15 @@ import kotlinx.coroutines.delay
 private const val FOLLOW_RESUME_DELAY_MS = 3_000L
 
 /**
+ * v1.19.42：「暂停时冻结背景动画」的确认时长。
+ *
+ * `!playing` 持续这么久才真正冻结 —— 外部播放器（Spotify 等）的
+ * MediaSession 在切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让
+ * 背景在正常播放中反复卡住；真暂停 2 秒后画面停下，间隙不受影响。
+ */
+private const val PAUSE_FREEZE_DELAY_MS = 2_000L
+
+/**
  * v1.10.0：松手后等多久再把当前行吸回中线。
  *
  * 必须留出这段时间——抬手瞬间 fling 惯性还在跑，
@@ -339,15 +348,31 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize()) {
         if (settings.fluidBackground) {
-        // v1.8.2：三种情况都把背景动画降速/暂停
+        // v1.19.42：修复「暂停时冻结背景动画」开关失效。
+        //
+        // v1.8.2 起冻结条件写成了
+        // `freezeBackdropOnPause && !playing && state.track == null` ——
+        // 暂停时曲目明明还在（track != null，界面还显示着歌名），这个条件
+        // 永远不成立，开关形同虚设（用户实测：开着开关暂停，背景照常动）。
+        //
+        // 但也不能直接改成 `!playing` 就冻结：外部播放器的 MediaSession 在
+        // 切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让背景在正常播放中
+        // 反复卡住。折中：`!playing` 持续 PAUSE_FREEZE_DELAY_MS 才真正冻结。
+        var pausedLongEnough by remember { mutableStateOf(false) }
+        LaunchedEffect(playing, settings.freezeBackdropOnPause) {
+            if (!settings.freezeBackdropOnPause || playing) {
+                pausedLongEnough = false
+            } else {
+                delay(PAUSE_FREEZE_DELAY_MS)
+                pausedLongEnough = true
+            }
+        }
         //  1. 覆盖页盖住歌词页 → 看不见就别跑 GPU
-        //  2. 播放暂停且用户开了省电 → 冻住
+        //  2. 暂停持续 2 秒且用户开了省电开关 → 冻住
         //  3. 正常播放 → 全速
         val animScale = when {
             !visible -> 0f
-            // 外部播放器（Spotify 等）的 MediaSession 可能短暂不报 PLAYING；
-            // 只要还有当前歌曲，就不要因为 playing=false 把背景冻死。
-            settings.freezeBackdropOnPause && !playing && state.track == null -> 0f
+            pausedLongEnough -> 0f
             else -> 1f
         }
         FluidBackdrop(
