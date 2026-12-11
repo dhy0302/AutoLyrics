@@ -69,7 +69,7 @@ object ContrastColor {
             background and 0xFF,
         )
         // 首选基准色；若它本身与背景的对比度就够，则返回不透明的基准色。
-        if (contrast(baseColor, background) >= ratio) {
+        if (contrast(baseColor, bg) >= ratio) {
             return baseColor and 0x00FFFFFF
         }
         // 否则：二分找最小 alpha，使「基准色带该 alpha」与背景的对比度达标。
@@ -84,7 +84,7 @@ object ContrastColor {
             return (alpha2 shl 24) or (inverted and 0x00FFFFFF)
         }
         // 兜底：纯黑或纯白里挑对比度高的那个。
-        return if (contrast(0xFF000000.toInt(), background) >= contrast(0xFFFFFFFF.toInt(), background)) {
+        return if (contrast(0xFF000000.toInt(), bg) >= contrast(0xFFFFFFFF.toInt(), bg)) {
             0xFF000000.toInt()
         } else {
             0xFFFFFFFF.toInt()
@@ -120,18 +120,26 @@ object ContrastColor {
     private fun contrastWithAlpha(fg: Int, alpha: Int, bg: IntArray): Float {
         if (alpha >= 255) return contrast(fg, bg)
         val a = alpha / 255f
-        val r = ((fg shr 16) and 0xFF) * a + bg[0] * (1 - a)
-        val g = ((fg shr 8) and 0xFF) * a + bg[1] * (1 - a)
-        val b = (fg and 0xFF) * a + bg[2] * (1 - a)
-        return contrastOf(r, g, b, bg[0], bg[1], bg[2])
+        val br = bg[0].toFloat()
+        val bg2 = bg[1].toFloat()
+        val bb = bg[2].toFloat()
+        val r = ((fg shr 16) and 0xFF) * a + br * (1 - a)
+        val g = ((fg shr 8) and 0xFF) * a + bg2 * (1 - a)
+        val b = (fg and 0xFF) * a + bb * (1 - a)
+        return contrastOf(r, g, b, br, bg2, bb)
     }
 
-    /** WCAG 对比度：前景不透明时用。 */
-    private fun contrast(fg: Int, bg: Int): Float {
+    /**
+     * WCAG 对比度。
+     *
+     * @param fg 前景色（ARGB，可能带 alpha）
+     * @param bg 背景色分量 [r, g, b]
+     */
+    private fun contrast(fg: Int, bg: IntArray): Float {
         val fgA = (fg ushr 24) and 0xFF
-        val bgR = (bg shr 16) and 0xFF
-        val bgG = (bg shr 8) and 0xFF
-        val bgB = bg and 0xFF
+        val bgR = bg[0].toFloat()
+        val bgG = bg[1].toFloat()
+        val bgB = bg[2].toFloat()
         if (fgA >= 255) {
             return contrastOf(
                 ((fg shr 16) and 0xFF).toFloat(),

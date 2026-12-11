@@ -562,7 +562,10 @@ fun FluidBackdrop(
                         )
                     }
                     // 上报背景色，供歌词按背景取色。
-                    val bgColor by frame.backgroundColor
+                    // 注意：frame.backgroundColor 本身已是 mutableStateOf 托管的属性，
+                    // 直接读即可（Compose 会订阅），**不能再用 by 解包** ——
+                    // 它是 Int 而不是 State<Int>，用 by 会编译失败。
+                    val bgColor = frame.backgroundColor
                     LaunchedEffect(bgColor) {
                         onBackgroundColor(bgColor)
                     }
@@ -579,9 +582,9 @@ fun FluidBackdrop(
                     }
                     // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）
                     Box(Modifier.fillMaxSize()) {
-                        // 旧画面（淡出）
-                        val prev by frame.previous
-                        val fade by frame.crossFade
+                        // 旧画面（淡出）。同上：这两个属性已是解包后的值，直接读。
+                        val prev = frame.previous
+                        val fade = frame.crossFade
                         if (prev != null && fade < 1f) {
                             Image(
                                 bitmap = prev,

@@ -122,12 +122,6 @@ internal class FlowingLightFrames(
     var crossFade: Float by mutableStateOf(1f)
         private set
 
-    /** 换封面后触发一次交叉淡化。 */
-    fun startCrossFade() {
-        previous = current
-        crossFade = 0f
-    }
-
     /**
      * 合成循环。角度按 Salt 的三个 ValueAnimator 线性推进：
      * 0→360/100s、0→-360/70s、0→-360/40s。
@@ -190,10 +184,15 @@ internal class FlowingLightFrames(
             coverChangeSeen = true
             return
         }
-        previous = current
+        // lastFrame 是**换封面之前**那一帧（render 每次都先备份），
+        // 不能用 current —— 它已经是新封面的第一帧了。
+        previous = lastFrame
         crossFade = 0f
         fadeRequested = true
     }
+
+    /** 上一帧的备份（换封面时作为淡出的旧画面）。 */
+    private var lastFrame: ImageBitmap? = null
 
     /** 是否已经经历过一次「换封面」事件（用于区分首帧与真正的换封面）。 */
     private var coverChangeSeen = false
@@ -249,6 +248,8 @@ internal class FlowingLightFrames(
         // ⚠️ 状态必须在主线程写：mutableStateOf 的写入发生在后台线程会导致
         // Compose 快照并发异常（运行时崩溃）。withContext 回到调用方上下文
         // （LaunchedEffect 默认在主线程），此处即主线程。
+        // 备份上一帧，供换封面时做交叉淡化的「旧画面」。
+        lastFrame = current
         current = out.asImageBitmap()
         backgroundColor = avg
     }
