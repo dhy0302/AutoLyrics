@@ -412,6 +412,27 @@ jobs:
           path: dist/*.apk
           retention-days: 90
 
+      # v1.19.60：R8 混淆映射表归档（截图审计建议 P1）。
+      #
+      # release 包开了 R8，线上崩溃堆栈里的类名是 a.b.c 这种乱码，
+      # 没有 mapping.txt 就无法还原成真实类名/方法名。
+      # 原实现仓库里根本没有 mapping.txt，等于丧失线上排障能力。
+      #
+      # 关键约束：**不上传 Release assets**（那是公开的，任何用户都能下载）。
+      # mapping 文件只作为 Actions artifact 保存，需要登录仓库才能取，
+      # 保留 90 天足够覆盖当前版本的活跃期。
+      - name: 归档 R8 mapping.txt（仅 Actions artifact，不公开）
+        uses: actions/upload-artifact@v6
+        with:
+          name: mapping-${{ steps.artifact.outputs.version }}-${{ steps.artifact.outputs.sha }}
+          path: |
+            app/build/outputs/mapping/**/mapping.txt
+            app/build/outputs/mapping/**/configuration.txt
+            app/build/outputs/mapping/**/seeds.txt
+            app/build/outputs/mapping/**/usage.txt
+          retention-days: 90
+          if-no-files-found: ignore
+
       # 从 CHANGELOG.md 抽出本次版本的更新日志。
       #
       # 【为什么不用 generate_release_notes】

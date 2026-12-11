@@ -131,6 +131,51 @@ for rel in ('README.md', 'README_ZH.md', 'BUILD.md'):
         if f'v{pat}' != CUR:
             errors.append(f'{rel} 的产物命名模板写的是 {pat}，应为 v{version}-build{code}')
 
+# ---------- 5. BUILD.md 的 versionCode/versionName 明示行 ----------
+# v1.19.60：截图审计指出 BUILD.md 头部写 v1.19.59-build137，
+# 但下面「Package ... current versionCode 135 / versionName 1.19.57」
+# 却停在两版之前——普通版本串校验抓不到，因为那行不带 vX-buildN 格式。
+build_text = read('BUILD.md')
+declared = re.search(
+    r'current versionCode\s+(\d+)\s+/\s+versionName\s+([\d.]+)', build_text, re.I,
+)
+if declared:
+    if declared.group(1) != str(code) or declared.group(2) != version:
+        errors.append(
+            f'BUILD.md 的 versionCode/versionName 行写的是 '
+            f'{declared.group(1)}/{declared.group(2)}，应为 {code}/{version}'
+        )
+    else:
+        print(f'BUILD.md 版本明示行: {code}/{version} ✓')
+else:
+    notes.append('BUILD.md 找不到 current versionCode/versionName 明示行（可考虑补上）')
+
+# ---------- 6. README 中英两版的体积数字一致 ----------
+# 同一份产物，中英文档却写 2.8/13.9 与 2.2/18.1——这类数字错误
+# 用户会直接拿来对比，必须一致。
+def sizes_of(path):
+    t = read(path)
+    # 英文：| Size | ~2.2 MB release / ~18.1 MB debug |
+    m = re.search(r'([\d.]+)\s*MB\s+release\s*/\s*~?([\d.]+)\s*MB\s+debug', t, re.I)
+    if m:
+        return (m.group(1), m.group(2))
+    # 中文：| 体积 | release 约 2.2 MB / debug 约 18.1 MB |
+    m = re.search(r'release\s*约\s*([\d.]+)\s*MB\s*/\s*debug\s*约\s*([\d.]+)\s*MB', t)
+    return (m.group(1), m.group(2)) if m else None
+
+en_sizes = sizes_of('README.md')
+zh_sizes = sizes_of('README_ZH.md')
+if en_sizes and zh_sizes:
+    if en_sizes != zh_sizes:
+        errors.append(
+            f'README 体积数字中英不一致：EN={en_sizes[0]}/{en_sizes[1]} MB，'
+            f'ZH={zh_sizes[0]}/{zh_sizes[1]} MB'
+        )
+    else:
+        print(f'README 体积数字: {en_sizes[0]}/{en_sizes[1]} MB ✓')
+else:
+    notes.append('README 体积数字提取失败（EN 或 ZH 格式变化？）')
+
 # ---------- 输出 ----------
 print()
 if notes:

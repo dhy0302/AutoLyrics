@@ -29,6 +29,65 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.60 · build138
+
+### Fix: documentation version and size numbers were out of sync / 修复：文档版本号与体积数字不一致
+
+**English**
+
+An external audit of the repository caught two concrete documentation errors that
+the version check did not cover:
+
+- `BUILD.md` said `v1.19.60-build138` in its artifact table but
+  `versionCode 135 / versionName 1.19.57` in the package section below — stale by two
+  releases, and invisible to a check that only looks for `vX.Y.Z-buildN` strings;
+- `README.md` (English) listed `~2.8 MB release / ~13.9 MB debug` while the Chinese
+  version and BUILD.md both said `2.2 / 18.1 MB` — same APK, different numbers.
+
+Both are corrected, and `scripts/check_version.py` now checks these two additional
+invariants: the explicit `versionCode/versionName` line in BUILD.md, and equality of
+the size numbers across README.md / README_ZH.md. Verified in reverse: reintroducing
+either error makes the check fail.
+
+**中文**
+
+外部审计指出两处版本校验没覆盖的文档错误：
+
+- `BUILD.md` 产物表写着 `v1.19.60-build138`，但下面包信息里是
+  `versionCode 135 / versionName 1.19.57`——落后两个版本，
+  只查 `vX.Y.Z-buildN` 格式的校验脚本根本发现不了；
+- `README.md`（英文）写 `~2.8 MB release / ~13.9 MB debug`，
+  中文版与 BUILD.md 却写 `2.2 / 18.1 MB`——同一个 APK，数字不一样。
+
+两处已修正；`scripts/check_version.py` 新增两条校验：BUILD.md 里明示的
+versionCode/versionName 行，以及 README 中英两版体积数字必须相等。
+已反向验证：把错误改回去，脚本会正确拦截。
+
+### New: R8 mapping files archived as private artifacts / 归档 R8 映射表
+
+**English**
+
+Release builds enable R8, so production crash stacks show obfuscated names like
+`a.b.c`. Until now the repo kept no `mapping.txt`, making those stacks effectively
+untraceable.
+
+Every build now uploads `mapping.txt` (plus `configuration.txt`, `seeds.txt`,
+`usage.txt`) as a **private Actions artifact** named `mapping-<version>-<sha>` with
+90-day retention. Deliberately **not** attached to public Releases — anyone can
+download Release assets, but mapping files require repository access. BUILD.md's
+obfuscation note was updated in both languages accordingly.
+
+**中文**
+
+release 包开启 R8，线上崩溃堆栈里的类名是 `a.b.c` 这种乱码，
+此前仓库没有 `mapping.txt`，等于丧失还原能力。
+
+现在每次构建把 `mapping.txt`（连同 configuration / seeds / usage）上传为
+**私有 Actions artifact** `mapping-<版本>-<SHA>`，保留 90 天。刻意**不**放进
+公开 Releases——Release 资源任何人都能下载，而 mapping 文件需要仓库权限。
+BUILD.md 的混淆说明也已中英双语同步更新。
+
+---
 ## v1.19.59 · build137
 
 ### New: tap the value to type an exact number / 新增：点数值可手输

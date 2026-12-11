@@ -30,7 +30,7 @@ Grab the latest APK from the **[Releases page](https://github.com/dhy0302/AutoLy
 | --- | --- |
 | Requirements | Android 8.0 (API 26)+ |
 | Architecture | Universal single APK, no native libs, installs everywhere |
-| Size | ~2.8 MB release / ~13.9 MB debug |
+| Size | ~2.2 MB release / ~18.1 MB debug |
 
 On first install you will need to allow "install from unknown sources".
 The repo builds automatically with GitHub Actions: push code, get a signed
@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.59-build137` (version name +
+Every release has its own tag, formatted as `v1.19.60-build138` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.59-build137-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.60-build138-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
