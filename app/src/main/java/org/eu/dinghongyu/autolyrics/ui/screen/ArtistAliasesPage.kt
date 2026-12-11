@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,7 +72,7 @@ fun ArtistAliasesPage() {
     }
 
     Column {
-        GroupHeader("歌手别名")
+        GroupHeader(tr("歌手别名", "Artist aliases"))
         HintText(
             "同一个歌手在不同平台的名字不一样时，用播报的名字搜不到歌词。" +
                 "在这里补上 TA 在别的平台的叫法，取词时会多搜几遍。",
@@ -79,7 +80,7 @@ fun ArtistAliasesPage() {
 
         SettingCard {
             NavigationRow(
-                title = "添加别名",
+                title = tr("添加别名", "Add alias"),
                 subtitle = "播报名 → 该歌手的其他叫法",
                 icon = null,
                 onClick = { adding = true },
@@ -283,15 +284,15 @@ private fun AliasEditorDialog(
                     }
                 },
             ) {
-                Text("保存", fontWeight = FontWeight.Bold)
+                Text(tr("保存", "Save"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             Row {
                 if (onDelete != null) {
-                    TextButton(onClick = onDelete) { Text("删除") }
+                    TextButton(onClick = onDelete) { Text(tr("删除", "Delete")) }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
             }
         },
     )

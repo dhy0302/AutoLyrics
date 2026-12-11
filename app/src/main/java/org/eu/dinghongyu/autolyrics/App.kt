@@ -23,6 +23,7 @@ import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.LyricsForegroundService
 import org.eu.dinghongyu.autolyrics.media.MediaNotificationListener
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
+import org.eu.dinghongyu.autolyrics.util.CustomFont
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions
@@ -35,6 +36,10 @@ class App : Application() {
         // 顺序有讲究：设置 → 缓存目录 → 引擎（依赖前两者）
         SettingsStore.init(this)
         LyricRepository.init(this)
+        // v1.19.54：恢复用户的自定义字体。必须在 setContent 之前完成，
+        // 否则首帧会用系统字体渲染一次再跳变（闪一下字体）。
+        // 只读一个小文件，主线程开销可忽略。
+        CustomFont.restore(this)
         // v1.18.5：这两处从 `AppScope.main` 改为 `AppScope.io`。
         //
         // 关键在于「后台无可见窗口时主线程消息队列会被限制处理时机」。

@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.components
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -296,7 +297,7 @@ fun ColorWheel(
             // onCancel 仍照常调用：设置页传的是空函数（面板常驻，不该关），
             // 悬浮窗传的是关闭动作（那里「取消」还兼作收起面板）。
             Text(
-                "取消",
+                tr("取消", "Cancel"),
                 fontSize = 14.sp,
                 color = textDim,
                 modifier = Modifier.clickable {
@@ -306,7 +307,7 @@ fun ColorWheel(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                "确定",
+                tr("确定", "OK"),
                 fontSize = 14.sp,
                 // v1.18.9：原为 colorScheme.primary（悬浮窗里那是硬编码象牙白），
                 // 改用 textMain —— 与「取消」同一套色。

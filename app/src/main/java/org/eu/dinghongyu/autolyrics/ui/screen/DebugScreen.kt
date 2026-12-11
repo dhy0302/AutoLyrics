@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,7 +119,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text("歌名") },
+            label = { Text(tr("歌名", "Title")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -126,7 +127,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = artist,
             onValueChange = { artist = it },
-            label = { Text("歌手") },
+            label = { Text(tr("歌手", "Artist")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -219,7 +220,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (loading) "搜索中…" else "用「${LyricRepository.sourceName(sourceId)}」搜索",
+                text = if (loading) tr("搜索中…", "Searching…") else "用「${LyricRepository.sourceName(sourceId)}」搜索",
                 style = MaterialTheme.typography.labelLarge,
                 color = if (title.isNotBlank() && !loading) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -270,7 +271,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                 .padding(top = 4.dp, bottom = 4.dp),
         ) {
             Text(
-                "上次自动取词过程" + if (attemptsExpanded) "" else "（点开查看）",
+                tr("上次自动取词过程", "Last automatic fetch") + if (attemptsExpanded) "" else "（点开查看）",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             )

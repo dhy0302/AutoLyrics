@@ -8,6 +8,8 @@
 
 package org.eu.dinghongyu.autolyrics.data
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 /**
  * App 内界面风格，二选一。
  *
@@ -28,11 +30,31 @@ package org.eu.dinghongyu.autolyrics.data
  */
 enum class UiStyle(
     val id: String,
-    val label: String,
-    val description: String,
+    private val labelZh: String,
+    private val labelEn: String,
+    private val descZh: String,
+    private val descEn: String,
 ) {
-    M3E("m3e", "Material 3 Expressive", "官方 expressive 弹簧动效 + 20dp 大圆角卡片"),
-    MIUIX("miuix", "Miuix 风格", "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈"),
+    /**
+     * v1.19.54：label/description 用 getter 而非构造参数。
+     * 枚举项在类初始化时求值一次，若把 tr() 写进构造参数，
+     * 切换语言后这两项不会跟着变（详见 PlayerThemeMode 的同款说明）。
+     */
+    val label: String get() = tr(labelZh, labelEn)
+    val description: String get() = tr(descZh, descEn)
+
+    M3E(
+        "m3e",
+        "Material 3 Expressive", "Material 3 Expressive",
+        "官方 expressive 弹簧动效 + 20dp 大圆角卡片",
+        "Official expressive springs + 20dp rounded cards",
+    ),
+    MIUIX(
+        "miuix",
+        "Miuix 风格", "Miuix style",
+        "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈",
+        "MIUI/HyperOS cards and switches with springy press feedback",
+    ),
     ;
 
     companion object {

@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -56,8 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.eu.dinghongyu.autolyrics.R
+import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.util.AppVersion
+import org.eu.dinghongyu.autolyrics.util.CacheCleaner
+import org.eu.dinghongyu.autolyrics.util.CustomFont
 import org.eu.dinghongyu.autolyrics.util.UpdateResult
 import org.eu.dinghongyu.autolyrics.util.checkUpdate
 import org.eu.dinghongyu.autolyrics.util.localVersion
@@ -74,13 +80,13 @@ import org.eu.dinghongyu.autolyrics.util.localVersion
  * 全部复用现有组件，配色只取MaterialTheme.colorScheme，跟其他设置页天然一致。
  */
 
-/** QQ 群号。 */
-private const val QQ_GROUP = "925271317"
-
 /** 联系邮箱。 */
 private const val EMAIL = "dhy_0302@foxmail.com"
 
-/** 个人博客。单击用系统浏览器打开，长按复制。 */
+/**
+ * 作者博客。单击用系统浏览器打开，长按复制。
+ * v1.19.54：界面显示名从「个人博客」改为「作者博客」（用户指定）。
+ */
 private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 
 /**
@@ -101,7 +107,7 @@ private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 internal fun resolveAppVersionName(ctx: Context): String = try {
     @Suppress("DEPRECATION")
     val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-    val name = pi.versionName?.takeIf { it.isNotBlank() } ?: "未知"
+    val name = pi.versionName?.takeIf { it.isNotBlank() } ?: tr("未知", "Unknown")
     // longVersionCode 是 API 28+ 的字段；低版本回退到已废弃的 versionCode。
     val code = try {
         @Suppress("DEPRECATION")
@@ -112,7 +118,7 @@ internal fun resolveAppVersionName(ctx: Context): String = try {
     }
     if (code != null) "$name($code)" else name
 } catch (_: Throwable) {
-    "未知"
+    tr("未知", "Unknown")
 }
 
 @Composable
@@ -139,14 +145,14 @@ fun AboutPage() {
 
     Column {
         AboutHeader()
-        GroupHeader("应用")
+        GroupHeader(tr("应用", "App"))
         SettingCard {
             InfoRow(
-                "应用版本",
+                tr("应用版本", "App version"),
                 resolveAppVersionName(ctx),
                 trailing = {
                     Text(
-                        text = if (checking) "检测中…" else "检测更新",
+                        text = if (checking) tr("检测中…", "Checking…") else tr("检测更新", "Check for updates"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (checking) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -158,7 +164,7 @@ fun AboutPage() {
                             .clickable(enabled = !checking) {
                                 val local = localVersion(ctx)
                                 if (local == null) {
-                                    dialogResult = UpdateResult.Failed("检测失败，无法读取本机版本")
+                                    dialogResult = UpdateResult.Failed(tr("检测失败，无法读取本机版本", "Check failed: cannot read local version"))
                                     return@clickable
                                 }
                                 checking = true
@@ -181,36 +187,13 @@ fun AboutPage() {
             )
         }
 
-        GroupHeader("交流")
-        SettingCard {
-            // 博客是**链接**，不是可复制文本：单击要打开浏览器。
-            // 同时保留长按复制 —— 想粘到别处时不必先打开再复制地址栏。
-            LinkCopyRow(
-                icon = R.drawable.ic_about_blog,
-                title = "个人博客",
-                value = BLOG_URL,
-                onOpen = { openUrl(ctx, BLOG_URL) },
-                onLongCopy = {
-                    copyToClipboard(ctx, "Auto Lyrics 博客", BLOG_URL)
-                    Toast.makeText(ctx, "已复制博客地址", Toast.LENGTH_SHORT).show()
-                },
-            )
-            SettingDivider()
-            CopyableRow(
-                icon = R.drawable.ic_about_qq,
-                title = "QQ 群",
-                value = QQ_GROUP,
-                onCopy = {
-                    copyToClipboard(ctx, "Auto Lyrics", QQ_GROUP)
-                    Toast.makeText(ctx, "已复制QQ群号", Toast.LENGTH_SHORT).show()
-                },
-            )
-        }
+        // v1.19.54：「交流」分组整体删除（QQ 群 + 交流入口，用户指定），
+        // 「作者博客」移到「联系」分组、排在联系邮箱下方。
 
-        GroupHeader("法律")
+        GroupHeader(tr("法律", "Legal"))
         SettingCard {
             NavigationRow(
-                title = "开源许可",
+                title = tr("开源许可", "Open-source licenses"),
                 subtitle = "${ossLibs().size + ossReferences().size} 个开源项目",
                 icon = R.drawable.ic_about_license,
                 onClick = { showLicenses = true },
@@ -220,18 +203,37 @@ fun AboutPage() {
         // 邮箱单独起一个「联系」分组而不是塞进上面的「法律」——
         // 开源许可属于法律声明，联系邮箱属于联系方式，混在一张卡片里语义是错的。
         // 分组顺序放在「法律」之后，位置上正好落在开源许可的下方。
-        GroupHeader("联系")
+        GroupHeader(tr("联系", "Contact"))
         SettingCard {
             CopyableRow(
                 icon = R.drawable.ic_about_email,
-                title = "联系邮箱",
+                title = tr("联系邮箱", "Email"),
                 value = EMAIL,
                 onCopy = {
                     copyToClipboard(ctx, "Auto Lyrics 邮箱", EMAIL)
-                    Toast.makeText(ctx, "已复制邮箱地址", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, tr("已复制邮箱地址", "Email copied"), Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingDivider()
+            // 博客是**链接**，不是可复制文本：单击要打开浏览器。
+            // 同时保留长按复制 —— 想粘到别处时不必先打开再复制地址栏。
+            // v1.19.54：从「交流」移到邮箱下方，显示名「作者博客」。
+            LinkCopyRow(
+                icon = R.drawable.ic_about_blog,
+                title = tr("作者博客", "Author blog"),
+                value = BLOG_URL,
+                onOpen = { openUrl(ctx, BLOG_URL) },
+                onLongCopy = {
+                    copyToClipboard(ctx, "Auto Lyrics 博客", BLOG_URL)
+                    Toast.makeText(ctx, tr("已复制博客地址", "Blog URL copied"), Toast.LENGTH_SHORT).show()
                 },
             )
         }
+
+        // v1.19.54：原「取词引擎 → 维护」整组搬到这里（用户指定）。
+        // 理由：缓存与自定义字体都是「应用级资产管理」，语义上属于关于，
+        // 而不属于「取词精度/偏移」这种引擎参数。
+        MaintenanceSection()
 
         Spacer(Modifier.height(24.dp))
         AppFooter()
@@ -273,11 +275,11 @@ private fun UpdateResultDialog(
     onDismiss: () -> Unit,
 ) {
     val message = when (result) {
-        UpdateResult.UpToDate -> "你的已经是最新版本啦 (＾▽＾) "
+        UpdateResult.UpToDate -> tr("你的已经是最新版本啦 (＾▽＾) ", "You are on the latest version.")
         is UpdateResult.Newer ->
-            "检测到新版本，请前往下载更新(•﹏•)"
+            tr("检测到新版本，请前往下载更新(•﹏•)", "A new version is available. Please download it.")
         is UpdateResult.Ahead ->
-            "貌似你的Auto Lyrics版本已经领先官方发行版本了呢  ⊙ω⊙?"
+            tr("貌似你的Auto Lyrics版本已经领先官方发行版本了呢  ⊙ω⊙?", "Your build is ahead of the official release.")
         is UpdateResult.Failed -> result.reason
     }
     // 只有「有新版」才给下载入口：其余情况没什么可下载的，
@@ -288,7 +290,7 @@ private fun UpdateResultDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                "检测更新",
+                tr("检测更新", "Check for updates"),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -314,17 +316,17 @@ private fun UpdateResultDialog(
         },
         confirmButton = {
             if (showDownload) {
-                DialogButton("前往下载", primary = true, onClick = {
+                DialogButton(tr("前往下载", "Download"), primary = true, onClick = {
                     onOpenReleases()
                     onDismiss()
                 })
             } else {
-                DialogButton("知道了", primary = true, onClick = onDismiss)
+                DialogButton(tr("知道了", "Got it"), primary = true, onClick = onDismiss)
             }
         },
         dismissButton = {
             if (showDownload) {
-                DialogButton("取消", primary = false, onClick = onDismiss)
+                DialogButton(tr("取消", "Cancel"), primary = false, onClick = onDismiss)
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -481,7 +483,7 @@ private fun LinkCopyRow(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "打开",
+            text = tr("打开", "Open"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -543,7 +545,7 @@ private fun CopyableRow(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "复制",
+            text = tr("复制", "Copy"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -566,8 +568,8 @@ fun OssLicensesPage(onBack: () -> Unit) {
     val repoUrl = stringResource(R.string.repo_url)
 
     Column {
-        BackHeader("开源许可", onBack)
-        GroupHeader("本应用")
+        BackHeader(tr("开源许可", "Open-source licenses"), onBack)
+        GroupHeader(tr("本应用", "This app"))
         SettingCard {
             OssRow(
                 lib = OssLib(
@@ -581,7 +583,7 @@ fun OssLicensesPage(onBack: () -> Unit) {
                 onClick = { openUrl(ctx, repoUrl) },
             )
         }
-        GroupHeader("本应用使用了以下开源项目")
+        GroupHeader(tr("本应用使用了以下开源项目", "Open-source libraries used"))
         SettingCard {
             libs.forEachIndexed { index, lib ->
                 if (index > 0) SettingDivider()
@@ -598,7 +600,7 @@ fun OssLicensesPage(onBack: () -> Unit) {
         // 不用另一个 GroupHeader 之外的新组件，是因为它和上面那组结构
         // 完全一致，多包一层反而让两组的视觉层级产生无谓差异。
         val refs = ossReferences()
-        GroupHeader("歌词解析流程参考了以下开源项目")
+        GroupHeader(tr("歌词解析流程参考了以下开源项目", "Reference projects for lyric parsing"))
         SettingCard {
             refs.forEachIndexed { index, lib ->
                 if (index > 0) SettingDivider()
@@ -671,7 +673,7 @@ private fun BackHeader(title: String, onBack: () -> Unit) {
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_back),
-            contentDescription = "返回",
+            contentDescription = tr("返回", "Back"),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(22.dp),
         )
@@ -682,6 +684,73 @@ private fun BackHeader(title: String, onBack: () -> Unit) {
             color = MaterialTheme.colorScheme.primary,
         )
     }
+}
+
+/**
+ * v1.19.54：维护板块（原在「取词引擎」页，整组搬到这里）。
+ *
+ * 内容：
+ *  - 清理全部缓存（歌词 JSON + 封面 + Coil 临时文件），显示当前占用体积；
+ *  - 清除缓存并重新获取当前歌词（只绕过缓存，不清磁盘）；
+ *  - 删除自定义字体（仅当用户装过字体时出现，按钮里标注字体名）。
+ *
+ * 为什么搬到关于页：缓存和自定义字体都是「应用级资产」，不属于
+ * 「精度 / 偏移 / 缓存」这类引擎参数；用户找「清缓存」时也更可能去关于。
+ */
+@Composable
+private fun MaintenanceSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cacheBytes by remember { mutableStateOf(-1L) }
+    var clearing by remember { mutableStateOf(false) }
+    // 读取已安装的自定义字体名（null = 没装过，不显示删除入口）。
+    var fontName by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
+        fontName = withContext(Dispatchers.IO) { CustomFont.installedName(ctx) }
+    }
+
+    GroupHeader(tr("维护", "Maintenance"))
+    SettingCard {
+        // 真正的「清缓存」：歌词 JSON + 封面 + Coil 临时文件。
+        SecondaryButton(
+            if (clearing) tr("正在清理…", "Cleaning…")
+            else tr("清理全部缓存", "Clear all caches") + if (cacheBytes >= 0) "（${CacheCleaner.format(cacheBytes)}）" else "（计算中…）"
+        ) {
+            if (clearing) return@SecondaryButton
+            clearing = true
+            scope.launch {
+                val freed = withContext(Dispatchers.IO) { CacheCleaner.clear(ctx) }
+                cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
+                clearing = false
+                Toast.makeText(ctx, "已清理 ${CacheCleaner.format(freed)}", Toast.LENGTH_SHORT).show()
+                LyricEngine.refresh(force = true)
+            }
+        }
+        SettingDivider()
+        // 只重新联网取当前这首，不动其他缓存。
+        SecondaryButton(tr("清除缓存并重新获取当前歌词", "Clear cache and refetch current lyrics")) {
+            LyricEngine.refresh(force = true)
+        }
+        // v1.19.54：删除自定义字体（标注字体名）。只删除 App 私有目录里
+        // 复制进来的那一份，用户自己的字体文件不受影响。
+        fontName?.let { name ->
+            SettingDivider()
+            SecondaryButton("删除自定义字体（$name）") {
+                scope.launch {
+                    withContext(Dispatchers.IO) { CustomFont.remove(ctx) }
+                    fontName = null
+                    Toast.makeText(ctx, tr("已删除字体，界面已恢复默认字体", "Font deleted; reverted to the default font"), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    HintText(
+        "「清理全部缓存」会删除歌词与封面缓存，不影响设置；" +
+            "「重新获取当前歌词」只绕过缓存重取这一首。" +
+            (if (fontName != null) tr("删除字体后界面立即恢复默认字体，原字体文件不受影响。", "Deleting the font restores the default immediately; your original font file is untouched.") else "")
+    )
 }
 
 /** 页脚：版权 + 再次点明开源。 */
@@ -700,7 +769,7 @@ private fun AppFooter() {
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "基于 GNU GPL v3 开源",
+            text = tr("基于 GNU GPL v3 开源", "Open source under GNU GPL v3"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
         )
@@ -720,7 +789,7 @@ private fun openUrl(ctx: Context, url: String) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(ctx, "没有可用的浏览器", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, tr("没有可用的浏览器", "No browser available"), Toast.LENGTH_SHORT).show()
     }
 }
 

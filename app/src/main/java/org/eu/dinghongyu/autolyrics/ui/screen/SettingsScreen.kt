@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import android.content.Context
 
@@ -50,52 +51,80 @@ import android.content.Context
  * （[SettingsSubPageContent]）。这样一级页永远是 6 行左右，不会因为
  * 设置项继续增加而变得冗长。
  */
-enum class SettingsPage(val title: String, val summary: String, @DrawableRes val icon: Int) {
+enum class SettingsPage(
+    private val titleZh: String,
+    private val summaryZh: String,
+    @DrawableRes val icon: Int,
+    private val titleEn: String = titleZh,
+    private val summaryEn: String = summaryZh,
+) {
+     * v1.19.54：title/summary 用 getter 而非构造参数——枚举项在类初始化时
+     * 求值一次，写成 tr() 构造参数会导致切语言后这一页的标题不跟着变。
+     */
+    val title: String get() = tr(titleZh, titleEn)
+    val summary: String get() = tr(summaryZh, summaryEn)
+
     /**
      * v1.19.52：外观——收纳所有「长什么样」的设置：界面风格 / 强调色（Monet）/
      * 预测性返回 / 显示方式，以及歌词页与桌面悬浮窗的导航入口。
      * 原「显示方式」页（只有悬浮窗总开关一项）已整体并入。
      */
     APPEARANCE(
-        "外观",
-        "风格、强调色、显示方式",
-        R.drawable.ic_cat_display,
+        titleZh = "外观",
+        summaryZh = "风格、强调色、显示方式",
+        icon = R.drawable.ic_cat_display,
+        titleEn = "Appearance",
+        summaryEn = "Style, accent, display",
     ),
     LYRIC_PAGE(
-        "歌词页",
-        "颜色、字号、逐字、背景",
-        R.drawable.ic_cat_lyric,
+        titleZh = "歌词页",
+        summaryZh = "颜色、字号、逐字、背景",
+        icon = R.drawable.ic_cat_lyric,
+        titleEn = "Lyrics page",
+        summaryEn = "Color, size, word-by-word, background",
     ),
     OVERLAY(
-        "桌面悬浮窗",
-        "字号、行数、颜色、行为",
-        R.drawable.ic_cat_overlay,
+        titleZh = "桌面悬浮窗",
+        summaryZh = "字号、行数、颜色、行为",
+        icon = R.drawable.ic_cat_overlay,
+        titleEn = "Desktop overlay",
+        summaryEn = "Size, lines, color, behavior",
     ),
     SOURCES(
-        "歌词源",
-        "启用顺序与回退",
-        R.drawable.ic_cat_source,
+        titleZh = "歌词源",
+        summaryZh = "启用顺序与回退",
+        icon = R.drawable.ic_cat_source,
+        titleEn = "Lyric sources",
+        summaryEn = "Priority and fallback",
     ),
     APPS(
-        "监听范围",
-        "不监听的应用",
-        R.drawable.ic_cat_apps,
+        titleZh = "监听范围",
+        summaryZh = "不监听的应用",
+        icon = R.drawable.ic_cat_apps,
+        titleEn = "App scope",
+        summaryEn = "Apps excluded",
     ),
     /** v1.15.0：歌手别名管理（用户可自填，弥补各平台歌手名写法不一） */
     ALIASES(
-        "歌手别名",
-        "各平台歌手名写法不一",
-        R.drawable.ic_cat_apps,
+        titleZh = "歌手别名",
+        summaryZh = "各平台歌手名写法不一",
+        icon = R.drawable.ic_cat_apps,
+        titleEn = "Artist aliases",
+        summaryEn = "Names differ across platforms",
     ),
     ENGINE(
-        "取词引擎",
-        "精度、偏移、缓存",
-        R.drawable.ic_cat_engine,
+        titleZh = "取词引擎",
+        summaryZh = "精度、偏移、缓存",
+        icon = R.drawable.ic_cat_engine,
+        titleEn = "Lyric engine",
+        summaryEn = "Precision, offset, cache",
     ),
     ABOUT(
-        "关于",
-        "版本、仓库、许可",
-        R.drawable.ic_cat_about,
+        titleZh = "关于",
+        summaryZh = "版本、仓库、许可",
+        icon = R.drawable.ic_cat_about,
+        titleEn = "About",
+        summaryEn = "Version, repo, licenses",
     ),
 }
 
@@ -128,7 +157,7 @@ fun SettingsScreen(
                     .padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
             ) {
                 Text(
-                    text = "设置",
+                    text = tr("设置", "Settings"),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -215,14 +244,14 @@ private fun summaryOf(
 
     SettingsPage.LYRIC_PAGE -> buildList {
         add("${s.inAppFontSizeSp.toInt()}sp")
-        if (s.inAppMinimal) add("精简模式")
-        if (s.wordByWordEnabled) add("逐字")
+        if (s.inAppMinimal) add(tr("精简模式", "Minimal mode"))
+        if (s.wordByWordEnabled) add(tr("逐字", "Word"))
         if (s.showTranslation) add("译文")
     }.joinToString(" · ")
 
     SettingsPage.OVERLAY -> buildList {
         add("${s.fontSizeSp.toInt()}sp")
-        add(if (s.overlayLineMode == "current_next") "含下一句" else "仅当前句")
+        add(if (s.overlayLineMode == "current_next") "含下一句" else tr("仅当前句", "Current line only"))
         if (s.overlayLocked) add("已锁定")
     }.joinToString(" · ")
 
@@ -233,7 +262,7 @@ private fun summaryOf(
         if (names.isEmpty()) "全部已禁用" else names.joinToString(" → ")
     }
 
-    SettingsPage.APPS -> if (s.blockedPackages.isEmpty()) "全部监听" else "${s.blockedPackages.size} 个已屏蔽"
+    SettingsPage.APPS -> if (s.blockedPackages.isEmpty()) tr("全部监听", "All apps") else "${s.blockedPackages.size} 个已屏蔽"
 
     SettingsPage.ALIASES -> if (s.artistAliases.isEmpty()) "未添加" else "${s.artistAliases.size} 个歌手"
 

@@ -14,6 +14,7 @@
 package org.eu.dinghongyu.autolyrics.util
 
 import android.content.Context
+import org.eu.dinghongyu.autolyrics.data.AppLanguage
 import org.eu.dinghongyu.autolyrics.data.PlayerThemeMode
 import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import org.eu.dinghongyu.autolyrics.data.UiStyle
@@ -279,6 +280,21 @@ data class Settings(
      * 居中会让它看起来像弹窗而不是字幕条，故不变。
      */
     val lyricCentered: Boolean = false,
+
+    /**
+     * v1.19.54：夜间模式跟随系统。`true`（默认）= 由系统深色开关决定明暗，
+     * 手动切白天/夜间时自动置 false；`false` = 用手动值 [darkMode]。
+     *
+     * 注意 [darkMode] 仍保留为「手动模式下用户选的值」——两者不能合并成一个
+     * 三态字段，因为 SettingsStore 里大量代码在用 darkMode 的布尔语义
+     * （主题、状态栏图标、miuix 配色），改动面太大且易错。
+     */
+    val darkModeFollowSystem: Boolean = true,
+
+    /**
+     * v1.19.54：App 显示语言。默认跟随系统（系统是中文显示中文，其余英文）。
+     */
+    val language: AppLanguage = AppLanguage.AUTO,
 
     /**
      * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
@@ -578,6 +594,8 @@ object SettingsStore {
                 accentColor = jo.optInt("accentColor", 0),
                 oledBlack = jo.optBoolean("oledBlack", false),
                 lyricCentered = jo.optBoolean("lyricCentered", false),
+                darkModeFollowSystem = jo.optBoolean("darkFollowSystem", true),
+                language = AppLanguage.fromId(jo.optString("language")),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -638,6 +656,8 @@ object SettingsStore {
         jo.put("accentColor", s.accentColor)
         jo.put("oledBlack", s.oledBlack)
         jo.put("lyricCentered", s.lyricCentered)
+        jo.put("darkFollowSystem", s.darkModeFollowSystem)
+        jo.put("language", s.language.id)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

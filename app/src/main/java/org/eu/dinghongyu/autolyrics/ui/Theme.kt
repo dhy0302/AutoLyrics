@@ -15,6 +15,7 @@ package org.eu.dinghongyu.autolyrics.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -22,6 +23,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -37,6 +39,7 @@ import com.moriafly.salt.ui.lightSaltColors
 import com.moriafly.salt.ui.saltConfigs
 import com.moriafly.salt.ui.saltDimens
 import com.moriafly.salt.ui.saltTextStyles
+import org.eu.dinghongyu.autolyrics.util.CustomFont
 
 /* ------------------------------------------------------------------ *
  *  v1.9.0 主题重做：接入 SaltUI（椒盐音乐的组件库）
@@ -211,33 +214,41 @@ private val DayColors = lightColorScheme(
 )
 
 /**
- * 中文字重习惯：正文用 Regular 偏细，标题一律 SemiBold/Bold，
- * 不用 Light——思源黑体的 Light 在深底上笔画会发虚。
+ * v1.19.54：Typography 工厂 —— 接受字体家族参数。
+ *
+ * 之前是 `private val AutoLyricsTypography = Typography(...)`，字体写死
+ * `FontFamily.Default`。用户装了自定义字体后需要**整棵树的文字**都换掉
+ * （包括歌词、悬浮窗、对话框、Toast 之外的每一处），所以改成函数：
+ * 传入 CustomFont.family（null 时用 FontFamily.Default）。
+ *
+ * 为什么不逐个组件传 FontFamily：项目里有上百个 Text，逐个改既不现实
+ * 也容易漏；Typography 是所有 Text 的默认字体来源，改这一处即全覆盖。
  */
-private val AutoLyricsTypography = Typography(
+@Composable
+private fun autoLyricsTypography(fontFamily: FontFamily): Typography = Typography(
     titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
@@ -248,35 +259,35 @@ private val AutoLyricsTypography = Typography(
         ),
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 19.sp,
         letterSpacing = 0.2.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 14.sp,
@@ -386,9 +397,25 @@ fun AutoLyricsTheme(
         }
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = AutoLyricsTypography,
+            // v1.19.54：自定义字体接管全 App 文字。CustomFont.family 是
+            // Compose 状态，装/删字体会自动触发整树重组换字体。
+            typography = autoLyricsTypography(CustomFont.family ?: FontFamily.Default),
             shapes = AutoLyricsShapes,
-            content = content,
-        )
+        ) {
+            // v1.19.54：**双保险接管字体**。
+            //
+            // Typography 只覆盖「用 MaterialTheme.typography.* 样式」的 Text；
+            // 而本项目大量 Text 是直接写 `fontSize = 21.sp` 的（歌词页、悬浮窗、
+            // 调试页），那类 Text 不读 Typography，字体仍会是系统默认。
+            // LocalTextStyle 是 Text 的**默认 TextStyle**，未显式指定 fontFamily
+            // 的 Text 全部继承它 —— 在这里覆盖一次，两类 Text 都吃到自定义字体。
+            CompositionLocalProvider(
+                LocalTextStyle provides LocalTextStyle.current.copy(
+                    fontFamily = CustomFont.family ?: FontFamily.Default,
+                ),
+            ) {
+                content()
+            }
+        }
     }
 }

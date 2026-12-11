@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.notify
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -188,7 +189,7 @@ object NotifyLyrics {
             runCatching {
                 mgr?.notify(
                     NOTIFICATION_ID,
-                    baseBuilder(ctx, "AutoLyrics 运行中")
+                    baseBuilder(ctx, tr("AutoLyrics 运行中", "AutoLyrics running"))
                         .setOngoing(true)
                         .setCategory(Notification.CATEGORY_SERVICE)
                         .build(),
@@ -223,7 +224,7 @@ object NotifyLyrics {
         locked: Boolean,
     ) {
         val context = appContext ?: return
-        val title = track?.let { "${it.title} - ${it.artist}" } ?: "AutoLyrics 运行中"
+        val title = track?.let { "${it.title} - ${it.artist}" } ?: tr("AutoLyrics 运行中", "AutoLyrics running")
 
         // v1.18.7：去重键只剩「标题 + 悬浮窗开关」。
         // v1.19.46：锁定状态回归通知栏（第二个按钮），文案随它翻转 → 加入去重键。
@@ -303,7 +304,7 @@ object NotifyLyrics {
         builder.addAction(
             Notification.Action.Builder(
                 null,
-                if (overlayOn) "关闭桌面歌词" else "开启桌面歌词",
+                if (overlayOn) tr("关闭桌面歌词", "Disable overlay") else tr("开启桌面歌词", "Enable overlay"),
                 broadcast(context, if (overlayOn) 1001 else 1002, OverlayActionReceiver.ACTION_TOGGLE_OVERLAY),
             ).build(),
         )
@@ -313,7 +314,7 @@ object NotifyLyrics {
         builder.addAction(
             Notification.Action.Builder(
                 null,
-                if (locked) "解锁桌面歌词" else "锁定桌面歌词",
+                if (locked) tr("解锁桌面歌词", "Unlock overlay") else tr("锁定桌面歌词", "Lock overlay"),
                 broadcast(context, if (locked) 1006 else 1005, OverlayActionReceiver.ACTION_TOGGLE_LOCK),
             ).build(),
         )
@@ -342,11 +343,11 @@ object NotifyLyrics {
     private fun createChannel() {
         val nm = manager ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(CHANNEL_ID, "播放信息", NotificationManager.IMPORTANCE_LOW).apply {
+        val channel = NotificationChannel(CHANNEL_ID, tr("播放信息", "Now playing"), NotificationManager.IMPORTANCE_LOW).apply {
             // v1.18.7：通知不再显示歌词，只报当前播的是什么歌。
             // 文案必须跟着改，否则系统设置里会看到
             // 一个叫「播放信息」却写着「实时显示当前播放的歌词」的渠道。
-            description = "显示当前正在播放的歌曲，并提供桌面歌词开关"
+            description = tr("显示当前正在播放的歌曲，并提供桌面歌词开关", "Shows the current track and provides the overlay toggle")
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }

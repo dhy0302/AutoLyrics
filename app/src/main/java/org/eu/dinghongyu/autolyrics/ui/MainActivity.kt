@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.R
 import android.Manifest
 import android.content.Intent
@@ -38,10 +39,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
+import org.eu.dinghongyu.autolyrics.data.AppLanguage
 import org.eu.dinghongyu.autolyrics.data.UiStyle
+import org.eu.dinghongyu.autolyrics.i18n.I18n
+import org.eu.dinghongyu.autolyrics.i18n.LocalLanguageTick
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,10 +126,28 @@ class MainActivity : ComponentActivity() {
             // 所有页面都只读 MaterialTheme.colorScheme，所以自动全覆盖。
             val settings by SettingsStore.settings.collectAsState()
 
+            // v1.19.54：语言。写进 I18n 的全局状态（tr() 在非 Composable
+            // 上下文也要读），再用 LocalLanguageTick 作为重组触发器。
+            // 三者顺序不能反：先定语言，才能求下面的「有效明暗」等文案相关量。
+            val systemDark = isSystemInDarkTheme()
+            val english = when (settings.language) {
+                AppLanguage.ZH -> false
+                AppLanguage.EN -> true
+                AppLanguage.AUTO -> !I18n.systemIsChinese()
+            }
+            // 组合期同步写（不是副作用）：tr() 可能在本帧更早的地方被求值，
+            // 用 SideEffect 会慢一帧，首帧可能闪一下中文。
+            I18n.english = english
+
+            // v1.19.54：夜间模式跟随系统。darkMode 仍是「手动值」，
+            // 跟随系统时用系统深色开关覆盖它——下游所有代码继续读同一个布尔，
+            // 不必改动（主题、状态栏、miuix 配色全部自动跟随）。
+            val effectiveDark = if (settings.darkModeFollowSystem) systemDark else settings.darkMode
+
             // 系统栏图标要随主题反色：夜间是浅图标压在深底上，白天是深图标压在米白底上。
             // enableEdgeToEdge 可以重复调用，用 LaunchedEffect 跟随设置变化即可。
-            LaunchedEffect(settings.darkMode) {
-                val style = if (settings.darkMode) {
+            LaunchedEffect(effectiveDark) {
+                val style = if (effectiveDark) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -133,16 +156,23 @@ class MainActivity : ComponentActivity() {
             }
 
             AutoLyricsTheme(
-                dark = settings.darkMode,
+                dark = effectiveDark,
                 dynamic = settings.dynamicColor,
                 accent = settings.accentColor,
                 oled = settings.oledBlack,
             ) {
                 // v1.19.48：界面风格贯穿全树。组件深处直接读 LocalUiStyle，
                 // 不必层层传参；风格切换即改设置，下一帧整树重组生效。
+                // v1.19.54：LocalLanguageTick 顺带提供——语言一换，整树重组，
+                // 所有 tr() 重新求值。
                 CompositionLocalProvider(
-                    LocalUiStyle provides settings.uiStyle
+                    LocalUiStyle provides settings.uiStyle,
+                    LocalLanguageTick provides I18n.tick,
                 ) {
+                    // 跟随系统模式下系统主题一变就要重组（effectiveDark 变化
+                    // 已通过 settings 的重组覆盖；这里显式读一次 systemDark
+                    // 保证配置变更时本作用域一定重算）。
+                    @Suppress("UNUSED_EXPRESSION") systemDark
                     MainScaffold(
                         gotoLyricsTick = gotoLyricsTick,
                         permTick = permTick,
@@ -252,12 +282,24 @@ private class NavState {
     /** 设置二级页；非空时覆盖在设置一级页之上。 */
     var subPage by mutableStateOf<SettingsPage?>(null)
 
+    /**
+     * v1.19.54：二级页的**来源页**——返回时回到这里，而不是无脑回设置一级页。
+     *
+     * 用户报的场景：设置 → 外观 → 歌词页，按返回应该回到「外观」，
+     * 旧实现直接 `subPage = null` 就跳回了设置一级页，层级被跳过一层。
+     *
+     * null 表示来源就是设置一级页（一级目录点进来的），此时返回即回一级页。
+     * 只有「外观 → 歌词页 / 桌面悬浮窗」这条链会填非 null。
+     */
+    var subPageOrigin by mutableStateOf<SettingsPage?>(null)
+
     /** 是否有任何覆盖层（决定返回键是否拦截）。 */
     val hasOverlay: Boolean get() = subPage != null || overlay != null
 
     fun openSettingsDirectory() {
         overlay = Overlay.SETTINGS
         subPage = null
+        subPageOrigin = null
     }
 
     /**
@@ -265,21 +307,38 @@ private class NavState {
      *
      * v1.12.9 之前，歌词页右上角还有一个直达「歌词页」设置的角标也走这里；
      * 那个角标已移除（与右下角「设置」入口功能重复），现在只剩设置一级页在用。
+     *
+     * v1.19.54：新增 [from] —— 从「外观」页点进歌词页/悬浮窗时传
+     * [SettingsPage.APPEARANCE]，返回时回到外观页而不是一级页。
      */
-    fun openSettings(page: SettingsPage) {
+    fun openSettings(page: SettingsPage, from: SettingsPage? = subPage) {
         overlay = Overlay.SETTINGS
         subPage = page
+        subPageOrigin = from
     }
 
     fun openSources() {
         overlay = Overlay.SOURCES
         subPage = null
+        subPageOrigin = null
     }
 
-    /** 层级返回：设置二级页 → 设置一级页 → 歌词页 → 交给系统退出。 */
+    /**
+     * 层级返回：二级页 → 其来源页（无来源则一级页）→ 一级页 → 歌词页 → 交给系统。
+     *
+     * v1.19.54：返回二级页时先看 [subPageOrigin]，「从哪来的回哪去」。
+     */
     fun back(): Boolean {
-        if (subPage != null) {
-            subPage = null
+        val sub = subPage
+        if (sub != null) {
+            val origin = subPageOrigin
+            if (origin != null && origin != sub) {
+                subPage = origin
+                subPageOrigin = null
+            } else {
+                subPage = null
+                subPageOrigin = null
+            }
             return true
         }
         if (overlay != null) {
@@ -525,8 +584,10 @@ private fun MainScaffold(
                             page = t.page,
                             permTick = permTick,
                             modifier = pad,
-                            // v1.19.52：外观页内导航到歌词页/悬浮窗需要一级页同款跳转
-                            onOpenPage = { nav.openSettings(it) },
+                            // v1.19.54：外观页内导航到歌词页/悬浮窗需要一级页同款跳转。
+                            // 这里显式传 from = APPEARANCE：返回时回到外观页而不是一级页
+                            // （用户报的「从外观进歌词页，返回却跳到设置首页」就是缺这个）。
+                            onOpenPage = { nav.openSettings(it, from = SettingsPage.APPEARANCE) },
                         )
                     }
                 }
@@ -650,7 +711,7 @@ private fun SourcesShell(onBack: () -> Unit) {
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
                 .statusBarsPadding()
         ) {
-            SettingsSubBar(title = "歌词源", onBack = onBack)
+            SettingsSubBar(title = tr("歌词源", "Lyric sources"), onBack = onBack)
             DebugScreen(Modifier.weight(1f))
         }
 
@@ -673,7 +734,7 @@ private fun SourcesShell(onBack: () -> Unit) {
                         .background(MiuixTheme.colorScheme.background)
                         .statusBarsPadding()
                 ) {
-                    SettingsSubBar(title = "歌词源", onBack = onBack)
+                    SettingsSubBar(title = tr("歌词源", "Lyric sources"), onBack = onBack)
                     DebugScreen(Modifier.weight(1f))
                 }
             }
@@ -705,7 +766,7 @@ private fun SettingsSubBar(title: String, onBack: () -> Unit) {
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_back),
-                contentDescription = "返回",
+                contentDescription = tr("返回", "Back"),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )

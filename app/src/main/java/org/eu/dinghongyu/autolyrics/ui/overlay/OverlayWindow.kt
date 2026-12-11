@@ -19,6 +19,8 @@ import android.graphics.Point
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -27,6 +29,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import org.eu.dinghongyu.autolyrics.util.CustomFont
 
 /**
  * 悬浮窗用的极简生命周期宿主。
@@ -100,7 +103,16 @@ class OverlayWindow(private val context: Context) {
         composeView.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
         lifecycleOwner.onCreate()
         composeView.setContent {
-            OverlayContent(onDrag = ::moveBy)
+            // v1.19.54：悬浮窗不在 AutoLyricsTheme 之内（它是独立 Window），
+            // 所以要在这里单独把自定义字体注入 LocalTextStyle ——
+            // 否则用户选了字体，App 内换了、悬浮窗却还是系统字体。
+            CompositionLocalProvider(
+                LocalTextStyle provides LocalTextStyle.current.copy(
+                    fontFamily = CustomFont.family ?: androidx.compose.ui.text.font.FontFamily.Default,
+                ),
+            ) {
+                OverlayContent(onDrag = ::moveBy)
+            }
         }
 
         view = composeView

@@ -1,3 +1,4 @@
+import org.eu.dinghongyu.autolyrics.i18n.tr
 /*
  * AutoLyrics — 安卓自动歌词
  * Copyright (C) 2026 丁宏宇
@@ -25,9 +26,9 @@ package org.eu.dinghongyu.autolyrics.data
  * `androidx.media3.qj3`（主题预设表）：
  *
  * ```
- * PlayerTheme("✨深色流光✨…", resId, -1,
+ * PlayerTheme(tr("✨深色流光✨…", "Dark flowing…"), resId, -1,
  *             [#52000000, #1A000000])            // 主色 -1 = 白
- * PlayerTheme("🍉浅色流光（2021 💕 夏日留念）", resId, rgb(40,40,40),
+ * PlayerTheme(tr("🍉浅色流光（2021 💕 夏日留念）", "Light flowing"), resId, rgb(40,40,40),
  *             [#95FFFFFF, #2AFFFFFF])            // 主色 0xFF282828
  * ```
  *
@@ -89,8 +90,8 @@ enum class PlayerTheme(
 ) {
     /** 深色流光：压黑 + 白字基准（Salt 默认主题）。 */
     DARK(
-        label = "深色流光",
-        desc = "封面被压暗，歌词按背景取白色系",
+        label = tr("深色流光", "Dark flowing"),
+        desc = tr("封面被压暗，歌词按背景取白色系", "Cover darkened; light lyrics solved from the background"),
         lyricColor = 0xFFFFFFFF.toInt(),
         overlayColors = listOf(0x52000000.toInt(), 0x1A000000.toInt()),
         overlayStrength = 0.30f,
@@ -98,8 +99,8 @@ enum class PlayerTheme(
 
     /** 浅色流光：提白 + 深灰字基准（Salt「2021 夏日留念」主题）。 */
     LIGHT(
-        label = "浅色流光",
-        desc = "封面被提亮成亮底，歌词按背景取深色系",
+        label = tr("浅色流光", "Light flowing"),
+        desc = tr("封面被提亮成亮底，歌词按背景取深色系", "Cover brightened; dark lyrics solved from the background"),
         lyricColor = 0xFF282828.toInt(),
         overlayColors = listOf(0x95FFFFFF.toInt(), 0x2AFFFFFF.toInt()),
         overlayStrength = 0.30f,
@@ -115,25 +116,39 @@ enum class PlayerTheme(
  * 默认跟随全局白天/夜间（设置页右上角那个太阳/月亮），用户可手动覆盖。
  */
 enum class PlayerThemeMode(
-    val label: String,
-    val desc: String,
+    /**
+     * v1.19.54：label/desc 改成 **getter** 而不是构造参数。
+     *
+     * 原因：枚举项在**类初始化时求值一次**。若写成构造参数
+     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global"))`，
+     * tr() 只在进程启动那一刻执行一次，之后切换语言永远读的是旧值——
+     * 界面其它文字都换了，这三项还停在启动时的语言。
+     * 改成每次读取都调用 tr()，切换语言后自然跟着变。
+     */
+    private val labelZh: String,
+    private val descZh: String,
+    private val labelEn: String,
+    private val descEn: String,
 ) {
+    val label: String get() = tr(labelZh, labelEn)
+    val desc: String get() = tr(descZh, descEn)
+
     /** 跟随全局：白天→浅色流光，夜间→深色流光。 */
     FOLLOW_GLOBAL(
-        label = "跟随全局",
-        desc = "白天模式用浅色流光，夜间模式用深色流光",
+        "跟随全局", "白天模式用浅色流光，夜间模式用深色流光",
+        "Follow global", "Light flowing in day mode, dark flowing at night",
     ),
 
     /** 强制深色流光。 */
     DARK(
-        label = "深色流光",
-        desc = "始终压暗封面，用浅色歌词",
+        "深色流光", "始终压暗封面，用浅色歌词",
+        "Dark flowing", "Always darken the cover and use light lyrics",
     ),
 
     /** 强制浅色流光。 */
     LIGHT(
-        label = "浅色流光",
-        desc = "始终提亮封面，用深色歌词",
+        "浅色流光", "始终提亮封面，用深色歌词",
+        "Light flowing", "Always brighten the cover and use dark lyrics",
     );
 
     /** 按全局深浅求出实际生效的主题。 */
