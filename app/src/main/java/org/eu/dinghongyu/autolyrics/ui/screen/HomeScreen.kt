@@ -141,7 +141,7 @@ private const val LINE_PADDING_TOTAL_DP = 20f
  * ## 为什么从 1/2 改成 7/16
  *
  * 原来对齐的是屏幕正中（1/2）。实测偏下：屏幕上方要放状态栏、
- * 歌曲信息、以及tr("上一句", "Previous line")的回顾区，下方只有tr("下一句", "Next line")，
+ * 歌曲信息、以及tr("上一句", "Previous line", "上一句")的回顾区，下方只有tr("下一句", "Next line", "下一句")，
  * 视觉重量天然偏上，正中反而显得高亮行被压在下半屏。
  *
  * 上移到 7/16 后，上方留 7 份、下方留 9 份 —— 上方的歌曲信息占掉一块，
@@ -479,7 +479,7 @@ fun HomeScreen(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = state.track?.title ?: tr("未在播放", "Not playing"),
+                        text = state.track?.title ?: tr("未在播放", "Not playing", "未在播放"),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = lyricColor,
@@ -501,7 +501,7 @@ fun HomeScreen(
                     )
                     val sourceCaption = state.fromSourceId?.let {
                         LyricRepository.sourceName(it) +
-                            if (state.lyric?.wordLevel == true) tr(" · 逐字", " · word") else tr(" · 整行", " · line")
+                            if (state.lyric?.wordLevel == true) tr(" · 逐字", " · word", " · 逐字") else tr(" · 整行", " · line", " · 整行")
                     }
                     if (sourceCaption != null) {
                         Text(
@@ -658,7 +658,7 @@ fun HomeScreen(
      * 的独立定位，是重叠的直接来源，已删除。
      *
      * 保留这条注释是因为它记录了「为什么它们在歌词页内部而不是全局浮层」：
-     * 精简模式下连它们一起隐藏，这样tr("极简", "Minimal")才是真的极简。
+     * 精简模式下连它们一起隐藏，这样tr("极简", "Minimal", "極簡")才是真的极简。
      */
 }
 }
@@ -691,14 +691,14 @@ lyricColor: Color,
     ) {
     CornerIcon(
         icon = R.drawable.ic_corner_sources,
-        description = tr("歌词源", "Lyric sources"),
+        description = tr("歌词源", "Lyric sources", "歌詞來源"),
         tint = lyricColor,
             glassColor = glassColor,
         onClick = onOpenSources,
     )
     CornerIcon(
         icon = R.drawable.ic_corner_settings,
-        description = tr("设置", "Settings"),
+        description = tr("设置", "Settings", "設定"),
         tint = lyricColor,
             glassColor = glassColor,
         onClick = onOpenSettings,
@@ -1340,11 +1340,11 @@ color: Color,
 modifier: Modifier = Modifier,
 ) {
 val text = when {
-    !listenerOk -> tr("先授予「通知读取」权限，才能抓取播放信息", "Grant notification access first to read playback info")
-    status == LyricEngine.Status.LOADING -> tr("正在获取歌词…", "Fetching lyrics…")
-    status == LyricEngine.Status.NOT_FOUND -> tr("没找到歌词，去「歌词源」页可手动排查", "No lyrics found; check the Lyric sources page")
-    status == LyricEngine.Status.ERROR -> tr("取词出错，去「歌词源」页看回退日志", "Fetch failed; see the fallback log on the Lyric sources page")
-    instrumental -> tr("纯音乐，请欣赏", "Instrumental")
+    !listenerOk -> tr("先授予「通知读取」权限，才能抓取播放信息", "Grant notification access first to read playback info", "先授予「通知讀取」權限，才能抓取播放資訊")
+    status == LyricEngine.Status.LOADING -> tr("正在获取歌词…", "Fetching lyrics…", "正在取得歌詞…")
+    status == LyricEngine.Status.NOT_FOUND -> tr("没找到歌词，去「歌词源」页可手动排查", "No lyrics found; check the Lyric sources page", "找不到歌詞，可至「歌詞來源」頁手動排查")
+    status == LyricEngine.Status.ERROR -> tr("取词出错，去「歌词源」页看回退日志", "Fetch failed; see the fallback log on the Lyric sources page", "取詞失敗，可至「歌詞來源」頁查看回退紀錄")
+    instrumental -> tr("纯音乐，请欣赏", "Instrumental", "純音樂，請欣賞")
     !plainText.isNullOrBlank() -> plainText
     else -> "打开播放器放一首歌试试"
 }

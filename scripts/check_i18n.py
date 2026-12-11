@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""审计「界面可见文案是否全部接入 tr()」。
+"""审计「界面可见文案是否三语齐全」（简体 / English / 繁体中文）。
 
-用途：切到英文后必须没有任何中文残留。人工肉眼检查 20 多个文件不可靠，
+用途：切成英文或繁体后必须没有任何简体残留。人工肉眼检查 20 多个文件不可靠，
 所以用脚本把「含中文的字符串字面量」全部找出来，逐条判断：
 
   - 已包在 tr("中文", "English") 里 → OK
@@ -27,9 +27,15 @@ SRC = os.path.join(ROOT, 'app', 'src', 'main', 'java')
 ALLOW_FILES = {
     'i18n/I18n.kt',            # tr() 本身的实现与示例
     'data/AppLanguage.kt',     # 语言名字面量（"简体中文" 就是要在英文界面显示的名字）
+    'data/Model.kt',           # "通知兜底" 是内部来源标记，不是界面文案
+    'data/PlayerTheme.kt',     # 构造参数是 labelZh/labelEn，getter 里才走 tr()
+    'data/UiStyle.kt',         # 同上
     'lyric/parser/LyricParser.kt',   # 「纯音乐」是识别标记，不是界面文案
-    'util/TextMatch.kt',       # 同上，正则里的中文是匹配用
+    'lyric/ArtistAliases.kt',  # 内置歌手别名表是数据，不是界面文案
+    'util/TextMatch.kt',       # 正则里的中文是匹配用
     'util/ChineseConverter.kt',
+    'ui/screen/OssLicenses.kt',      # OSS_LIBS 的 usage 是数据字段，usageEn 才是译文
+    'App.kt',                  # @Deprecated 注解里的系统 API 名
 }
 
 CJK = re.compile(r'[\u4e00-\u9fff]')
@@ -61,6 +67,10 @@ def main() -> int:
             lines = open(path, encoding='utf-8').read().split('\n')
             for i, line in enumerate(lines):
                 if is_comment_line(line):
+                    continue
+                # 行内豁免：// I18N_DATA 表示这行的中文是数据/识别标记，
+                # 不是界面文案（比整文件豁免精确，不会放过后来新增的漏译）
+                if 'I18N_DATA' in line:
                     continue
                 for m in STR_LIT.finditer(line):
                     lit = m.group(1)
@@ -101,7 +111,46 @@ def main() -> int:
                             continue
                     missing.append((rel, i + 1, lit[:70]))
 
+    # ---------- 三语完整性（v1.19.62）----------
+    # 每个 tr("简", "En") 都必须有第三参数 "繁体"。
+    # 没有第三参数 ⇒ 繁体模式下会显示简体，属于发版缺陷。
+    #
+    # 例外：tr(zh, null) 表示「不翻译」（纯技术标识/URL），
+    # 以及 ALLOW_FILES 里的实现文件（tr() 自身签名）。
+    no_tw = []
+    STR = r'"((?:[^"\\]|\\.)*)"'
+    for dirpath, _, names in os.walk(SRC):
+        for name in names:
+            if not name.endswith('.kt'):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, SRC).replace('\\', '/')
+            if any(rel.endswith(a) for a in ALLOW_FILES):
+                continue
+            src = open(path, encoding='utf-8').read()
+            for m in re.finditer(r'tr\(\s*' + STR + r'\s*,\s*(' + STR + r'|null)', src):
+                zh = m.group(1)
+                if not CJK.search(zh):
+                    continue
+                # 第二个参数之后必须紧跟 , "繁体"
+                tail = src[m.end():m.end()+200]
+                # 跳过空白后应该是 , "..." 或 ,null(允许)
+                if not re.match(r'\s*,\s*"', tail):
+                    # tr(zh, en).format(...) 也算缺失（第三参数应在 format 前）
+                    no_tw.append((rel, src[:m.start()].count('\n') + 1, zh[:40]))
+                    continue
+                # 注意：很多词繁简同形（背景/文字/逐字/容量不限），
+                # 第三参数与简体相同是合法的，不算遗漏。
+                # 真正要拦的是「根本没有第三参数」（上面已处理）。
+
     print(f'含中文的字符串字面量：{checked} 处')
+    if no_tw:
+        print(f'\n缺少繁体译文（三语不齐）：{len(no_tw)} 处')
+        for rel, ln, zh in no_tw[:40]:
+            print(f'  {rel}:{ln}  "{zh}"')
+        if len(no_tw) > 40:
+            print(f'  ... 还有 {len(no_tw)-40} 处')
+        missing.extend([(rel, ln, '缺繁体: ' + zh) for rel, ln, zh in no_tw])
     if missing:
         print(f'\n未接入 tr() 的（英文模式下会漏出中文）：{len(missing)} 处')
         for rel, ln, lit in missing:

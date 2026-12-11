@@ -125,10 +125,10 @@ fun compareVersion(local: AppVersion, remote: AppVersion): UpdateResult = when {
  */
 suspend fun checkUpdate(repoUrl: String, local: AppVersion): UpdateResult {
     val apiUrl = releasesApiUrl(repoUrl)
-        ?: return UpdateResult.Failed(tr("检测失败，请稍后再试", "Check failed, try again later"))
+        ?: return UpdateResult.Failed(tr("检测失败，请稍后再试", "Check failed, try again later", "偵測失敗，請稍後再試"))
 
     val body = Http.getOrNull(apiUrl, mapOf("Accept" to "application/vnd.github+json"))
-        ?: return UpdateResult.Failed(tr("检测失败，请检查网络后重试", "Check failed; check your network and retry"))
+        ?: return UpdateResult.Failed(tr("检测失败，请检查网络后重试", "Check failed; check your network and retry", "偵測失敗，請檢查網路後重試"))
 
     val tag = try {
         JSONObject(body).optString("tag_name")
@@ -136,7 +136,7 @@ suspend fun checkUpdate(repoUrl: String, local: AppVersion): UpdateResult {
         ""
     }
     val remote = parseTag(tag)
-        ?: return UpdateResult.Failed(tr("检测失败（服务端返回异常）", "Check failed (unexpected server response)"))
+        ?: return UpdateResult.Failed(tr("检测失败（服务端返回异常）", "Check failed (unexpected server response)", "偵測失敗（伺服器回傳異常）"))
 
     return compareVersion(local, remote)
 }

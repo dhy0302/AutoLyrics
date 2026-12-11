@@ -66,7 +66,7 @@ object KugouSource : LyricSource {
 
     override val id = "kugou"
     override val displayName: String
-        get() = tr("酷狗音乐", "Kugou Music")
+        get() = tr("酷狗音乐", "Kugou Music", "酷狗音樂")
 
     private val HEADERS = mapOf(
         "Referer" to "https://www.kugou.com/",

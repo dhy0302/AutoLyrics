@@ -108,7 +108,7 @@ private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 internal fun resolveAppVersionName(ctx: Context): String = try {
     @Suppress("DEPRECATION")
     val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-    val name = pi.versionName?.takeIf { it.isNotBlank() } ?: tr("未知", "Unknown")
+    val name = pi.versionName?.takeIf { it.isNotBlank() } ?: tr("未知", "Unknown", "未知")
     // longVersionCode 是 API 28+ 的字段；低版本回退到已废弃的 versionCode。
     val code = try {
         @Suppress("DEPRECATION")
@@ -119,7 +119,7 @@ internal fun resolveAppVersionName(ctx: Context): String = try {
     }
     if (code != null) "$name($code)" else name
 } catch (_: Throwable) {
-    tr("未知", "Unknown")
+    tr("未知", "Unknown", "未知")
 }
 
 @Composable
@@ -146,14 +146,14 @@ fun AboutPage() {
 
     Column {
         AboutHeader()
-        GroupHeader(tr("应用", "App"))
+        GroupHeader(tr("应用", "App", "應用程式"))
         SettingCard {
             InfoRow(
-                tr("应用版本", "App version"),
+                tr("应用版本", "App version", "應用程式版本"),
                 resolveAppVersionName(ctx),
                 trailing = {
                     Text(
-                        text = if (checking) tr("检测中…", "Checking…") else tr("检测更新", "Check for updates"),
+                        text = if (checking) tr("检测中…", "Checking…", "偵測中…") else tr("检测更新", "Check for updates", "偵測更新"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (checking) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -165,7 +165,7 @@ fun AboutPage() {
                             .clickable(enabled = !checking) {
                                 val local = localVersion(ctx)
                                 if (local == null) {
-                                    dialogResult = UpdateResult.Failed(tr("检测失败，无法读取本机版本", "Check failed: cannot read local version"))
+                                    dialogResult = UpdateResult.Failed(tr("检测失败，无法读取本机版本", "Check failed: cannot read local version", "偵測失敗，無法讀取本機版本"))
                                     return@clickable
                                 }
                                 checking = true
@@ -191,10 +191,10 @@ fun AboutPage() {
         // v1.19.54：「交流」分组整体删除（QQ 群 + 交流入口，用户指定），
         // 「作者博客」移到「联系」分组、排在联系邮箱下方。
 
-        GroupHeader(tr("法律", "Legal"))
+        GroupHeader(tr("法律", "Legal", "法律"))
         SettingCard {
             NavigationRow(
-                title = tr("开源许可", "Open-source licenses"),
+                title = tr("开源许可", "Open-source licenses", "開源授權"),
                 subtitle = "${ossLibs().size + ossReferences().size} 个开源项目",
                 icon = R.drawable.ic_about_license,
                 onClick = { showLicenses = true },
@@ -204,15 +204,15 @@ fun AboutPage() {
         // 邮箱单独起一个「联系」分组而不是塞进上面的「法律」——
         // 开源许可属于法律声明，联系邮箱属于联系方式，混在一张卡片里语义是错的。
         // 分组顺序放在「法律」之后，位置上正好落在开源许可的下方。
-        GroupHeader(tr("联系", "Contact"))
+        GroupHeader(tr("联系", "Contact", "聯絡"))
         SettingCard {
             CopyableRow(
                 icon = R.drawable.ic_about_email,
-                title = tr("联系邮箱", "Email"),
+                title = tr("联系邮箱", "Email", "聯絡電子郵件"),
                 value = EMAIL,
                 onCopy = {
                     copyToClipboard(ctx, "Auto Lyrics 邮箱", EMAIL)
-                    Toast.makeText(ctx, tr("已复制邮箱地址", "Email copied"), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, tr("已复制邮箱地址", "Email copied", "已複製電子郵件地址"), Toast.LENGTH_SHORT).show()
                 },
             )
             SettingDivider()
@@ -221,20 +221,18 @@ fun AboutPage() {
             // v1.19.54：从「交流」移到邮箱下方，显示名「作者博客」。
             LinkCopyRow(
                 icon = R.drawable.ic_about_blog,
-                title = tr("作者博客", "Author blog"),
+                title = tr("作者博客", "Author blog", "作者部落格"),
                 value = BLOG_URL,
                 onOpen = { openUrl(ctx, BLOG_URL) },
                 onLongCopy = {
-                    copyToClipboard(ctx, tr("Auto Lyrics 博客", "Auto Lyrics blog"), BLOG_URL)
-                    Toast.makeText(ctx, tr("已复制博客地址", "Blog URL copied"), Toast.LENGTH_SHORT).show()
+                    copyToClipboard(ctx, tr("Auto Lyrics 博客", "Auto Lyrics blog", "Auto Lyrics 部落格"), BLOG_URL)
+                    Toast.makeText(ctx, tr("已复制博客地址", "Blog URL copied", "已複製部落格網址"), Toast.LENGTH_SHORT).show()
                 },
             )
         }
 
-        // v1.19.54：原「取词引擎 → 维护」整组搬到这里（用户指定）。
-        // 理由：缓存与自定义字体都是「应用级资产管理」，语义上属于关于，
-        // 而不属于「取词精度/偏移」这种引擎参数。
-        MaintenanceSection()
+        // v1.19.62：「维护」整组移到「设置 → 高级」页底部
+        // （用户指定：与缓存有效期/容量上限这些同类操作放在一起）。
 
         Spacer(Modifier.height(24.dp))
         AppFooter()
@@ -276,11 +274,11 @@ private fun UpdateResultDialog(
     onDismiss: () -> Unit,
 ) {
     val message = when (result) {
-        UpdateResult.UpToDate -> tr("你的已经是最新版本啦 (＾▽＾) ", "You are on the latest version.")
+        UpdateResult.UpToDate -> tr("你的已经是最新版本啦 (＾▽＾) ", "You are on the latest version.", "你的已經是最新版本了 (＾▽＾) ")
         is UpdateResult.Newer ->
-            tr("检测到新版本，请前往下载更新(•﹏•)", "A new version is available. Please download it.")
+            tr("检测到新版本，请前往下载更新(•﹏•)", "A new version is available. Please download it.", "偵測到新版本，請前往下載更新(•﹏•)")
         is UpdateResult.Ahead ->
-            tr("貌似你的Auto Lyrics版本已经领先官方发行版本了呢  ⊙ω⊙?", "Your build is ahead of the official release.")
+            tr("貌似你的Auto Lyrics版本已经领先官方发行版本了呢  ⊙ω⊙?", "Your build is ahead of the official release.", "看來你的 Auto Lyrics 版本已經領先官方發行版本了 ⊙ω⊙?")
         is UpdateResult.Failed -> result.reason
     }
     // 只有「有新版」才给下载入口：其余情况没什么可下载的，
@@ -291,7 +289,7 @@ private fun UpdateResultDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                tr("检测更新", "Check for updates"),
+                tr("检测更新", "Check for updates", "偵測更新"),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -317,17 +315,17 @@ private fun UpdateResultDialog(
         },
         confirmButton = {
             if (showDownload) {
-                DialogButton(tr("前往下载", "Download"), primary = true, onClick = {
+                DialogButton(tr("前往下载", "Download", "前往下載"), primary = true, onClick = {
                     onOpenReleases()
                     onDismiss()
                 })
             } else {
-                DialogButton(tr("知道了", "Got it"), primary = true, onClick = onDismiss)
+                DialogButton(tr("知道了", "Got it", "知道了"), primary = true, onClick = onDismiss)
             }
         },
         dismissButton = {
             if (showDownload) {
-                DialogButton(tr("取消", "Cancel"), primary = false, onClick = onDismiss)
+                DialogButton(tr("取消", "Cancel", "取消"), primary = false, onClick = onDismiss)
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -342,7 +340,7 @@ private fun RemoteVersionLine(remote: AppVersion) {
         // v1.19.58：插值文案也要双语。这里用「中文拼接 / 英文拼接」二选一，
         // 而不是 tr(...).format：$remote 已经是拼好的 "1.2.3(45)" 字符串，
         // 放进 %s 反而多一层转义。
-        text = tr("当前 $remote", "Current $remote"),
+        text = tr("当前 $remote", "Current $remote", "目前 $remote"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -487,7 +485,7 @@ private fun LinkCopyRow(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = tr("打开", "Open"),
+            text = tr("打开", "Open", "開啟"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -549,7 +547,7 @@ private fun CopyableRow(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = tr("复制", "Copy"),
+            text = tr("复制", "Copy", "複製"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -572,8 +570,8 @@ fun OssLicensesPage(onBack: () -> Unit) {
     val repoUrl = stringResource(R.string.repo_url)
 
     Column {
-        BackHeader(tr("开源许可", "Open-source licenses"), onBack)
-        GroupHeader(tr("本应用", "This app"))
+        BackHeader(tr("开源许可", "Open-source licenses", "開源授權"), onBack)
+        GroupHeader(tr("本应用", "This app", "本應用程式"))
         SettingCard {
             OssRow(
                 lib = OssLib(
@@ -582,12 +580,12 @@ fun OssLicensesPage(onBack: () -> Unit) {
                     version = "v$selfVersion",
                     license = "GNU General Public License v3.0",
                     url = repoUrl,
-                    usage = tr("本应用自身采用的协议，同样是 GPL v3", "License used by this app itself — also GPL v3"),
+                    usage = tr("本应用自身采用的协议，同样是 GPL v3", "License used by this app itself — also GPL v3", "本應用程式採用的授權，同樣是 GPL v3"),
                 ),
                 onClick = { openUrl(ctx, repoUrl) },
             )
         }
-        GroupHeader(tr("本应用使用了以下开源项目", "Open-source libraries used"))
+        GroupHeader(tr("本应用使用了以下开源项目", "Open-source libraries used", "本應用程式使用了以下開源專案"))
         SettingCard {
             libs.forEachIndexed { index, lib ->
                 if (index > 0) SettingDivider()
@@ -604,7 +602,7 @@ fun OssLicensesPage(onBack: () -> Unit) {
         // 不用另一个 GroupHeader 之外的新组件，是因为它和上面那组结构
         // 完全一致，多包一层反而让两组的视觉层级产生无谓差异。
         val refs = ossReferences()
-        GroupHeader(tr("歌词解析流程参考了以下开源项目", "Reference projects for lyric parsing"))
+        GroupHeader(tr("歌词解析流程参考了以下开源项目", "Reference projects for lyric parsing", "歌詞解析流程參考了以下開源專案"))
         SettingCard {
             refs.forEachIndexed { index, lib ->
                 if (index > 0) SettingDivider()
@@ -612,10 +610,10 @@ fun OssLicensesPage(onBack: () -> Unit) {
             }
         }
         HintText(
-            tr("上述参考仅用于理解协议与格式，各解析器均为本应用独立实现。", "References were used only to understand protocols and formats; every parser here is an independent implementation. ") +
-                tr("各库完整许可证文本均在其仓库内：", "Full license texts live in each repository: ") +
-                tr("依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与 Apache-2.0；", "dependencies are mostly Apache-2.0; reference projects include GPL-3.0 and Apache-2.0. ") +
-                tr("本应用自身遵循 GPL-3.0，两者互相独立。", "This app itself is GPL-3.0; the two are independent.")
+            tr("上述参考仅用于理解协议与格式，各解析器均为本应用独立实现。", "References were used only to understand protocols and formats; every parser here is an independent implementation. ", "上述參考僅用於理解協定與格式，各解析器皆為本應用程式獨立實作。") +
+                tr("各库完整许可证文本均在其仓库内：", "Full license texts live in each repository: ", "各程式庫完整授權條文皆在其儲存庫中：") +
+                tr("依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与 Apache-2.0；", "dependencies are mostly Apache-2.0; reference projects include GPL-3.0 and Apache-2.0. ", "相依程式庫多為 Apache License 2.0，參考專案含 GPL-3.0 與 Apache-2.0；") +
+                tr("本应用自身遵循 GPL-3.0，两者互相独立。", "This app itself is GPL-3.0; the two are independent.", "本應用程式遵循 GPL-3.0，兩者互相獨立。")
         )
     }
 }
@@ -677,7 +675,7 @@ private fun BackHeader(title: String, onBack: () -> Unit) {
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_back),
-            contentDescription = tr("返回", "Back"),
+            contentDescription = tr("返回", "Back", "返回"),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(22.dp),
         )
@@ -702,7 +700,7 @@ private fun BackHeader(title: String, onBack: () -> Unit) {
  * 「精度 / 偏移 / 缓存」这类引擎参数；用户找「清缓存」时也更可能去关于。
  */
 @Composable
-private fun MaintenanceSection() {
+internal fun MaintenanceSection() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableStateOf(-1L) }
@@ -715,12 +713,12 @@ private fun MaintenanceSection() {
         fontName = withContext(Dispatchers.IO) { CustomFont.installedName(ctx) }
     }
 
-    GroupHeader(tr("维护", "Maintenance"))
+    GroupHeader(tr("维护", "Maintenance", "維護"))
     SettingCard {
         // 真正的「清缓存」：歌词 JSON + 封面 + Coil 临时文件。
         SecondaryButton(
-            if (clearing) tr("正在清理…", "Cleaning…")
-            else tr("清理全部缓存", "Clear all caches") + if (cacheBytes >= 0) "（${CacheCleaner.format(cacheBytes)}）" else "（计算中…）"
+            if (clearing) tr("正在清理…", "Cleaning…", "正在清理…")
+            else tr("清理全部缓存", "Clear all caches", "清理全部快取") + if (cacheBytes >= 0) "（${CacheCleaner.format(cacheBytes)}）" else "（计算中…）"
         ) {
             if (clearing) return@SecondaryButton
             clearing = true
@@ -732,7 +730,7 @@ private fun MaintenanceSection() {
                     ctx,
                     tr(
                         "已清理 ${CacheCleaner.format(freed)}",
-                        "Cleared ${CacheCleaner.format(freed)}",
+                        "Cleared ${CacheCleaner.format(freed)}", "已清理 ${CacheCleaner.format(freed)}",
                     ),
                     Toast.LENGTH_SHORT,
                 ).show()
@@ -741,26 +739,26 @@ private fun MaintenanceSection() {
         }
         SettingDivider()
         // 只重新联网取当前这首，不动其他缓存。
-        SecondaryButton(tr("清除缓存并重新获取当前歌词", "Clear cache and refetch current lyrics")) {
+        SecondaryButton(tr("清除缓存并重新获取当前歌词", "Clear cache and refetch current lyrics", "清除快取並重新取得目前歌詞")) {
             LyricEngine.refresh(force = true)
         }
         // v1.19.54：删除自定义字体（标注字体名）。只删除 App 私有目录里
         // 复制进来的那一份，用户自己的字体文件不受影响。
         fontName?.let { name ->
             SettingDivider()
-            SecondaryButton(tr("删除自定义字体（$name）", "Delete custom font ($name)")) {
+            SecondaryButton(tr("删除自定义字体（$name）", "Delete custom font ($name)", "刪除自訂字型（$name）")) {
                 scope.launch {
                     withContext(Dispatchers.IO) { CustomFont.remove(ctx) }
                     fontName = null
-                    Toast.makeText(ctx, tr("已删除字体，界面已恢复默认字体", "Font deleted; reverted to the default font"), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, tr("已删除字体，界面已恢复默认字体", "Font deleted; reverted to the default font", "已刪除字型，介面已還原為預設字型"), Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
     HintText(
-        tr("「清理全部缓存」会删除歌词与封面缓存，不影响设置；", "Clear all caches removes lyric and cover caches without touching settings; ") +
-            tr("「重新获取当前歌词」只绕过缓存重取这一首。", "Refetch only bypasses the cache for the current song.") +
-            (if (fontName != null) tr("删除字体后界面立即恢复默认字体，原字体文件不受影响。", "Deleting the font restores the default immediately; your original font file is untouched.") else "")
+        tr("「清理全部缓存」会删除歌词与封面缓存，不影响设置；", "Clear all caches removes lyric and cover caches without touching settings; ", "「清理全部快取」會刪除歌詞與封面快取，不影響設定；") +
+            tr("「重新获取当前歌词」只绕过缓存重取这一首。", "Refetch only bypasses the cache for the current song.", "「重新取得目前歌詞」只略過快取重新取得這一首。") +
+            (if (fontName != null) tr("删除字体后界面立即恢复默认字体，原字体文件不受影响。", "Deleting the font restores the default immediately; your original font file is untouched.", "刪除字型後介面立即還原為預設字型，原字型檔不受影響。") else "")
     )
 }
 
@@ -780,7 +778,7 @@ private fun AppFooter() {
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = tr("基于 GNU GPL v3 开源", "Open source under GNU GPL v3"),
+            text = tr("基于 GNU GPL v3 开源", "Open source under GNU GPL v3", "以 GNU GPL v3 開源"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
         )
@@ -800,7 +798,7 @@ private fun openUrl(ctx: Context, url: String) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(ctx, tr("没有可用的浏览器", "No browser available"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, tr("没有可用的浏览器", "No browser available", "沒有可用的瀏覽器"), Toast.LENGTH_SHORT).show()
     }
 }
 

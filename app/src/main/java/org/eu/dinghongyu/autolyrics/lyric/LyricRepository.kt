@@ -326,20 +326,20 @@ object LyricRepository {
         } catch (t: Throwable) {
             // v1.12.1：取消放行（见 fetchFromNetwork 里同一注释）
             if (t is CancellationException) throw t
-            attempts += failed(source, tr("搜索失败：${t.message}", "Search failed: ${t.message}"))
+            attempts += failed(source, tr("搜索失败：${t.message}", "Search failed: ${t.message}", "搜尋失敗：${t.message}"))
             // 同 fetchFromNetwork：异常属「没查成」，不能当「没歌词」写负缓存
             return LyricResult(null, null, attempts, networkFailed = true)
         }
         // 源自己报告「没查成」
         if (outcome.failed) {
-            attempts += failed(source, tr("网络或接口异常", "Network or API error"))
+            attempts += failed(source, tr("网络或接口异常", "Network or API error", "網路或介面異常"))
             return LyricResult(null, null, attempts, networkFailed = true)
         }
         val candidates = outcome.candidates
         val cand = if (candidateId != null) candidates.firstOrNull { it.id == candidateId }
         else candidates.maxByOrNull { scoreMerged(track, it) }
         if (cand == null) {
-            attempts += failed(source, tr("无搜索结果", "No search results"))
+            attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
             return LyricResult(null, null, attempts)
         }
         val fetched = try {
@@ -347,19 +347,19 @@ object LyricRepository {
         } catch (t: Throwable) {
             // v1.12.1：取消放行（见 fetchFromNetwork 里同一注释）
             if (t is CancellationException) throw t
-            attempts += failed(source, tr("取词失败：${t.message}", "Fetch failed: ${t.message}"))
+            attempts += failed(source, tr("取词失败：${t.message}", "Fetch failed: ${t.message}", "取詞失敗：${t.message}"))
             return LyricResult(null, null, attempts, networkFailed = true)
         }
         // v1.18.0：源自己报告「没查成」⇒ 不写负缓存，安排退避重试。
         // 旧代码这里把 failed 与 none 一起记成「无歌词」，
         // 于是用户点重取 → 写负缓存 → 再点还是命中缓存 → 什么都不显示。
         if (fetched.failed) {
-            attempts += failed(source, tr("《${cand.title}》取词请求失败", "Fetch request failed for ${cand.title}"))
+            attempts += failed(source, tr("《${cand.title}》取词请求失败", "Fetch request failed for ${cand.title}", "《${cand.title}》取詞要求失敗"))
             return LyricResult(null, null, attempts, networkFailed = true)
         }
         val raw = fetched.lyric
         if (raw == null) {
-            attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}"))
+            attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}", "《${cand.title}》無歌詞"))
             return LyricResult(null, null, attempts)
         }
         val lyric = when (raw.format) {
@@ -369,14 +369,14 @@ object LyricRepository {
             RawFormat.LRC -> LyricParser.parse(raw.main, raw.translation, source.id)
         }
         if (isPlaceholder(lyric)) {
-            attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics"))
+            attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics", "《${cand.title}》僅有佔位歌詞"))
             return LyricResult(null, null, attempts)
         }
         attempts += SourceAttempt(
             sourceId = source.id,
             displayName = source.displayName,
             ok = true,
-            note = tr("锁定来源 · 《${cand.title}》", "Pinned source · ${cand.title}"),
+            note = tr("锁定来源 · 《${cand.title}》", "Pinned source · ${cand.title}", "鎖定來源 · 《${cand.title}》"),
         )
         return LyricResult(lyric, source.id, attempts)
     }
@@ -646,17 +646,17 @@ object LyricRepository {
         val pools = ArrayList<SourcePool>(sources.size)
         for ((source, outcome) in searched) {
             if (outcome == null) {
-                attempts += failed(source, tr("搜索失败", "Search failed"))
+                attempts += failed(source, tr("搜索失败", "Search failed", "搜尋失敗"))
                 continue
             }
             // 源自己报告「没查成」（网络/风控/结构异常）
             if (outcome.failed) {
-                attempts += failed(source, tr("网络或接口异常", "Network or API error"))
+                attempts += failed(source, tr("网络或接口异常", "Network or API error", "網路或介面異常"))
                 continue
             }
             val candidates = outcome.candidates
             if (candidates.isEmpty()) {
-                attempts += failed(source, tr("无搜索结果", "No search results"))
+                attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
                 continue
             }
 
@@ -669,7 +669,7 @@ object LyricRepository {
             if (usable.isEmpty()) {
                 attempts += failed(
                     source,
-                    tr("最佳匹配 %.2f < %.2f", "Best match %.2f < %.2f").format(ranked.first().second, MIN_ACCEPT_SCORE),
+                    tr("最佳匹配 %.2f < %.2f", "Best match %.2f < %.2f", "最佳匹配 %.2f < %.2f").format(ranked.first().second, MIN_ACCEPT_SCORE),
                 )
                 continue
             }
@@ -722,7 +722,7 @@ object LyricRepository {
                     // 取词阶段的网络异常同样要如实上报，
                     // 否则断网会被当成「没歌词」写进负缓存三天。
                     onFetchFailed()
-                    attempts += failed(source, "取词失败(${cand.title})：${t.message}")
+                    attempts += failed(source, tr("取词失败(${cand.title})：${t.message}", "Fetch failed (${cand.title}): ${t.message}", "取詞失敗(${cand.title})：${t.message}"))
                     continue
                 }
                 // v1.18.0：源自己报告「没查成」（如网易云三个 host 全被风控）
@@ -730,12 +730,12 @@ object LyricRepository {
                 // 用户点重取也命中缓存 ⇒ 既没歌词也没「暂无歌词」。
                 if (fetched.failed) {
                     onFetchFailed()
-                    attempts += failed(source, tr("《${cand.title}》取词请求失败", "Fetch request failed for ${cand.title}"))
+                    attempts += failed(source, tr("《${cand.title}》取词请求失败", "Fetch request failed for ${cand.title}", "《${cand.title}》取詞要求失敗"))
                     continue
                 }
                 val raw = fetched.lyric
                 if (raw == null) {
-                    attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}"))
+                    attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}", "《${cand.title}》無歌詞"))
                     continue
                 }
 
@@ -747,16 +747,16 @@ object LyricRepository {
                 }
                 // 占位歌词（暂无歌词 / 纯音乐）不算命中，继续试下一个候选
                 if (isPlaceholder(lyric)) {
-                    attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics"))
+                    attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics", "《${cand.title}》僅有佔位歌詞"))
                     continue
                 }
 
-                val kind = if (lyric.wordLevel) "逐字" else "整行"
+                val kind = if (lyric.wordLevel) tr("逐字", "Word", "逐字") else tr("整行", "Line", "整行")
                 attempts += SourceAttempt(
                     sourceId = source.id,
                     displayName = source.displayName,
                     ok = true,
-                    note = "$kind · 第$roundNo 轮(≥%.2f)命中《${cand.title}》得分 %.2f".format(threshold, sc),
+                    note = tr("$kind · 第$roundNo 轮(≥%.2f)命中《${cand.title}》得分 %.2f", "$kind · round $roundNo (≥%.2f) hit ${cand.title}, score %.2f", "$kind · 第 $roundNo 輪(≥%.2f)命中《${cand.title}》分數 %.2f").format(threshold, sc),
                 )
                 return LyricResult(lyric, source.id, attempts)
             }
@@ -777,7 +777,9 @@ object LyricRepository {
         if (lyric.lines.isEmpty()) return true
         if (lyric.lines.size < MIN_VALID_LINES) {
             val txt = lyric.lines.firstOrNull()?.text.orEmpty()
-            return txt.contains("暂无歌词") || txt.contains("纯音乐") || txt.contains("instrumental")
+            // 这是内容识别标记（歌词正文里就写「暂无歌词」），不是界面文案
+            return txt.contains("暂无歌词") || txt.contains("纯音乐") ||  // I18N_DATA
+                txt.contains("instrumental")
         }
         return false
     }

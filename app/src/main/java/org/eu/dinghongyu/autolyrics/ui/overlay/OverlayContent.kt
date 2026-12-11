@@ -222,15 +222,15 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                 }
 
                 when {
-                    state.status == LyricEngine.Status.LOADING -> Tip(tr("正在获取歌词…", "Fetching lyrics…"), fontSize, textColor)
+                    state.status == LyricEngine.Status.LOADING -> Tip(tr("正在获取歌词…", "Fetching lyrics…", "正在取得歌詞…"), fontSize, textColor)
 
                     lines.isEmpty() -> {
                         val lyric = state.lyric
                         when {
                             lyric?.plainText != null -> Tip(lyric.plainText ?: "", fontSize, textColor)
-                            lyric?.instrumental == true -> Tip(tr("纯音乐，请欣赏", "Instrumental"), fontSize, textColor)
-                            state.track != null -> Tip(tr("未找到歌词", "No lyrics"), fontSize, textColor)
-                            else -> Tip(tr("等待播放…", "Waiting for playback…"), fontSize, textColor)
+                            lyric?.instrumental == true -> Tip(tr("纯音乐，请欣赏", "Instrumental", "純音樂，請欣賞"), fontSize, textColor)
+                            state.track != null -> Tip(tr("未找到歌词", "No lyrics", "找不到歌詞"), fontSize, textColor)
+                            else -> Tip(tr("等待播放…", "Waiting for playback…", "等待播放…"), fontSize, textColor)
                         }
                     }
 
@@ -272,7 +272,7 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                         // v1.18.8：锁定后只要歌词。
                         if (!transparent && !locked) {
                             state.fromSourceId?.let { id ->
-                                val kind = if (state.lyric?.wordLevel == true) tr("逐字", "Word") else tr("整行", "Line")
+                                val kind = if (state.lyric?.wordLevel == true) tr("逐字", "Word", "逐字") else tr("整行", "Line", "整行")
                                 Text(
                                     text = "$kind · ${LyricRepository.sourceName(id)}",
                                     fontSize = 9.sp,
@@ -385,7 +385,7 @@ private fun OverlayToolbar(
             // 状态改由**字重**承担：开启 Bold、关闭 Normal。
             // 字重在任意底色上都有足够对比度，且不依赖颜色。
             Text(
-                text = tr("逐字", "Word"),
+                text = tr("逐字", "Word", "逐字"),
                 fontSize = 12.sp,
                 fontWeight = if (wordByWord) FontWeight.Bold else FontWeight.Normal,
                 color = if (wordByWord) textColor else textColor.copy(alpha = 0.5f),
@@ -394,13 +394,13 @@ private fun OverlayToolbar(
                     .clickable { onToggleWordByWord() }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
-            ToolButton(tr("颜色", "Color"), textColor) { onToggleWheel() }
+            ToolButton(tr("颜色", "Color", "顏色"), textColor) { onToggleWheel() }
             // v1.18.8：透明与锁定两个开关搬到这里（原先在标题行）。
             //
             // 放工具栏的唯一理由：**透明时标题行整个不渲染**，
             // 开关放那儿就永远点不到了。工具栏不受 transparent 影响。
-            ToolButton(tr("透明", "Clear"), textColor) { onToggleTransparent() }
-            ToolButton(tr("锁定", "Lock"), textColor) { onToggleLock() }
+            ToolButton(tr("透明", "Clear", "透明"), textColor) { onToggleTransparent() }
+            ToolButton(tr("锁定", "Lock", "鎖定"), textColor) { onToggleLock() }
         }
         if (showWheel) {
             ColorWheel(

@@ -47,7 +47,7 @@ object KuwoSource : LyricSource {
 
     override val id = "kuwo"
     override val displayName: String
-        get() = tr("酷我音乐", "Kuwo Music")
+        get() = tr("酷我音乐", "Kuwo Music", "酷我音樂")
 
     private const val SEARCH_URL = "https://search.kuwo.cn/r.s"
     private const val LYRIC_URL = "https://m.kuwo.cn/newh5/singles/songinfoandlrc"

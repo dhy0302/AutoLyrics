@@ -176,6 +176,14 @@ jobs:
       - name: 校验版本一致性（gradle / CHANGELOG / README / BUILD）
         run: python3 scripts/check_version.py
 
+      # v1.19.62：三语完整性校验（简体 / English / 繁体中文）。
+      #
+      # 切成英文或繁体后不能有任何简体残留。tru 的第三参数是台湾惯用繁体，
+      # 新增文案漏写第三参数时，繁体用户会看到简体——这类错误编译能过、
+      # 只有切换语言才暴露，所以做成发版前的硬闸门。
+      - name: 校验界面文案三语齐全（简 / En / 繁）
+        run: python3 scripts/check_i18n.py
+
       # 有签名密钥就构建 release 版，否则退回 debug 版
       # 每次构建同时产出 debug 与 release 两个包：
       #   debug   —— 始终产出，用于快速验证代码能否编译

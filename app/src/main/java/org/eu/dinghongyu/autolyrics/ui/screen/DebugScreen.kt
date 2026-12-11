@@ -119,7 +119,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text(tr("歌名", "Title")) },
+            label = { Text(tr("歌名", "Title", "歌名")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -127,7 +127,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = artist,
             onValueChange = { artist = it },
-            label = { Text(tr("歌手", "Artist")) },
+            label = { Text(tr("歌手", "Artist", "歌手")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -135,7 +135,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = durationSec,
             onValueChange = { durationSec = it },
-            label = { Text(tr("时长（秒，用于匹配校验）", "Duration (seconds, used for match scoring)")) },
+            label = { Text(tr("时长（秒，用于匹配校验）", "Duration (seconds, used for match scoring)", "時長（秒，用於匹配校驗）")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -172,12 +172,12 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                     .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Text(
-                    tr("已锁定来源：${LyricRepository.sourceName(ovSource)}", "Pinned source: ${LyricRepository.sourceName(ovSource)}"),
+                    tr("已锁定来源：${LyricRepository.sourceName(ovSource)}", "Pinned source: ${LyricRepository.sourceName(ovSource)}", "已鎖定來源：${LyricRepository.sourceName(ovSource)}"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
-                MiniAction(tr("清除", "Clear")) {
+                MiniAction(tr("清除", "Clear", "清除")) {
                     SettingsStore.update { s ->
                         s.copy(
                             sourceOverride = s.sourceOverride - trackKey,
@@ -220,7 +220,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (loading) tr("搜索中…", "Searching…") else "用「${LyricRepository.sourceName(sourceId)}」搜索",
+                text = if (loading) tr("搜索中…", "Searching…", "搜尋中…") else "用「${LyricRepository.sourceName(sourceId)}」搜索",
                 style = MaterialTheme.typography.labelLarge,
                 color = if (title.isNotBlank() && !loading) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -231,7 +231,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         Text(
             // 阈值从 LyricRepository 读，不在文案里再硬编码一份 ——
             // 否则将来调整档位，逻辑改了而这里还写着旧数字，会误导排查。
-            text = tr("候选与匹配得分", "Candidates and match scores") +
+            text = tr("候选与匹配得分", "Candidates and match scores", "候選與匹配分數") +
                 "（≥${LyricRepository.minAcceptScore} 进入候选池，" +
                 "按 ${LyricRepository.scoreLadder.size} 轮阈值逐档放宽）",
             fontSize = 12.sp,
@@ -250,10 +250,10 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             }
             item {
                 if (error != null) {
-                    Text(tr("失败：$error", "Failed: $error"), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text(tr("失败：$error", "Failed: $error", "失敗：$error"), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
                 if (results.isEmpty() && !loading) {
-                    Text(tr("暂无结果", "No results"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Text(tr("暂无结果", "No results", "暫無結果"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
             }
         }
@@ -271,13 +271,13 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                 .padding(top = 4.dp, bottom = 4.dp),
         ) {
             Text(
-                tr("上次自动取词过程", "Last automatic fetch") + if (attemptsExpanded) "" else "（点开查看）",
+                tr("上次自动取词过程", "Last automatic fetch", "上次自動取詞過程") + if (attemptsExpanded) "" else "（点开查看）",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             )
             Spacer(Modifier.weight(1f))
             Text(
-                if (attemptsExpanded) tr("收起 ▲", "Collapse ▲") else tr("展开 ▼", "Expand ▼"),
+                if (attemptsExpanded) tr("收起 ▲", "Collapse ▲", "收合 ▲") else tr("展开 ▼", "Expand ▼", "展開 ▼"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -351,22 +351,22 @@ private fun CandidateCard(
         }
         Spacer(Modifier.height(3.dp))
         Text(
-            if (candidate.durationMs > 0) tr("时长 ${candidate.durationMs / 1000}s · id=${candidate.id}", "${candidate.durationMs / 1000}s · id=${candidate.id}")
-            else tr("时长未知 · id=${candidate.id}", "Duration unknown · id=${candidate.id}"),
+            if (candidate.durationMs > 0) tr("时长 ${candidate.durationMs / 1000}s · id=${candidate.id}", "${candidate.durationMs / 1000}s · id=${candidate.id}", "時長 ${candidate.durationMs / 1000}s · id=${candidate.id}")
+            else tr("时长未知 · id=${candidate.id}", "Duration unknown · id=${candidate.id}", "時長未知 · id=${candidate.id}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                tr("得分 %.3f", "Score %.3f").format(score),
+                tr("得分 %.3f", "Score %.3f", "分數 %.3f").format(score),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (good) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
-            MiniAction(tr("用此源", "Use this source"), onClick = onUseSource)
+            MiniAction(tr("用此源", "Use this source", "使用此來源"), onClick = onUseSource)
             Spacer(Modifier.width(6.dp))
-            MiniAction(tr("用此候选", "Use this candidate"), subtle = true, onClick = onUseCandidate)
+            MiniAction(tr("用此候选", "Use this candidate", "使用此候選"), subtle = true, onClick = onUseCandidate)
         }
     }
 }
@@ -374,7 +374,7 @@ private fun CandidateCard(
 /**
  * 排查页的次要动作按钮：透明底 + 细描边，比 M3 默认 Button 轻。
  *
- * [subtle] 放在 [onClick] **之前**，这样 `MiniAction(tr("清除", "Clear")) { ... }` 的尾随 lambda
+ * [subtle] 放在 [onClick] **之前**，这样 `MiniAction(tr("清除", "Clear", "清除")) { ... }` 的尾随 lambda
  * 能正确绑到 onClick —— Kotlin 的尾随 lambda 只会绑定到最后一个形参。
  */
 @Composable

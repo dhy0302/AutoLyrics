@@ -72,7 +72,7 @@ fun ArtistAliasesPage() {
     }
 
     Column {
-        GroupHeader(tr("歌手别名", "Artist aliases"))
+        GroupHeader(tr("歌手别名", "Artist aliases", "歌手別名"))
         HintText(
             "同一个歌手在不同平台的名字不一样时，用播报的名字搜不到歌词。" +
                 "在这里补上 TA 在别的平台的叫法，取词时会多搜几遍。",
@@ -80,7 +80,7 @@ fun ArtistAliasesPage() {
 
         SettingCard {
             NavigationRow(
-                title = tr("添加别名", "Add alias"),
+                title = tr("添加别名", "Add alias", "新增別名"),
                 subtitle = "播报名 → 该歌手的其他叫法",
                 icon = null,
                 onClick = { adding = true },
@@ -90,7 +90,7 @@ fun ArtistAliasesPage() {
         if (entries.isEmpty()) {
             SettingCard {
                 Text(
-                    tr("还没有添加别名。内置表里的歌手无需重复添加。", "No aliases yet. Artists already covered by the built-in list need no new entry."),
+                    tr("还没有添加别名。内置表里的歌手无需重复添加。", "No aliases yet. Artists already covered by the built-in list need no new entry.", "尚未新增別名。內建清單中的歌手無需重複新增。"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -113,8 +113,8 @@ fun ArtistAliasesPage() {
         // 也让填错的人意识到内置值未必正确。
         val builtIn = ArtistAliases.builtInForDisplay()
         if (builtIn.isNotEmpty()) {
-            GroupHeader(tr("内置别名", "Built-in aliases"))
-            HintText(tr("内置表由应用维护，是你填的条目之外的补充，两者都会用于检索。", "The built-in list ships with the app and supplements your entries; both are used when searching."))
+            GroupHeader(tr("内置别名", "Built-in aliases", "內建別名"))
+            HintText(tr("内置表由应用维护，是你填的条目之外的补充，两者都会用于检索。", "The built-in list ships with the app and supplements your entries; both are used when searching.", "內建清單由應用程式維護，是你填寫項目之外的補充，兩者都會用於搜尋。"))
             SettingCard {
                 // 刻意不用 `forEachIndexed { i, (name, aliases) -> }` 的解构写法：
                 // 在这个 lambda 里对 Map.Entry 做解构会让 Kotlin 报
@@ -204,7 +204,7 @@ private fun AliasRow(
             )
         }
         Text(
-            text = tr("编辑", "Edit"),
+            text = tr("编辑", "Edit", "編輯"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -246,31 +246,31 @@ private fun AliasEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initialName.isBlank()) tr("添加歌手别名", "Add artist alias") else tr("编辑歌手别名", "Edit artist alias")) },
+        title = { Text(if (initialName.isBlank()) tr("添加歌手别名", "Add artist alias", "新增歌手別名") else tr("编辑歌手别名", "Edit artist alias", "編輯歌手別名")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(tr("播报里的歌手名", "Artist name as reported")) },
+                    label = { Text(tr("播报里的歌手名", "Artist name as reported", "播報中的歌手名稱")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = aliasesText,
                     onValueChange = { aliasesText = it },
-                    label = { Text(tr("其他平台的叫法", "Names used elsewhere")) },
-                    placeholder = { Text(tr("用逗号分隔，可填多个", "Comma-separated; multiple allowed")) },
+                    label = { Text(tr("其他平台的叫法", "Names used elsewhere", "其他平台的稱呼")) },
+                    placeholder = { Text(tr("用逗号分隔，可填多个", "Comma-separated; multiple allowed", "以逗號分隔，可填寫多個")) },
                     supportingText = {
                         Text(
-                            if (parsedAliases.isEmpty()) tr("至少填一个", "Fill in at least one")
+                            if (parsedAliases.isEmpty()) tr("至少填一个", "Fill in at least one", "至少填寫一個")
                             else "将额外搜索：${parsedAliases.joinToString("、")}",
                         )
                     },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                HintText(tr("别名只用于「多搜几遍」，不会影响选歌判断，所以填错不会导致选错歌。", "Aliases only widen the search — they never affect which candidate is chosen, so a mistake cannot pick the wrong song."))
+                HintText(tr("别名只用于「多搜几遍」，不会影响选歌判断，所以填错不会导致选错歌。", "Aliases only widen the search — they never affect which candidate is chosen, so a mistake cannot pick the wrong song.", "別名僅用於「多搜尋幾次」，不影響選歌判斷，因此填錯也不會導致選錯歌。"))
             }
         },
         confirmButton = {
@@ -284,15 +284,15 @@ private fun AliasEditorDialog(
                     }
                 },
             ) {
-                Text(tr("保存", "Save"), fontWeight = FontWeight.Bold)
+                Text(tr("保存", "Save", "儲存"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             Row {
                 if (onDelete != null) {
-                    TextButton(onClick = onDelete) { Text(tr("删除", "Delete")) }
+                    TextButton(onClick = onDelete) { Text(tr("删除", "Delete", "刪除")) }
                 }
-                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
+                TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel", "取消")) }
             }
         },
     )

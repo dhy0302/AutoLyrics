@@ -297,7 +297,7 @@ fun ColorWheel(
             // onCancel 仍照常调用：设置页传的是空函数（面板常驻，不该关），
             // 悬浮窗传的是关闭动作（那里「取消」还兼作收起面板）。
             Text(
-                tr("取消", "Cancel"),
+                tr("取消", "Cancel", "取消"),
                 fontSize = 14.sp,
                 color = textDim,
                 modifier = Modifier.clickable {
@@ -307,7 +307,7 @@ fun ColorWheel(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                tr("确定", "OK"),
+                tr("确定", "OK", "確定"),
                 fontSize = 14.sp,
                 // v1.18.9：原为 colorScheme.primary（悬浮窗里那是硬编码象牙白），
                 // 改用 textMain —— 与「取消」同一套色。

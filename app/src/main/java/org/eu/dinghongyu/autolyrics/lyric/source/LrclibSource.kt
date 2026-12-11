@@ -38,7 +38,7 @@ object LrclibSource : LyricSource {
 
     override val id = "lrclib"
     override val displayName: String
-        get() = tr("Lrclib（海外兜底）", "Lrclib (overseas fallback)")
+        get() = tr("Lrclib（海外兜底）", "Lrclib (overseas fallback)", "Lrclib（海外備援）")
 
     private const val MAX_RESULTS = 10
 

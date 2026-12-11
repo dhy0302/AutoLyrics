@@ -19,8 +19,8 @@ import java.util.Locale
  * ## 用法
  *
  * ```kotlin
- * Text(tr("清理缓存", "Clear cache"))
- * Text(tr("已清理 %s", "Cleared %s").format(size))
+ * Text(tr("清理缓存", "Clear cache", "清理快取"))
+ * Text(tr("已清理 %s", "Cleared %s", "已清理 %s").format(size))
  * ```
  *
  * 中文在前、英文在后，两种语言紧挨着写——这是整个方案的**核心取舍**：
@@ -49,6 +49,16 @@ object I18n {
     @Volatile
     var english: Boolean = false
 
+    /**
+     * v1.19.62：是否使用台湾惯用繁体。
+     *
+     * 与 [english] 互斥。为 true 时 tr() 取第三参数 zhTw；
+     * 第三参数缺失则回退简体原文（而不是简→繁字形转换——
+     * 台湾用词与简体不同，「快取」不是「缓存」的字形变化）。
+     */
+    @Volatile
+    var traditional: Boolean = false
+
     /** 语言切换的代数，作为重组触发器。 */
     @Volatile
     var tick: Int = 0
@@ -69,13 +79,18 @@ object I18n {
 val LocalLanguageTick = staticCompositionLocalOf { 0 }
 
 /**
- * 取当前语言的文案。中文在前、英文在后。
+ * 取当前语言的文案。简体在前、英文居中、台湾繁体在后。
  *
- * @param zh 中文文案（必填，也是英文缺失时的兜底）
+ * @param zh 简体中文文案（必填，也是其它语言缺失时的兜底）
  * @param en 英文文案；null = 不翻译，直接显示中文
+ * @param zhTw 台湾惯用繁体文案；null = 该条尚未翻译，繁体模式回退简体。
+ *   发版前由 scripts/check_i18n.py 强制检查所有 tr() 都必须带齐三语。
  */
-fun tr(zh: String, en: String? = null): String =
-    if (I18n.english && en != null) en else zh
+fun tr(zh: String, en: String? = null, zhTw: String? = null): String = when {
+    I18n.english && en != null -> en
+    I18n.traditional && zhTw != null -> zhTw
+    else -> zh
+}
 
 /**
  * 带格式参数的版本。
@@ -84,8 +99,8 @@ fun tr(zh: String, en: String? = null): String =
  * 可以各自决定占位符位置（例如「已清理 %s」/ "%s cleared"）——
  * 这是不用字符串拼接的原因：拼接顺序写死就没法适配英文语序。
  */
-fun tr(zh: String, en: String?, vararg args: Any?): String =
-    String.format(tr(zh, en), *args)
+fun tr(zh: String, en: String?, zhTw: String?, vararg args: Any?): String =
+    String.format(tr(zh, en, zhTw), *args)
 
 /** Composable 里读一下语言代数，强制本节点在语言切换时重组。 */
 @Composable

@@ -68,7 +68,7 @@ object NeteaseSource : LyricSource {
 
     override val id = "netease"
     override val displayName: String
-        get() = tr("网易云音乐", "NetEase Music")
+        get() = tr("网易云音乐", "NetEase Music", "網易雲音樂")
 
     private val HOSTS = listOf("music.163.com", "interface.music.163.com")
 

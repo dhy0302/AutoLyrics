@@ -175,7 +175,7 @@ fun SettingsScreen(
                     .padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
             ) {
                 Text(
-                    text = tr("设置", "Settings"),
+                    text = tr("设置", "Settings", "設定"),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -241,8 +241,8 @@ private fun ThemeToggleButton(
     ) {
         Icon(
             painter = painterResource(if (dark) R.drawable.ic_moon else R.drawable.ic_sun),
-            contentDescription = if (dark) tr("切换到白天模式", "Switch to light mode")
-                else tr("切换到夜间模式", "Switch to dark mode"),
+            contentDescription = if (dark) tr("切换到白天模式", "Switch to light mode", "切換至白天模式")
+                else tr("切换到夜间模式", "Switch to dark mode", "切換至夜間模式"),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(19.dp),
         )
@@ -262,46 +262,46 @@ private fun summaryOf(
         // 漏掉的话英文模式下这一行仍然是中文（最容易漏的地方，
         // 因为它们不长得像「界面文案」，实际却直接渲染出来）。
         add(
-            if (s.overlayEnabled) tr("桌面歌词 开", "Overlay on")
-            else tr("桌面歌词 关", "Overlay off")
+            if (s.overlayEnabled) tr("桌面歌词 开", "Overlay on", "桌面歌詞 開")
+            else tr("桌面歌词 关", "Overlay off", "桌面歌詞 關")
         )
     }.joinToString(" · ")
 
     SettingsPage.LYRIC_PAGE -> buildList {
         add("${s.inAppFontSizeSp.toInt()}sp")
-        if (s.inAppMinimal) add(tr("精简模式", "Minimal mode"))
-        if (s.wordByWordEnabled) add(tr("逐字", "Word"))
-        if (s.showTranslation) add(tr("译文", "Translation"))
+        if (s.inAppMinimal) add(tr("精简模式", "Minimal mode", "精簡模式"))
+        if (s.wordByWordEnabled) add(tr("逐字", "Word", "逐字"))
+        if (s.showTranslation) add(tr("译文", "Translation", "譯文"))
     }.joinToString(" · ")
 
     SettingsPage.OVERLAY -> buildList {
         add("${s.fontSizeSp.toInt()}sp")
         add(
-            if (s.overlayLineMode == "current_next") tr("含下一句", "With next line")
-            else tr("仅当前句", "Current line only")
+            if (s.overlayLineMode == "current_next") tr("含下一句", "With next line", "含下一句")
+            else tr("仅当前句", "Current line only", "僅目前句")
         )
-        if (s.overlayLocked) add(tr("已锁定", "Locked"))
+        if (s.overlayLocked) add(tr("已锁定", "Locked", "已鎖定"))
     }.joinToString(" · ")
 
     SettingsPage.SOURCES -> {
         val names = s.sourceOrder
             .filter { it in s.enabledSources }
             .map { org.eu.dinghongyu.autolyrics.lyric.LyricRepository.sourceName(it) }
-        if (names.isEmpty()) tr("全部已禁用", "All disabled") else names.joinToString(" → ")
+        if (names.isEmpty()) tr("全部已禁用", "All disabled", "全部已停用") else names.joinToString(" → ")
     }
 
     SettingsPage.APPS ->
-        if (s.blockedPackages.isEmpty()) tr("全部监听", "All apps")
-        else tr("${s.blockedPackages.size} 个已屏蔽", "${s.blockedPackages.size} blocked")
+        if (s.blockedPackages.isEmpty()) tr("全部监听", "All apps", "全部監聽")
+        else tr("${s.blockedPackages.size} 个已屏蔽", "${s.blockedPackages.size} blocked", "${s.blockedPackages.size} 個已封鎖")
 
     SettingsPage.ALIASES ->
-        if (s.artistAliases.isEmpty()) tr("未添加", "None")
-        else tr("${s.artistAliases.size} 个歌手", "${s.artistAliases.size} artists")
+        if (s.artistAliases.isEmpty()) tr("未添加", "None", "未新增")
+        else tr("${s.artistAliases.size} 个歌手", "${s.artistAliases.size} artists", "${s.artistAliases.size} 位歌手")
 
     SettingsPage.ENGINE -> buildList {
         add(s.precisionMode.label)
         if (s.globalOffsetMs != 0L) {
-            add(tr("偏移 ${s.globalOffsetMs}ms", "Offset ${s.globalOffsetMs} ms"))
+            add(tr("偏移 ${s.globalOffsetMs}ms", "Offset ${s.globalOffsetMs} ms", "偏移 ${s.globalOffsetMs}ms"))
         }
     }.joinToString(" · ")
 
@@ -309,13 +309,13 @@ private fun summaryOf(
     // 不用点进去也能看出缓存是不是被设成了有限期。
     SettingsPage.ADVANCED -> buildList {
         add(
-            if (s.cacheTtlDays <= 0) tr("缓存永久", "Cache permanent")
-            else tr("缓存 ${s.cacheTtlDays} 天", "Cache ${s.cacheTtlDays} d")
+            if (s.cacheTtlDays <= 0) tr("缓存永久", "Cache permanent", "快取永久")
+            else tr("缓存 ${s.cacheTtlDays} 天", "Cache ${s.cacheTtlDays} d", "快取 ${s.cacheTtlDays} 天")
         )
         if (s.cacheMaxFiles <= 0 && s.cacheMaxMegabytes <= 0) {
-            add(tr("容量不限", "No size limit"))
+            add(tr("容量不限", "No size limit", "容量不限"))
         } else {
-            add(tr("已限容量", "Size limited"))
+            add(tr("已限容量", "Size limited", "已限制容量"))
         }
     }.joinToString(" · ")
 

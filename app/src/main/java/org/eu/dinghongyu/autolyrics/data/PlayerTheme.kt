@@ -27,9 +27,9 @@ import org.eu.dinghongyu.autolyrics.i18n.tr
  * `androidx.media3.qj3`（主题预设表）：
  *
  * ```
- * PlayerTheme(tr("✨深色流光✨…", "Dark flowing…"), resId, -1,
+ * PlayerTheme(tr("✨深色流光✨…", "Dark flowing…", "✨深色流光✨…"), resId, -1,
  *             [#52000000, #1A000000])            // 主色 -1 = 白
- * PlayerTheme(tr("🍉浅色流光（2021 💕 夏日留念）", "Light flowing"), resId, rgb(40,40,40),
+ * PlayerTheme(tr("🍉浅色流光（2021 💕 夏日留念）", "Light flowing", "🍉淺色流光（2021 💕 夏日留念）"), resId, rgb(40,40,40),
  *             [#95FFFFFF, #2AFFFFFF])            // 主色 0xFF282828
  * ```
  *
@@ -91,8 +91,8 @@ enum class PlayerTheme(
 ) {
     /** 深色流光：压黑 + 白字基准（Salt 默认主题）。 */
     DARK(
-        label = tr("深色流光", "Dark flowing"),
-        desc = tr("封面被压暗，歌词按背景取白色系", "Cover darkened; light lyrics solved from the background"),
+        label = tr("深色流光", "Dark flowing", "深色流光"),
+        desc = tr("封面被压暗，歌词按背景取白色系", "Cover darkened; light lyrics solved from the background", "封面被壓暗，歌詞依背景取白色系"),
         lyricColor = 0xFFFFFFFF.toInt(),
         overlayColors = listOf(0x52000000.toInt(), 0x1A000000.toInt()),
         overlayStrength = 0.30f,
@@ -100,8 +100,8 @@ enum class PlayerTheme(
 
     /** 浅色流光：提白 + 深灰字基准（Salt「2021 夏日留念」主题）。 */
     LIGHT(
-        label = tr("浅色流光", "Light flowing"),
-        desc = tr("封面被提亮成亮底，歌词按背景取深色系", "Cover brightened; dark lyrics solved from the background"),
+        label = tr("浅色流光", "Light flowing", "淺色流光"),
+        desc = tr("封面被提亮成亮底，歌词按背景取深色系", "Cover brightened; dark lyrics solved from the background", "封面被提亮成亮底，歌詞依背景取深色系"),
         lyricColor = 0xFF282828.toInt(),
         overlayColors = listOf(0x95FFFFFF.toInt(), 0x2AFFFFFF.toInt()),
         overlayStrength = 0.30f,
@@ -121,7 +121,7 @@ enum class PlayerThemeMode(
      * v1.19.54：label/desc 改成 **getter** 而不是构造参数。
      *
      * 原因：枚举项在**类初始化时求值一次**。若写成构造参数
-     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global"))`，
+     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global", "跟隨全域"))`，
      * tr() 只在进程启动那一刻执行一次，之后切换语言永远读的是旧值——
      * 界面其它文字都换了，这三项还停在启动时的语言。
      * 改成每次读取都调用 tr()，切换语言后自然跟着变。
@@ -153,7 +153,7 @@ enum class PlayerThemeMode(
      * v1.19.54：label/desc 用 getter 而非构造参数。
      *
      * 原因：枚举项在**类初始化时求值一次**。若写成构造参数
-     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global"))`，
+     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global", "跟隨全域"))`，
      * tr() 只在进程启动那一刻执行一次，之后切换语言永远读的是旧值 ——
      * 界面其它文字都换了，这三项还停在启动时的语言。
      * 改成每次读取都调用 tr()，切换语言后自然跟着变。

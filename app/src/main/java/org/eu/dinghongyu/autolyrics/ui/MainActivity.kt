@@ -132,12 +132,16 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val english = when (settings.language) {
                 AppLanguage.ZH -> false
+                AppLanguage.ZH_TW -> false
                 AppLanguage.EN -> true
                 AppLanguage.AUTO -> !I18n.systemIsChinese()
             }
+            // v1.19.62：台湾繁体。与英文互斥；跟随系统时永远简体。
+            val traditional = settings.language == AppLanguage.ZH_TW
             // 组合期同步写（不是副作用）：tr() 可能在本帧更早的地方被求值，
             // 用 SideEffect 会慢一帧，首帧可能闪一下中文。
             I18n.english = english
+            I18n.traditional = traditional
 
             // v1.19.54：夜间模式跟随系统。darkMode 仍是「手动值」，
             // 跟随系统时用系统深色开关覆盖它——下游所有代码继续读同一个布尔，
@@ -711,7 +715,7 @@ private fun SourcesShell(onBack: () -> Unit) {
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
                 .statusBarsPadding()
         ) {
-            SettingsSubBar(title = tr("歌词源", "Lyric sources"), onBack = onBack)
+            SettingsSubBar(title = tr("歌词源", "Lyric sources", "歌詞來源"), onBack = onBack)
             DebugScreen(Modifier.weight(1f))
         }
 
@@ -734,7 +738,7 @@ private fun SourcesShell(onBack: () -> Unit) {
                         .background(MiuixTheme.colorScheme.background)
                         .statusBarsPadding()
                 ) {
-                    SettingsSubBar(title = tr("歌词源", "Lyric sources"), onBack = onBack)
+                    SettingsSubBar(title = tr("歌词源", "Lyric sources", "歌詞來源"), onBack = onBack)
                     DebugScreen(Modifier.weight(1f))
                 }
             }
@@ -766,7 +770,7 @@ private fun SettingsSubBar(title: String, onBack: () -> Unit) {
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_back),
-                contentDescription = tr("返回", "Back"),
+                contentDescription = tr("返回", "Back", "返回"),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )

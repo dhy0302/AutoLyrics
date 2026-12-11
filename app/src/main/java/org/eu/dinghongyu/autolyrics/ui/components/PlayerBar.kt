@@ -152,7 +152,7 @@ fun PlayerBar(
 
         if (!capabilities.canSeek) {
             Text(
-                text = tr("该播放器不支持拖动进度", "This player does not support seeking"),
+                text = tr("该播放器不支持拖动进度", "This player does not support seeking", "此播放器不支援拖曳進度"),
                 fontSize = 11.sp,
                 color = onTextColor.copy(alpha = 0.5f),
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -168,14 +168,14 @@ fun PlayerBar(
         ) {
             ControlButton(
                 icon = R.drawable.ic_skip_previous,
-                desc = tr("上一首", "Previous track"),
+                desc = tr("上一首", "Previous track", "上一首"),
                 enabled = capabilities.canSkipPrev,
                 tint = onTextColor,
                 onClick = onPrevious,
             )
             ControlButton(
                 icon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                desc = if (isPlaying) tr("暂停", "Pause") else tr("播放", "Play"),
+                desc = if (isPlaying) tr("暂停", "Pause", "暫停") else tr("播放", "Play", "播放"),
                 enabled = capabilities.canPlayPause,
                 onClick = onPlayPause,
                 size = 40.dp,
@@ -183,7 +183,7 @@ fun PlayerBar(
             )
             ControlButton(
                 icon = R.drawable.ic_skip_next,
-                desc = tr("下一首", "Next track"),
+                desc = tr("下一首", "Next track", "下一首"),
                 enabled = capabilities.canSkipNext,
                 tint = onTextColor,
                 onClick = onNext,

@@ -22,7 +22,7 @@ package org.eu.dinghongyu.autolyrics.data
  * 一次大规模重构，且 key 命名与「哪条文案改了要同步几处」会成为长期负担。
  *
  * 采用 [org.eu.dinghongyu.autolyrics.i18n.tr] 的「就地双语」方案：
- * 调用点长这样 `tr("清理缓存", "Clear cache")`，两种语言紧挨着写，
+ * 调用点长这样 `tr("清理缓存", "Clear cache", "清理快取")`，两种语言紧挨着写，
  * 不会出现「改了中文忘了英文」或 key 错位；切换语言只需换一个
  * CompositionLocal 的值，无需重启 Activity。
  */
@@ -33,6 +33,8 @@ enum class AppLanguage(
 ) {
     AUTO("auto", "跟随系统", "System"),
     ZH("zh", "简体中文", "简体中文"),
+    /** v1.19.62：台湾惯用繁体，排在简体之后（用户指定顺序）。 */
+    ZH_TW("zh-tw", "繁體中文", "Traditional Chinese"),
     EN("en", "English", "English"),
     ;
 

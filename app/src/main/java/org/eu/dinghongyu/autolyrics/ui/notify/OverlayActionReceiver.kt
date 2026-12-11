@@ -56,7 +56,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
         val wasOn = SettingsStore.current().overlayEnabled
         if (wasOn) {
             SettingsStore.update { it.copy(overlayEnabled = false) }
-            Toast.makeText(app, tr("桌面歌词已关闭", "Overlay lyrics turned off"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, tr("桌面歌词已关闭", "Overlay lyrics turned off", "桌面歌詞已關閉"), Toast.LENGTH_SHORT).show()
         } else {
             // v1.18.7：开启时把样式也归零——「锁定」与「透明背景」都恢复默认。
             //
@@ -71,7 +71,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
                     overlayTransparentBg = false,
                 )
             }
-            Toast.makeText(app, tr("桌面歌词已打开", "Overlay lyrics turned on"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, tr("桌面歌词已打开", "Overlay lyrics turned on", "桌面歌詞已開啟"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -89,7 +89,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
         SettingsStore.update { it.copy(overlayLocked = !was) }
         Toast.makeText(
             app,
-            if (was) tr("桌面歌词已解锁", "Overlay lyrics unlocked") else tr("桌面歌词已锁定", "Overlay lyrics locked"),
+            if (was) tr("桌面歌词已解锁", "Overlay lyrics unlocked", "桌面歌詞已解鎖") else tr("桌面歌词已锁定", "Overlay lyrics locked", "桌面歌詞已鎖定"),
             Toast.LENGTH_SHORT,
         ).show()
     }

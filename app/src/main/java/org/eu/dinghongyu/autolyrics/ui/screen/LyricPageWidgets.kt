@@ -91,13 +91,13 @@ internal fun RightTopAction(
     val label: String
     val action: () -> Unit
     when {
-        // 权限没给时优先引导开权限——这时tr("重取", "Refetch")没有意义（根本没有播放信息可查）
+        // 权限没给时优先引导开权限——这时tr("重取", "Refetch", "重取")没有意义（根本没有播放信息可查）
         !listenerOk -> {
-            label = tr("开权限", "Grant")
+            label = tr("开权限", "Grant", "開權限")
             action = onOpenListenerSettings
         }
         hasTrack -> {
-            label = tr("重取", "Refetch")
+            label = tr("重取", "Refetch", "重取")
             action = onRefresh
         }
         // 没权限问题也没在播：这个位置留空，不要摆一个点了没反应的按钮
@@ -147,7 +147,7 @@ Box(
 ) {
     Icon(
         painter = painterResource(if (expand) R.drawable.ic_expand else R.drawable.ic_collapse),
-        contentDescription = if (expand) tr("显示全部", "Show all") else tr("只看歌词", "Lyrics only"),
+        contentDescription = if (expand) tr("显示全部", "Show all", "顯示全部") else tr("只看歌词", "Lyrics only", "只看歌詞"),
         tint = color.copy(alpha = 0.62f),
         modifier = Modifier.size(16.dp),
     )
@@ -182,15 +182,15 @@ onOpenOverlaySettings: () -> Unit,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            tr("还需要以下权限", "Still needs these permissions"),
+            tr("还需要以下权限", "Still needs these permissions", "還需要以下權限"),
             color = lyricColor,
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
         )
         Spacer(Modifier.height(2.dp))
-        if (!listenerOk) PermissionRow(tr("通知读取（抓取播放信息必需）", "Notification access (required to read playback)"), lyricColor, onOpenListenerSettings)
-        if (!overlayOk) PermissionRow(tr("悬浮窗（桌面歌词）", "Display over other apps (overlay)"), lyricColor, onOpenOverlaySettings)
-        if (!notifyOk) PermissionRow(tr("发送通知（显示播放信息）", "Post notifications (show playback)"), lyricColor, onGrantNotifications)
+        if (!listenerOk) PermissionRow(tr("通知读取（抓取播放信息必需）", "Notification access (required to read playback)", "通知讀取（抓取播放資訊所需）"), lyricColor, onOpenListenerSettings)
+        if (!overlayOk) PermissionRow(tr("悬浮窗（桌面歌词）", "Display over other apps (overlay)", "懸浮視窗（桌面歌詞）"), lyricColor, onOpenOverlaySettings)
+        if (!notifyOk) PermissionRow(tr("发送通知（显示播放信息）", "Post notifications (show playback)", "傳送通知（顯示播放資訊）"), lyricColor, onGrantNotifications)
     }
 }
 
@@ -211,7 +211,7 @@ Row(
         color = lyricColor.copy(alpha = 0.82f),
     )
     Text(
-        tr("去开启 ›", "Enable ›"),
+        tr("去开启 ›", "Enable ›", "前往開啟 ›"),
         fontSize = 11.sp,
         color = lyricColor.copy(alpha = 0.62f),
     )
@@ -245,8 +245,8 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            if (waited) tr("播放检测未就绪：先点「重试」，无效再去系统设置重新开启「通知读取」", "Playback detection not ready: tap Retry first; if that fails, re-enable notification access in system settings")
-            else tr("正在恢复播放检测…", "Restoring playback detection…"),
+            if (waited) tr("播放检测未就绪：先点「重试」，无效再去系统设置重新开启「通知读取」", "Playback detection not ready: tap Retry first; if that fails, re-enable notification access in system settings", "播放偵測尚未就緒：先點「重試」，無效再至系統設定重新開啟「通知讀取」")
+            else tr("正在恢复播放检测…", "Restoring playback detection…", "正在恢復播放偵測…"),
             color = lyricColor,
             fontSize = 13.sp,
         )
@@ -256,7 +256,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
         ) {
             if (waited) {
                 Text(
-                    tr("去设置 ›", "Settings ›"),
+                    tr("去设置 ›", "Settings ›", "前往設定 ›"),
                     fontSize = 11.sp,
                     color = lyricColor.copy(alpha = 0.62f),
                     modifier = Modifier
@@ -266,7 +266,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
                 )
             }
             Text(
-                tr("重试", "Retry"),
+                tr("重试", "Retry", "重試"),
                 fontSize = 11.sp,
                 color = lyricColor,
                 modifier = Modifier
@@ -290,10 +290,10 @@ internal fun appLabel(pkg: String): String = when (pkg) {
 "com.spotify.music" -> "Spotify"
 "com.apple.android.music" -> "Apple Music"
 "com.google.android.apps.youtube.music" -> "YouTube Music"
-"com.netease.cloudmusic" -> tr("网易云", "NetEase")
-"com.tencent.qqmusic" -> tr("QQ音乐", "QQ Music")
-"com.kugou.android", "com.kugou.android.lite" -> tr("酷狗", "Kugou")
-"cn.kuwo.player" -> tr("酷我", "Kuwo")
+"com.netease.cloudmusic" -> tr("网易云", "NetEase", "網易雲")
+"com.tencent.qqmusic" -> tr("QQ音乐", "QQ Music", "QQ音樂")
+"com.kugou.android", "com.kugou.android.lite" -> tr("酷狗", "Kugou", "酷狗")
+"cn.kuwo.player" -> tr("酷我", "Kuwo", "酷我")
 else -> pkg.substringAfterLast('.')
 }
 

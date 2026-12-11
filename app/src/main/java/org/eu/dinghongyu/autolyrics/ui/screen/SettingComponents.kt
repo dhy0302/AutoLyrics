@@ -404,7 +404,7 @@ fun SliderRow(
                 // 键盘收起后「完成」不一定触发 onDone（部分输入法不发），
                 // 所以点输入框外的任意处也要提交：这里用一个确定按钮兜底。
                 Text(
-                    text = tr("确定", "OK"),
+                    text = tr("确定", "OK", "確定"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier

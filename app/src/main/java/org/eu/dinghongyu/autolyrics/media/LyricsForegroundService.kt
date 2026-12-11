@@ -209,7 +209,7 @@ class LyricsForegroundService : Service() {
         val placeholder = Notification.Builder(this, NotifyLyrics.CHANNEL_ID)
             .setSmallIcon(NotifyLyrics.SMALL_ICON_RES)
             .setContentTitle("AutoLyrics")
-            .setContentText(tr("正在启动…", "Starting…"))
+            .setContentText(tr("正在启动…", "Starting…", "正在啟動…"))
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)

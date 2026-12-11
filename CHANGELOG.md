@@ -29,6 +29,70 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.62 · build140
+
+### New: Traditional Chinese (Taiwan) — fully translated, not character conversion / 新增繁体中文（台湾）：逐条翻译，不是字形转换
+
+**English**
+
+A fourth language option, **Traditional Chinese**, added right after Simplified
+Chinese as requested. Crucially, this is **not** a simplified→traditional
+character conversion: Taiwan uses different vocabulary (快取/缓存, 設定/设置,
+字型/字体, 螢幕/屏幕…), so a glyph converter would produce text that reads
+wrong to Taiwanese users.
+
+Every one of the 328 `tr()` call sites now carries a third argument with a
+hand-written Taiwan-style translation (289 unique strings, 1:1 coverage). `tr()`
+picks: English → English, Traditional → third argument, Simplified → first.
+Language names themselves deliberately stay in their own script
+("简体中文" is not rewritten, so the picker stays unambiguous).
+
+**中文**
+
+新增第四种语言「繁體中文」，按你的要求排在简体之后。关键点：这**不是**
+简→繁字形转换——台湾用词不同（快取／缓存、設定／设置、字型／字体、
+螢幕／屏幕…），字形转换出来的文字台湾用户读起来会很别扭。
+
+328 处 `tr()` 调用全部补上第三个参数，填入逐条手写的台湾惯用译文
+（289 条唯一文案，全覆盖）。`tr()` 按语言取：英文取第二参数、
+繁体取第三参数、简体取第一参数。语言名本身刻意保持各自写法
+（「简体中文」不被改写），这样选择器里四个选项不会混淆。
+
+### Change: "Maintenance" moved to the bottom of the Advanced page / 维护板块移到高级页底部
+
+**English**
+
+The Maintenance group (clear all caches, clear cache and refetch current
+lyrics, delete custom font) moved from the About page to the bottom of
+Settings → Advanced, next to the cache rules it operates on.
+
+**中文**
+
+「维护」组（清理全部快取、清除快取并重新取得目前歌词、删除自订字型）
+从关于页移到「设置 → 高级」页最底部，与它操作的快取规则放在一起。
+
+### Build gate: three-language completeness check / 发版闸门：三语完整性检查
+
+**English**
+
+`scripts/check_i18n.py` now checks both that every Chinese literal is inside
+`tr()` **and** that every `tr()` has a third (Traditional) argument. The script
+is wired into CI as a hard gate before compilation, so a newly added string
+missing its Taiwan translation blocks the build instead of reaching users as
+Simplified Chinese. Data-only strings use a precise inline `I18N_DATA` marker
+rather than whole-file exemptions, so new omissions in those files are still
+caught.
+
+**中文**
+
+`scripts/check_i18n.py` 现在同时检查「中文文案是否被 tr() 包住」和
+「每个 tr() 是否有第三个繁体参数」。脚本已作为编译前的硬闸门接入 CI，
+新增文案漏写繁体译文会阻断构建，而不是让繁体用户看到简体。
+纯数据文案用精确的行内 `I18N_DATA` 标记豁免（不是整文件豁免），
+所以那些文件里将来新增的漏译照样能被抓到。
+
+---
+
 ## v1.19.61 · build139
 
 ### Fix: tap-to-type on the Advanced sliders never opened the keyboard / 修复：高级页点数字唤不出输入法

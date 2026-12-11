@@ -89,20 +89,20 @@ fun LyricPageSettings() {
     }
     Column {
         // v1.19.52：原叫「外观」——与一级页新增的「外观」重名，改为「主题与颜色」。
-        GroupHeader(tr("主题与颜色", "Theme & colors"))
+        GroupHeader(tr("主题与颜色", "Theme & colors", "主題與顏色"))
         SettingCard {
             // v1.19.34：歌词页主题改成三档。
             // 默认「跟随全局」：设置页右上角那个太阳/月亮切到白天，歌词页就是
             // 浅色流光；切到夜间就是深色流光。也可用下面两档强制。
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    tr("歌词页主题", "Lyrics page theme"),
+                    tr("歌词页主题", "Lyrics page theme", "歌詞頁主題"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    tr("默认跟随全局白天/夜间切换；歌词颜色按背景自动求解（Salt 同款半透明字色）", "Follows the global light/dark switch; lyric color is solved from the background (Salt-style translucent text)"),
+                    tr("默认跟随全局白天/夜间切换；歌词颜色按背景自动求解（Salt 同款半透明字色）", "Follows the global light/dark switch; lyric color is solved from the background (Salt-style translucent text)", "預設跟隨全域白天／夜間切換；歌詞顏色依背景自動求解（Salt 同款半透明字色）"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
@@ -121,7 +121,7 @@ fun LyricPageSettings() {
             )
             SettingDivider()
             SliderRow(
-                label = tr("歌词字号", "Lyric text size"),
+                label = tr("歌词字号", "Lyric text size", "歌詞字級"),
                 valueLabel = "${s.inAppFontSizeSp.toInt()} sp",
                 value = s.inAppFontSizeSp,
                 valueRange = 12f..40f,
@@ -129,14 +129,14 @@ fun LyricPageSettings() {
             SettingDivider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    tr("歌词颜色", "Lyric color"),
+                    tr("歌词颜色", "Lyric color", "歌詞顏色"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        tr("默认按背景自动取色（Salt 同款半透明字色，每首歌随封面变化）。在这里改色会固定成你选的颜色。", "Auto-picked from the background (Salt-style translucent text, varies per cover). Picking a color fixes it.")
+                        tr("默认按背景自动取色（Salt 同款半透明字色，每首歌随封面变化）。在这里改色会固定成你选的颜色。", "Auto-picked from the background (Salt-style translucent text, varies per cover). Picking a color fixes it.", "預設依背景自動取色（Salt 同款半透明字色，每首歌隨封面變化）。在此改色會固定為你選擇的顏色。")
                     } else {
                         "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，不再随背景自动取色；未唱部分自动降低亮度。"
                     },
@@ -164,7 +164,7 @@ fun LyricPageSettings() {
                 if (s.inAppTextColor != 0) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        tr("恢复自动取色", "Restore auto color"),
+                        tr("恢复自动取色", "Restore auto color", "還原自動取色"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable {
@@ -175,79 +175,79 @@ fun LyricPageSettings() {
             }
             SettingDivider()
             SwitchRow(
-                tr("保持屏幕常亮", "Keep screen on"),
+                tr("保持屏幕常亮", "Keep screen on", "保持螢幕常亮"),
                 s.keepScreenOn,
-                subtitle = tr("停留在歌词页时不自动熄屏；离开歌词页自动恢复系统设置", "Keep the screen awake on the lyrics page; restored when leaving"),
+                subtitle = tr("停留在歌词页时不自动熄屏；离开歌词页自动恢复系统设置", "Keep the screen awake on the lyrics page; restored when leaving", "停留在歌詞頁時不自動熄螢；離開歌詞頁自動還原系統設定"),
             ) { v -> SettingsStore.update { it.copy(keepScreenOn = v) } }
             SettingDivider()
             SwitchRow(
-                tr("精简模式", "Minimal mode"),
+                tr("精简模式", "Minimal mode", "精簡模式"),
                 s.inAppMinimal,
-                subtitle = tr("隐藏封面、歌名与进度条，只留歌词（也可直接点封面切换）", "Hide cover, title and progress; lyrics only (tap the cover to toggle)"),
+                subtitle = tr("隐藏封面、歌名与进度条，只留歌词（也可直接点封面切换）", "Hide cover, title and progress; lyrics only (tap the cover to toggle)", "隱藏封面、歌名與進度條，只留歌詞（也可直接點封面切換）"),
             ) { v -> SettingsStore.update { it.copy(inAppMinimal = v) } }
         }
 
-        GroupHeader(tr("歌词内容", "Lyric content"))
+        GroupHeader(tr("歌词内容", "Lyric content", "歌詞內容"))
         SettingCard {
             SwitchRow(
-                tr("逐字染色", "Word-by-word coloring"),
+                tr("逐字染色", "Word-by-word coloring", "逐字染色"),
                 s.wordByWordEnabled,
-                subtitle = tr("拿到逐字歌词时按字擦亮；关闭则整行高亮", "Light up word by word when available; off highlights whole lines"),
+                subtitle = tr("拿到逐字歌词时按字擦亮；关闭则整行高亮", "Light up word by word when available; off highlights whole lines", "取得逐字歌詞時逐字擦亮；關閉則整行Highlight"),
             ) { v -> SettingsStore.update { it.copy(wordByWordEnabled = v) } }
             SettingDivider()
             SwitchRow(
-                tr("显示译文", "Show translation"),
+                tr("显示译文", "Show translation", "顯示譯文"),
                 s.showTranslation,
-                subtitle = tr("在原文下方以小字显示翻译行", "Show the translation in small text under each line"),
+                subtitle = tr("在原文下方以小字显示翻译行", "Show the translation in small text under each line", "在原文下方以小字顯示翻譯行"),
             ) { v -> SettingsStore.update { it.copy(showTranslation = v) } }
             SettingDivider()
             // v1.19.57：从「外观 → 详细设置」移到此处（用户要求）。
             // 它管的是歌词正文的排版，和「逐字染色 / 显示译文」是同一类偏好，
             // 放在歌词页设置里比放在外观页更符合「改歌词长什么样就去歌词页找」。
             SwitchRow(
-                tr("歌词居中显示", "Center lyrics"),
+                tr("歌词居中显示", "Center lyrics", "歌詞置中顯示"),
                 s.lyricCentered,
                 subtitle = tr(
                     "每行歌词水平居中；默认居左（与 Salt / Apple Music 一致）",
-                    "Center each line; off means left-aligned like Salt / Apple Music",
+                    "Center each line; off means left-aligned like Salt / Apple Music", "每行歌詞水平置中；預設靠左（與 Salt / Apple Music 一致）",
                 ),
             ) { v -> SettingsStore.update { it.copy(lyricCentered = v) } }
         }
 
-        GroupHeader(tr("桌面悬浮窗", "Desktop overlay"))
+        GroupHeader(tr("桌面悬浮窗", "Desktop overlay", "桌面懸浮視窗"))
         SettingCard {
             // v1.8.3。归在这一组而不是「歌词内容」里，是因为它描述的是
             // 歌词页**对悬浮窗的影响**，用户找的时候是冲着"悬浮窗"去的。
             SwitchRow(
-                tr("在歌词页时隐藏悬浮窗", "Hide overlay on the lyrics page"),
+                tr("在歌词页时隐藏悬浮窗", "Hide overlay on the lyrics page", "在歌詞頁時隱藏懸浮視窗"),
                 s.hideOverlayInLyricsPage,
-                subtitle = tr("普通与精简模式都算：看歌词时桌面不再飘同一份内容，离开后自动回来", "Both normal and minimal modes; the overlay returns when you leave"),
+                subtitle = tr("普通与精简模式都算：看歌词时桌面不再飘同一份内容，离开后自动回来", "Both normal and minimal modes; the overlay returns when you leave", "一般與精簡模式皆適用：看歌詞時桌面不再飄同一份內容，離開後自動回來"),
             ) { v -> SettingsStore.update { it.copy(hideOverlayInLyricsPage = v) } }
         }
 
-        GroupHeader(tr("背景", "Background"))
+        GroupHeader(tr("背景", "Background", "背景"))
         SettingCard {
             SwitchRow(
-                tr("流动背景", "Flowing background"),
+                tr("流动背景", "Flowing background", "流動背景"),
                 s.fluidBackground,
-                subtitle = tr("以封面驱动的 Salt 式流光（三层旋转 + 模糊合成）；关闭则为静态磨砂封面", "Cover-driven Salt-style flowing light (three rotating layers, blurred); off uses a static blurred cover"),
+                subtitle = tr("以封面驱动的 Salt 式流光（三层旋转 + 模糊合成）；关闭则为静态磨砂封面", "Cover-driven Salt-style flowing light (three rotating layers, blurred); off uses a static blurred cover", "以封面驅動的 Salt 式流光（三層旋轉 + 模糊合成）；關閉則為靜態磨砂封面"),
             ) { v -> SettingsStore.update { it.copy(fluidBackground = v) } }
             SettingDivider()
             SwitchRow(
-                tr("暂停时冻结背景动画", "Freeze background while paused"),
+                tr("暂停时冻结背景动画", "Freeze background while paused", "暫停時凍結背景動畫"),
                 s.freezeBackdropOnPause,
-                subtitle = tr("暂停约 2 秒后停止背景运算以省电；切歌间隙不会误冻", "Stops rendering about 2s after pausing to save power; song gaps are not frozen"),
+                subtitle = tr("暂停约 2 秒后停止背景运算以省电；切歌间隙不会误冻", "Stops rendering about 2s after pausing to save power; song gaps are not frozen", "暫停約 2 秒後停止背景運算以省電；切歌間隙不會誤凍"),
             ) { v -> SettingsStore.update { it.copy(freezeBackdropOnPause = v) } }
         }
 
-        GroupHeader(tr("当前生效", "Currently effective"))
+        GroupHeader(tr("当前生效", "Currently effective", "目前生效"))
         SettingCard {
             val activeColor = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor
-            InfoRow(tr("歌词页主题", "Lyrics page theme"), activeTheme.label)
+            InfoRow(tr("歌词页主题", "Lyrics page theme", "歌詞頁主題"), activeTheme.label)
             SettingDivider()
-            InfoRow(tr("已唱 / 逐字擦亮色", "Sung / word-by-word color"), colorLabel(Color(activeColor), activeColor))
+            InfoRow(tr("已唱 / 逐字擦亮色", "Sung / word-by-word color", "已唱／逐字擦亮色"), colorLabel(Color(activeColor), activeColor))
             SettingDivider()
-            InfoRow(tr("未唱部分", "Unsung part"), colorLabel(Color(activeColor).copy(alpha = 0.45f), activeColor))
+            InfoRow(tr("未唱部分", "Unsung part", "未唱部分"), colorLabel(Color(activeColor).copy(alpha = 0.45f), activeColor))
         }
     }
 }
@@ -264,10 +264,10 @@ private fun colorLabel(c: Color, argb: Int): String =
 fun OverlaySettings() {
     val s by SettingsStore.settings.collectAsState()
     Column {
-        GroupHeader(tr("文字", "Text"))
+        GroupHeader(tr("文字", "Text", "文字"))
         SettingCard {
             SliderRow(
-                label = tr("字号", "Text size"),
+                label = tr("字号", "Text size", "字級"),
                 valueLabel = "${s.fontSizeSp.toInt()} sp",
                 value = s.fontSizeSp,
                 valueRange = 12f..30f,
@@ -275,7 +275,7 @@ fun OverlaySettings() {
             SettingDivider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    tr("字体颜色", "Text color"),
+                    tr("字体颜色", "Text color", "字型顏色"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -296,51 +296,51 @@ fun OverlaySettings() {
             }
         }
 
-        GroupHeader(tr("显示内容", "Content"))
+        GroupHeader(tr("显示内容", "Content", "顯示內容"))
         SettingCard {
             OptionGroup(
                 options = listOf(
-                    tr("仅当前句", "Current line only") to "current",
-                    tr("当前句 + 下一句", "Current + next line") to "current_next",
+                    tr("仅当前句", "Current line only", "僅目前句") to "current",
+                    tr("当前句 + 下一句", "Current + next line", "目前句 + 下一句") to "current_next",
                 ),
                 selected = s.overlayLineMode,
                 onSelect = { v -> SettingsStore.update { it.copy(overlayLineMode = v) } },
             )
             SettingDivider()
             SwitchRow(
-                tr("显示译文", "Show translation"),
+                tr("显示译文", "Show translation", "顯示譯文"),
                 s.overlayTranslation,
-                subtitle = tr("悬浮窗空间小，默认关闭（与歌词页独立）", "Off by default since the overlay is small (independent of the lyrics page)"),
+                subtitle = tr("悬浮窗空间小，默认关闭（与歌词页独立）", "Off by default since the overlay is small (independent of the lyrics page)", "懸浮視窗空間小，預設關閉（與歌詞頁獨立）"),
             ) { v -> SettingsStore.update { it.copy(overlayTranslation = v) } }
             SettingDivider()
             SwitchRow(
-                tr("逐字染色", "Word-by-word coloring"),
+                tr("逐字染色", "Word-by-word coloring", "逐字染色"),
                 s.overlayWordByWord,
-                subtitle = tr("开启后按字擦亮；关闭则整行高亮（与歌词页独立）", "Light up word by word when on; whole lines when off (independent of the lyrics page)"),
+                subtitle = tr("开启后按字擦亮；关闭则整行高亮（与歌词页独立）", "Light up word by word when on; whole lines when off (independent of the lyrics page)", "開啟後逐字擦亮；關閉則整行Highlight（與歌詞頁獨立）"),
             ) { v -> SettingsStore.update { it.copy(overlayWordByWord = v) } }
         }
 
-        GroupHeader(tr("行为", "Behavior"))
+        GroupHeader(tr("行为", "Behavior", "行為"))
         SettingCard {
             SwitchRow(
-                tr("锁定位置", "Lock position"),
+                tr("锁定位置", "Lock position", "鎖定位置"),
                 s.overlayLocked,
                 // v1.18.8：解锁入口只剩这里。
                 // v1.19.46：通知栏「解锁桌面歌词」按钮回归——文案随之更新，
                 // 不再说「只能回设置页解」。
-                subtitle = tr("锁定后只显示歌词、不可拖动、点击穿透；可在通知栏或此处解锁", "Lyrics only, no dragging, taps pass through; unlock from the notification or here"),
+                subtitle = tr("锁定后只显示歌词、不可拖动、点击穿透；可在通知栏或此处解锁", "Lyrics only, no dragging, taps pass through; unlock from the notification or here", "鎖定後只顯示歌詞、不可拖曳、點擊穿透；可從通知欄或此處解鎖"),
             ) { v -> SettingsStore.update { it.copy(overlayLocked = v) } }
             SettingDivider()
             SwitchRow(
-                tr("透明背景", "Transparent background"),
+                tr("透明背景", "Transparent background", "透明背景"),
                 s.overlayTransparentBg,
-                subtitle = tr("不渲染底框，纯文字叠加在任意画面上；悬浮窗标题行也能切", "No background panel; text only over any app (also toggleable in the overlay title bar)"),
+                subtitle = tr("不渲染底框，纯文字叠加在任意画面上；悬浮窗标题行也能切", "No background panel; text only over any app (also toggleable in the overlay title bar)", "不繪製底框，純文字疊加在任意畫面上；懸浮視窗標題列也能切換"),
             ) { v -> SettingsStore.update { it.copy(overlayTransparentBg = v) } }
             SettingDivider()
             SwitchRow(
-                tr("暂停时自动隐藏", "Auto-hide when paused"),
+                tr("暂停时自动隐藏", "Auto-hide when paused", "暫停時自動隱藏"),
                 s.autoHideOnPause,
-                subtitle = tr("歌曲暂停或停止时收起悬浮窗", "Collapse the overlay when playback pauses or stops"),
+                subtitle = tr("歌曲暂停或停止时收起悬浮窗", "Collapse the overlay when playback pauses or stops", "歌曲暫停或停止時收起懸浮視窗"),
             ) { v -> SettingsStore.update { it.copy(autoHideOnPause = v) } }
         }
     }
@@ -354,7 +354,7 @@ fun OverlaySettings() {
 fun SourceSettings() {
     val s by SettingsStore.settings.collectAsState()
     Column {
-        GroupHeader(tr("启用与顺序", "Enabled & order"))
+        GroupHeader(tr("启用与顺序", "Enabled & order", "啟用與順序"))
         HintText("从上到下依次尝试，前一个拿不到就自动回退到下一个。")
         SettingCard {
             s.sourceOrder.forEachIndexed { i, sourceId ->
@@ -383,7 +383,7 @@ fun SourceSettings() {
                 )
             }
         }
-        HintText(tr("至少保留一个源，全部禁用将拿不到任何歌词。", "Keep at least one source enabled; disabling all means no lyrics at all."))
+        HintText(tr("至少保留一个源，全部禁用将拿不到任何歌词。", "Keep at least one source enabled; disabling all means no lyrics at all.", "至少保留一個來源，全部停用將無法取得任何歌詞。"))
     }
 }
 
@@ -411,7 +411,7 @@ private fun SourceRow(
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             )
             Text(
-                text = if (enabled) tr("已启用", "On") else tr("已禁用", "Off"),
+                text = if (enabled) tr("已启用", "On", "已啟用") else tr("已禁用", "Off", "已停用"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )
@@ -461,13 +461,13 @@ fun BlockedAppsPage(permTick: Int) {
     }
 
     Column {
-        GroupHeader(tr("不监听的应用", "Apps excluded"))
+        GroupHeader(tr("不监听的应用", "Apps excluded", "不監聽的應用程式"))
         HintText("关掉某个应用后，它播放时不会再抓取信息，也不会出歌词。")
 
         if (detected.isEmpty()) {
             SettingCard {
                 Text(
-                    tr("暂未检测到任何播放中的应用", "No apps currently playing detected"),
+                    tr("暂未检测到任何播放中的应用", "No apps currently playing detected", "暫未偵測到任何播放中的應用程式"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -529,7 +529,7 @@ fun BlockedAppsPage(permTick: Int) {
         }
 
         Spacer(Modifier.height(10.dp))
-        SecondaryButton(tr("重新检测播放中的应用", "Rescan for playing apps")) { refreshKey++ }
+        SecondaryButton(tr("重新检测播放中的应用", "Rescan for playing apps", "重新偵測播放中的應用程式")) { refreshKey++ }
     }
 }
 
@@ -537,12 +537,12 @@ private fun friendlyAppName(pkg: String): String = when (pkg) {
     "com.spotify.music" -> "Spotify"
     "com.apple.android.music" -> "Apple Music"
     "com.google.android.apps.youtube.music" -> "YouTube Music"
-    "com.netease.cloudmusic" -> tr("网易云音乐", "NetEase Music")
-    "com.tencent.qqmusic" -> tr("QQ 音乐", "QQ Music")
-    "com.kugou.android", "com.kugou.android.lite" -> tr("酷狗音乐", "Kugou Music")
-    "cn.kuwo.player" -> tr("酷我音乐", "Kuwo Music")
-    "com.tencent.qqmusiccar" -> tr("QQ 音乐（车机）", "QQ Music (car)")
-    "com.music.163.mobile" -> tr("网易云音乐（旧版）", "NetEase Music (legacy)")
+    "com.netease.cloudmusic" -> tr("网易云音乐", "NetEase Music", "網易雲音樂")
+    "com.tencent.qqmusic" -> tr("QQ 音乐", "QQ Music", "QQ 音樂")
+    "com.kugou.android", "com.kugou.android.lite" -> tr("酷狗音乐", "Kugou Music", "酷狗音樂")
+    "cn.kuwo.player" -> tr("酷我音乐", "Kuwo Music", "酷我音樂")
+    "com.tencent.qqmusiccar" -> tr("QQ 音乐（车机）", "QQ Music (car)", "QQ 音樂（車機）")
+    "com.music.163.mobile" -> tr("网易云音乐（旧版）", "NetEase Music (legacy)", "網易雲音樂（舊版）")
     else -> pkg.substringAfterLast('.')
 }
 
@@ -554,7 +554,7 @@ private fun friendlyAppName(pkg: String): String = when (pkg) {
 fun EngineSettings() {
     val s by SettingsStore.settings.collectAsState()
     Column {
-        GroupHeader(tr("时间精度", "Time precision"))
+        GroupHeader(tr("时间精度", "Time precision", "時間精度"))
         SettingCard {
             OptionGroup(
                 options = PrecisionMode.entries.map { it.label to it.name },
@@ -568,21 +568,21 @@ fun EngineSettings() {
         }
         HintText(s.precisionMode.desc)
 
-        GroupHeader(tr("时间校准", "Time calibration"))
+        GroupHeader(tr("时间校准", "Time calibration", "時間校準"))
         SettingCard {
             SliderRow(
-                label = tr("全局偏移", "Global offset"),
+                label = tr("全局偏移", "Global offset", "全域偏移"),
                 valueLabel = "${s.globalOffsetMs} ms",
                 value = s.globalOffsetMs.toFloat(),
                 valueRange = -3000f..3000f,
                 steps = 59,
             ) { v -> SettingsStore.update { st -> st.copy(globalOffsetMs = v.toLong()) } }
         }
-        HintText(tr("歌词比歌曲快/慢时用它微调。正数=歌词延后出现。", "Fine-tune if lyrics run ahead or behind. Positive delays the lyrics."))
+        HintText(tr("歌词比歌曲快/慢时用它微调。正数=歌词延后出现。", "Fine-tune if lyrics run ahead or behind. Positive delays the lyrics.", "歌詞比歌曲快／慢時用它微調。正數＝歌詞延後出現。"))
 
         // v1.19.54：「维护」整组已移到「关于」页（MaintenanceSection）——
         // 缓存与自定义字体属于应用级资产，不属于引擎参数。
-        HintText(tr("清理缓存、删除自定义字体等维护操作已移到「关于」页。", "Cache clearing and font removal moved to the About page."))
+        HintText(tr("清理缓存、删除自定义字体等维护操作已移到「关于」页。", "Cache clearing and font removal moved to the About page.", "清理快取、刪除自訂字型等維護操作已移至「關於」頁。"))
     }
 }
 

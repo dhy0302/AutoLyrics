@@ -75,9 +75,9 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             Toast.makeText(
                 ctx,
                 if (name != null) {
-                    tr("已应用字体：$name", "Font applied: $name")
+                    tr("已应用字体：$name", "Font applied: $name", "已套用字型：$name")
                 } else {
-                    tr("字体文件无法识别，请选择 ttf 或 otf", "Unrecognized font file, choose a ttf or otf")
+                    tr("字体文件无法识别，请选择 ttf 或 otf", "Unrecognized font file, choose a ttf or otf", "無法辨識字型檔，請選擇 ttf 或 otf")
                 },
                 Toast.LENGTH_SHORT,
             ).show()
@@ -86,22 +86,22 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
 
     Column {
         // ---- 明暗 ----
-        GroupHeader(tr("明暗", "Appearance mode"))
+        GroupHeader(tr("明暗", "Appearance mode", "外觀模式"))
         SettingCard {
             // v1.19.54：跟随系统开关。打开后手动值被系统深色开关覆盖，
             // 下面的白天/夜间开关置灰（而不是隐藏——让用户看到它被接管了）。
             SwitchRow(
-                label = tr("跟随系统", "Follow system"),
-                subtitle = tr("由系统的深色模式开关决定；关闭后可手动选择白天或夜间", "Driven by the system dark mode; turn off to pick light or dark manually"),
+                label = tr("跟随系统", "Follow system", "跟隨系統"),
+                subtitle = tr("由系统的深色模式开关决定；关闭后可手动选择白天或夜间", "Driven by the system dark mode; turn off to pick light or dark manually", "由系統的深色模式開關決定；關閉後可手動選擇白天或夜間"),
                 checked = s.darkModeFollowSystem,
             ) { v -> SettingsStore.update { st -> st.copy(darkModeFollowSystem = v) } }
             SettingDivider()
             SwitchRow(
-                label = tr("夜间模式", "Dark mode"),
+                label = tr("夜间模式", "Dark mode", "夜間模式"),
                 subtitle = if (s.darkModeFollowSystem) {
-                    tr("当前跟随系统，手动切换会自动关闭跟随", "Following system; toggling will turn follow off")
+                    tr("当前跟随系统，手动切换会自动关闭跟随", "Following system; toggling will turn follow off", "目前跟隨系統，手動切換會自動關閉跟隨")
                 } else {
-                    tr("墨黑底 + 象牙白字", "Ink-black background with ivory text")
+                    tr("墨黑底 + 象牙白字", "Ink-black background with ivory text", "墨黑底 + 象牙白字")
                 },
                 checked = s.darkMode,
                 onCheckedChange = {
@@ -115,15 +115,15 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             if (s.darkModeFollowSystem || effectiveDark) {
                 SettingDivider()
                 SwitchRow(
-                    label = tr("OLED 纯黑", "OLED true black"),
-                    subtitle = tr("夜间背景用纯黑替代深灰；OLED 屏幕上黑色像素不发光，更省电", "Pure black instead of dark grey; unlit pixels save power on OLED"),
+                    label = tr("OLED 纯黑", "OLED true black", "OLED 純黑"),
+                    subtitle = tr("夜间背景用纯黑替代深灰；OLED 屏幕上黑色像素不发光，更省电", "Pure black instead of dark grey; unlit pixels save power on OLED", "夜間背景以純黑取代深灰；OLED 螢幕上黑色像素不發光，更省電"),
                     checked = s.oledBlack,
                 ) { v -> SettingsStore.update { st -> st.copy(oledBlack = v) } }
             }
         }
 
         // ---- 界面风格 ----
-        GroupHeader(tr("界面风格", "Interface style"))
+        GroupHeader(tr("界面风格", "Interface style", "介面風格"))
         SettingCard {
             OptionGroup(
                 options = UiStyle.entries.map { styleLabel(it) to it.id },
@@ -135,32 +135,32 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
         }
 
         // ---- 字体 ----
-        GroupHeader(tr("字体", "Font"))
+        GroupHeader(tr("字体", "Font", "字型"))
         SettingCard {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    text = tr("自定义字体", "Custom font"),
+                    text = tr("自定义字体", "Custom font", "自訂字型"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
-                        installing -> tr("正在应用…", "Applying…")
+                        installing -> tr("正在应用…", "Applying…", "正在套用…")
                         CustomFont.displayName != null -> tr(
                             "当前：${CustomFont.displayName}（已复制到应用私有目录，原文件删除也不影响）",
-                            "Current: ${CustomFont.displayName} (copied into app storage; safe if the original is deleted)",
+                            "Current: ${CustomFont.displayName} (copied into app storage; safe if the original is deleted)", "目前：${CustomFont.displayName}（已複製到應用程式私有目錄，原檔刪除也不影響）",
                         )
-                        else -> tr("选择本地的 ttf / otf 字体文件，替换应用内全部文字（含歌词与桌面悬浮窗）", "Pick a local ttf / otf file to replace all text (lyrics and overlay included)")
+                        else -> tr("选择本地的 ttf / otf 字体文件，替换应用内全部文字（含歌词与桌面悬浮窗）", "Pick a local ttf / otf file to replace all text (lyrics and overlay included)", "選擇本機的 ttf / otf 字型檔，取代應用程式內所有文字（含歌詞與桌面懸浮視窗）")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(12.dp))
                 SecondaryButton(
-                    if (installing) tr("正在应用…", "Applying…")
-                    else if (CustomFont.displayName != null) tr("更换字体", "Change font")
-                    else tr("选择字体文件", "Choose font file")
+                    if (installing) tr("正在应用…", "Applying…", "正在套用…")
+                    else if (CustomFont.displayName != null) tr("更换字体", "Change font", "更換字型")
+                    else tr("选择字体文件", "Choose font file", "選擇字型檔")
                 ) {
                     if (installing) return@SecondaryButton
                     // mime 写成 */* 而不是 font/ttf：不少文件管理器给 ttf 报
@@ -171,13 +171,17 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
         }
 
         // ---- 语言 ----
-        GroupHeader(tr("语言", "Language"))
+        GroupHeader(tr("语言", "Language", "語言"))
         SettingCard {
             OptionGroup(
                 options = AppLanguage.entries.map {
                     when (it) {
-                        AppLanguage.AUTO -> tr("跟随系统", "System")
+                        AppLanguage.AUTO -> tr("跟随系统", "System", "跟隨系統")
                         AppLanguage.ZH -> "简体中文"
+                        // 语言名显示自身写法，故意不走 tr()，
+                        // 否则繁体模式下「简体中文」会被选项列表本身的
+                        // 简繁规则影响（虽然这里没传 zhTw，但语义要清晰）。
+                        AppLanguage.ZH_TW -> "繁體中文"
                         AppLanguage.EN -> "English"
                     } to it.id
                 },
@@ -186,10 +190,14 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                     val lang = AppLanguage.fromId(id)
                     // 立即写全局状态，让同一帧内的 Toast 等非 Composable
                     // 调用点也拿到新语言；tick 自增触发整树重组。
-                    I18n.english = when (lang) {
-                        AppLanguage.ZH -> false
-                        AppLanguage.EN -> true
-                        AppLanguage.AUTO -> !I18n.systemIsChinese()
+                    when (lang) {
+                        AppLanguage.ZH -> { I18n.english = false; I18n.traditional = false }
+                        AppLanguage.ZH_TW -> { I18n.english = false; I18n.traditional = true }
+                        AppLanguage.EN -> { I18n.english = true; I18n.traditional = false }
+                        AppLanguage.AUTO -> {
+                            I18n.english = !I18n.systemIsChinese()
+                            I18n.traditional = false
+                        }
                     }
                     I18n.tick++
                     SettingsStore.update { st -> st.copy(language = lang) }
@@ -198,12 +206,12 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
         }
 
         // ---- 强调色 ----
-        GroupHeader(tr("强调色", "Accent color"))
+        GroupHeader(tr("强调色", "Accent color", "強調色"))
         SettingCard {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SwitchRow(
-                    label = tr("动态取色（Material You）", "Dynamic color (Material You)"),
-                    subtitle = tr("强调色与表面色跟随系统壁纸自动生成", "Accent and surface colors derive from your wallpaper"),
+                    label = tr("动态取色（Material You）", "Dynamic color (Material You)", "動態取色（Material You）"),
+                    subtitle = tr("强调色与表面色跟随系统壁纸自动生成", "Accent and surface colors derive from your wallpaper", "強調色與表面色跟隨系統桌布自動產生"),
                     checked = s.dynamicColor,
                 ) { v -> SettingsStore.update { it.copy(dynamicColor = v) } }
                 SettingDivider()
@@ -212,8 +220,8 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 Text(
                     text = when {
                         s.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                            tr("正在跟随壁纸取色；关闭上面的开关后可自选强调色", "Following your wallpaper; turn the switch off to pick an accent")
-                        s.accentColor == 0 -> tr("当前使用内置强调色（钢蓝）", "Using the built-in accent (steel blue)")
+                            tr("正在跟随壁纸取色；关闭上面的开关后可自选强调色", "Following your wallpaper; turn the switch off to pick an accent", "正在跟隨桌布取色；關閉上方開關後可自訂強調色")
+                        s.accentColor == 0 -> tr("当前使用内置强调色（钢蓝）", "Using the built-in accent (steel blue)", "目前使用內建強調色（鋼藍）")
                         else -> tr(
                             "当前强调色 #${"%06X".format(s.accentColor and 0xFFFFFF)}",
                             "Accent #${"%06X".format(s.accentColor and 0xFFFFFF)}",
@@ -232,46 +240,46 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
 
         // ---- 系统 ----
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            GroupHeader(tr("系统", "System"))
+            GroupHeader(tr("系统", "System", "系統"))
             SettingCard {
                 SwitchRow(
-                    label = tr("预测性返回手势", "Predictive back gesture"),
-                    subtitle = tr("返回时预览目标页面并跟随手指；关闭则立即返回", "Preview the destination while swiping back; turn off to return instantly"),
+                    label = tr("预测性返回手势", "Predictive back gesture", "預測式返回手勢"),
+                    subtitle = tr("返回时预览目标页面并跟随手指；关闭则立即返回", "Preview the destination while swiping back; turn off to return instantly", "返回時預覽目標頁面並跟隨手指；關閉則立即返回"),
                     checked = s.predictiveBack,
                 ) { v -> SettingsStore.update { it.copy(predictiveBack = v) } }
             }
         }
 
         // ---- 显示方式 ----
-        GroupHeader(tr("显示方式", "Display"))
+        GroupHeader(tr("显示方式", "Display", "顯示方式"))
         SettingCard {
             SwitchRow(
-                tr("桌面悬浮窗歌词", "Desktop overlay lyrics"),
+                tr("桌面悬浮窗歌词", "Desktop overlay lyrics", "桌面懸浮視窗歌詞"),
                 s.overlayEnabled,
-                subtitle = tr("在所有应用上方浮一层歌词，可拖动", "Float lyrics above any app; draggable"),
+                subtitle = tr("在所有应用上方浮一层歌词，可拖动", "Float lyrics above any app; draggable", "在所有應用程式上方浮一層歌詞，可拖曳"),
             ) { v -> SettingsStore.update { it.copy(overlayEnabled = v) } }
         }
         HintText(
-            tr("关闭后桌面不再浮动歌词；通知栏仍会显示当前歌曲名（不含歌词）。", "When off, no floating lyrics; the notification still shows the track name.")
+            tr("关闭后桌面不再浮动歌词；通知栏仍会显示当前歌曲名（不含歌词）。", "When off, no floating lyrics; the notification still shows the track name.", "關閉後桌面不再浮動歌詞；通知欄仍會顯示目前歌曲名稱（不含歌詞）。")
         )
 
         // ---- 详细设置导航 ----
-        GroupHeader(tr("详细设置", "Details"))
+        GroupHeader(tr("详细设置", "Details", "詳細設定"))
         SettingCard {
             // v1.19.57：「歌词居中显示」已移到「设置 → 歌词页 → 歌词内容」
             // （用户要求）。这里只留两个导航入口。
             //
             // v1.19.54：带上来源页，返回时回到外观页而不是设置一级页。
             NavigationRow(
-                title = tr("歌词页", "Lyrics page"),
-                subtitle = tr("主题、字色、字号、译文、背景", "Theme, color, size, translation, background"),
+                title = tr("歌词页", "Lyrics page", "歌詞頁"),
+                subtitle = tr("主题、字色、字号、译文、背景", "Theme, color, size, translation, background", "主題、字色、字級、譯文、背景"),
                 icon = R.drawable.ic_cat_lyric,
                 onClick = { onOpenPage(SettingsPage.LYRIC_PAGE) },
             )
             SettingDivider()
             NavigationRow(
-                title = tr("桌面悬浮窗", "Desktop overlay"),
-                subtitle = tr("字号、行数、颜色、锁定与隐藏", "Size, lines, color, lock and hide"),
+                title = tr("桌面悬浮窗", "Desktop overlay", "桌面懸浮視窗"),
+                subtitle = tr("字号、行数、颜色、锁定与隐藏", "Size, lines, color, lock and hide", "字級、行數、顏色、鎖定與隱藏"),
                 icon = R.drawable.ic_cat_overlay,
                 onClick = { onOpenPage(SettingsPage.OVERLAY) },
             )
@@ -282,7 +290,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
 /** 界面风格的显示名（沿用枚举里写死的中文，英文在此处翻译）。 */
 private fun styleLabel(style: UiStyle): String = when (style) {
     UiStyle.M3E -> "Material 3 Expressive"
-    UiStyle.MIUIX -> tr("Miuix 风格", "Miuix style")
+    UiStyle.MIUIX -> tr("Miuix 风格", "Miuix style", "Miuix 風格")
 }
 
 /**
