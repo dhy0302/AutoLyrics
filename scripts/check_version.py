@@ -85,6 +85,20 @@ else:
     if len(body_clean) < 40:
         errors.append('CHANGELOG 当前版本段落内容过短（疑似只有标题）')
 
+    # v1.19.57：当前版本段落必须含英文。
+    #
+    # 用户要求「CHANGELOG 的更新内容也要有英文，英文在上中文在下，
+    # 每次发版前都要检查」。人工检查必然会漏，所以做成硬性闸门：
+    # 段落里必须出现 `**English**` 标记（本文件统一用它分隔双语块）。
+    #
+    # 历史段落不校验（v1.19.56 之前的是纯中文归档，回译没有价值），
+    # 只校验**当前版本**——新版本一律双语，闸门随时间自然收紧。
+    if '**English**' not in body_clean:
+        errors.append(
+            'CHANGELOG 当前版本段落缺少英文块：'
+            '必须包含 `**English**` 标记（英文在上、中文在下，见文件头部说明）'
+        )
+
 # ---------- 3. README / BUILD 的当前版本引用 ----------
 CUR = f'v{version}-build{code}'
 # v1.19.56：README_ZH.md 是中文版（README.md 为英文主文件），

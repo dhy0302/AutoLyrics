@@ -23,86 +23,140 @@ rather than duplicated.
 > 本文档放不了语言切换器，故英文在上、中文在下；
 > 表格内为避免重复，两种语言并列。
 
-## 一、产物
+## 1. Artifacts / 产物
 
-产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.57-build135`。
-**所有历史版本都保留**，往下翻即可下载任意旧构建。
+Every release is published as its own Release on the
+[Releases page](https://github.com/dhy0302/AutoLyrics/releases), tagged
+`v1.19.57-build135`. **All historical builds are kept** — scroll down to grab
+any older APK.
 
-| 文件 | 类型 | 大小 | 说明 |
+Products live on the [Releases page](https://github.com/dhy0302/AutoLyrics/releases),
+one Release per version, tag format `v1.19.57-build135`.
+**Every historical version is retained** — scroll down to download any old build.
+
+| File | Type | Size | Notes |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.57-build135-*-release.apk` | 发布版 | 约 2.2 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.57-build135-*-debug.apk` | 调试版 | 约 18.1 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.57-build135-*-release.apk` | Release | ~2.2 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
+| `AutoLyrics-1.19.57-build135-*-debug.apk` | Debug | ~18.1 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
 
-文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
-（`*` 是提交短 SHA，每版都变）
+Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signingType}.apk`
+(`*` is the short commit SHA, which changes every build).
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 135 / versionName 1.19.57
-- `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
-- **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
-  `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
-  需同时声明 `FOREGROUND_SERVICE` 与 `FOREGROUND_SERVICE_DATA_SYNC` 两个权限。
-- **release 包开启 R8 混淆与资源裁剪**（`isMinifyEnabled = true` /
-  `isShrinkResources = true`）。debug 包**完全不混淆**——任何人 clone 后
-  `assembleDebug` 都可断点调试，这是刻意保留的：源码以 GPL-3.0 公开，
-  混淆不影响任何人自行构建修改。
-  ⚠️ 因此**仓库没有 mapping.txt，也不打算上传**。排查线上崩溃需临时本地构建取 mapping。
-- 签名：release 包需仓库密钥（`*.jks`，**不纳入版本控制**）。
-  仓库未内置密钥时 CI 只产出 debug 包，Release 页面会给出说明。
+- Package `org.eu.dinghongyu.autolyrics`, current versionCode 135 / versionName 1.19.57
+- `minSdk 26` (Android 8.0+) / `targetSdk 34`, universal dex (no native libs)
+- **Ships a foreground service** `LyricsForegroundService` (added in v1.18.2).
+  Under `targetSdk 34` `foregroundServiceType` is mandatory — omitting it throws
+  at runtime; both `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`
+  permissions must be declared.
+- **Release builds enable R8 and resource shrinking**
+  (`isMinifyEnabled = true` / `isShrinkResources = true`). Debug builds are
+  **not obfuscated at all** — anyone who clones the repo can `assembleDebug` and
+  set breakpoints. That is deliberate: the source is public under GPL-3.0, so
+  obfuscation does not prevent anyone from building their own copy.
+  ⚠️ Consequently **the repo contains no `mapping.txt` and will not ship one**.
+  Diagnosing a release crash requires a temporary local build to produce it.
+- Signing: release APKs need the repo key (`*.jks`, **not checked in**). Without
+  it CI only produces a debug APK and says so on the Release page.
 
-## 二、安装后要开的三个权限（缺一不可）
+中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.57-build135`，
+历史版本全部保留；`release` 约 2.2 MB（R8 + 资源裁剪，无 native 库，
+全平台可装），`debug` 约 18.1 MB（不混淆、不裁剪、带调试符号）；
+包名 `org.eu.dinghongyu.autolyrics`，`minSdk 26` / `targetSdk 34`；
+含前台服务 `LyricsForegroundService`，`targetSdk 34` 下
+`foregroundServiceType` 必填且需两个权限；release 开 R8 与资源裁剪、
+debug 完全不混淆；**仓库不含 mapping.txt**，排查线上崩溃需本地构建；
+未内置签名密钥时 CI 只产出 debug 包。
 
-1. **通知使用权**：系统设置 → 通知 → 通知使用权 → 勾选 AutoLyrics。没有它，读取 MediaSession 会直接抛 `SecurityException`，歌词功能完全不可用。
-2. **悬浮窗权限**：设置 → 应用 → 显示在其他应用上层（桌面歌词需要）。
-3. **通知权限**：Android 13+ 首次弹窗授权（通知栏歌词需要）。
+## 2. Three permissions to grant after install / 安装后要开的三个权限
 
-建议顺手关掉本 App 的电池优化，否则后台轮询容易被系统杀掉。
+All three are required — missing any one disables a core feature.
 
-## 三、构建方式（GitHub Actions）
+1. **Notification access** — Settings → Notifications → Notification access →
+   enable AutoLyrics. Without it, reading MediaSession throws
+   `SecurityException` and lyrics stop working entirely.
+2. **Display over other apps** — Settings → Apps → Display over other apps
+   (needed for the desktop overlay).
+3. **Notification permission** — prompted on first launch on Android 13+
+   (needed for the notification).
 
-构建与发布已完全自动化：**向 `master` 推送代码即自动编译并创建 Release**，
-无需本地环境。当前本机**没有 JDK**，编译验证只能靠 CI。
+Also disable battery optimisation for this app; otherwise background polling
+tends to be killed by the system.
 
-工作流：`.github/workflows/build.yml`
+三项缺一不可：**通知使用权**（缺了读 MediaSession 直接抛 `SecurityException`，
+歌词完全不可用）、**悬浮窗权限**（桌面歌词）、**通知权限**（Android 13+
+首次弹窗）。另建议关闭本 App 的电池优化，否则后台轮询容易被杀。
 
-| 环节 | 说明 |
+## 3. Building (GitHub Actions) / 构建方式
+
+Fully automated: **pushing to `master` compiles and publishes a Release**.
+No local toolchain is needed. There is currently **no JDK on the author's
+machine**, so CI is the only compile verification.
+
+Workflow: `.github/workflows/build.yml`
+
+| Stage | Notes |
 | --- | --- |
-| 触发 | push 到 `master`（`paths-ignore` 挡掉 `**/*.md`、`assets/**` 等纯文档/资源改动） |
-| 版本来源 | `app/build.gradle.kts` 的 `versionName` + `versionCode`，tag 形如 `v{versionName}-build{versionCode}` |
-| 更新日志 | 工作流按 `## v{版本名} · build{构建号}` 从 `CHANGELOG.md` 抽取段落写进 Release 正文 |
-| 产物 | `dist/*.apk`，`release` 与 `debug` 各一个 |
-| 并发 | `concurrency.cancel-in-progress: false` —— 排查时需连续推送，开了会让后一次掐断前一次 |
+| Trigger | push to `master` (`paths-ignore` skips `**/*.md`, `assets/**` and other doc/asset-only changes) |
+| Version | `versionName` + `versionCode` from `app/build.gradle.kts`; tag is `v{versionName}-build{versionCode}` |
+| Changelog | The workflow slices the `## v{versionName} · build{versionCode}` section out of `CHANGELOG.md` and uses it as the Release body |
+| Artifacts | `dist/*.apk`, one `release` and one `debug` |
+| Concurrency | `concurrency.cancel-in-progress: false` — during debugging you push repeatedly and cancelling would kill the previous run |
 
-⚠️ **版本号不变会导致复用已有 tag**，新 APK 追加进同一个 Release 页面。
-这也是「升版本号」是唯一可靠触发方式的原因——只改 CHANGELOG 不会触发构建。
+⚠️ **Reusing a version number reuses the existing tag**, appending new APKs to
+the same Release. That is also why bumping the version is the only reliable
+trigger — editing only CHANGELOG does not start a build.
 
-如需本地构建：装JDK 21 + Android SDK（`platforms;android-37.1`、
-配套 build-tools），然后 `./gradlew :app:assembleRelease`（或 `:app:assembleDebug`）。
-v1.19.47 起构建链为 Gradle 9.6.0 / AGP 9.4.1（内建 Kotlin）/
-Kotlin 2.4.21 / Compose BOM 2026.09.00。
+Local build: install JDK 21 + Android SDK (`platforms;android-37.1` plus
+matching build-tools), then `./gradlew :app:assembleRelease` (or
+`:app:assembleDebug`). Since v1.19.47 the toolchain is Gradle 9.6.0 /
+AGP 9.4.1 (bundled Kotlin) / Kotlin 2.4.21 / Compose BOM 2026.09.00.
 
-### 排查 CI 失败
+中文要点：推送 `master` 即自动编译并发布 Release，无需本地环境；
+触发条件挡掉纯文档改动；版本号取自 `app/build.gradle.kts`；
+更新日志由工作流按标题从 CHANGELOG 抽取；**版本号不变会复用已有 tag**；
+本地构建需 JDK 21 + Android SDK，`./gradlew :app:assembleRelease`；
+v1.19.47 起为 Gradle 9.6.0 / AGP 9.4.1 / Kotlin 2.4.21 / Compose BOM 2026.09.00。
 
-`gh run view <runId>` / `gh run watch <runId>`。
-**API 取`/jobs/{id}/logs` 会返回空，日志要从
-`/actions/runs/{id}/artifacts` 的 `build-log` 下载**（zip 需解压）。
-本项目曾因此花了6 次往返才看到真实报错。
+### Debugging CI failures / 排查 CI 失败
 
-推送前可先跑 `python scripts/check_kotlin.py`（见文末）。
+`gh run view <runId>` / `gh run watch <runId>`.
+**The API `/jobs/{id}/logs` returns empty — download logs from the
+`build-log` artifact under `/actions/runs/{id}/artifacts`** (unzip it).
+It once took six round-trips to see the real error because of this.
 
-## 四、已知风险
+Before pushing you can run `python scripts/check_kotlin.py` (see the end of
+this file) and `python scripts/check_version.py` to validate version
+consistency across gradle / CHANGELOG / README / BUILD.
 
-- 未使用前台服务，悬浮窗挂在 `NotificationListenerService` 进程里，国内 ROM 上可能被杀。
-- 歌词接口（网易云 / 酷狗 / 虎牙 / Bilibili）偶发风控或需要 Cookie。
-  **取词失败会与「确实没有歌词」严格区分**：失败不写负缓存，并自动退避重试
-  （3/10/30/60/120 秒），网络恢复后自动补上。海外兜底 Lrclib 中文覆盖率低。
-- 通知兜底路径没有精确进度（墙钟估算），也无法控制播放器。
-- release 崩溃日志类名被R8 混淆形如 `a.b.c`，且**仓库不提供 mapping.txt**，
-  排查线上崩溃需临时本地构建取 mapping。
+`gh run view <runId>` / `gh run watch <runId>`；**取日志要用
+`/actions/runs/{id}/artifacts` 下的 `build-log` 下载解压**，
+`/jobs/{id}/logs` 会返回空。推送前可先跑 `scripts/check_kotlin.py`
+与 `scripts/check_version.py`。
 
-> 早期版本记录的「为让代码编译通过所做的修改」（15 处 Kotlin 编译错误修复）
-> 已全部随版本迭代失效。**下文 `## v1.x.x` 各段是历史变更记录**，
-> 其中的签名指纹、旧路径、旧接口均已不适用于当前版本，看的时候留意。
+## 4. Known limitations / 已知风险
+
+- Lyrics backends (NetEase / Kugou / Huya / Bilibili) occasionally hit rate
+  limiting or require cookies. **A failed fetch is strictly distinguished from
+  "this song has no lyrics"**: failures are not written to the negative cache
+  and retry with backoff (3/10/30/60/120 s), so a recovered network fills in
+  automatically. The overseas fallback Lrclib has poor Chinese coverage.
+- The notification fallback path has no precise progress (wall-clock estimate)
+  and cannot control the player.
+- Release stack traces have R8-mangled class names like `a.b.c`, and **the repo
+  does not provide `mapping.txt`** — diagnosing a production crash needs a
+  temporary local build.
+
+歌词接口（网易云 / 酷狗 / 虎牙 / Bilibili）偶发风控或需要 Cookie。
+**取词失败与「确实没有歌词」严格区分**：失败不写负缓存，并按
+3/10/30/60/120 秒退避重试，网络恢复后自动补上；海外兜底 Lrclib 中文覆盖率低。
+通知兜底路径无精确进度（墙钟估算），也无法控制播放器。
+release 崩溃日志类名被 R8 混淆成 `a.b.c` 形态，且仓库不提供 `mapping.txt`。
+
+> The `## v1.x.x` sections below are **historical change logs**. Their signing
+> fingerprints, old paths and old APIs no longer apply to the current build.
+>
+> 下文 `## v1.x.x` 各段是**历史变更记录**，其中的签名指纹、旧路径、旧接口
+> 均已不适用于当前版本，阅读时留意。历史段落为当时原文，未逐条回译英文。
 
 ## 五、本次功能迭代（v1.0.0 → 歌词源修复 + 桌面歌词外观）
 
