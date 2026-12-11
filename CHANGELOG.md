@@ -3361,6 +3361,27 @@ README / BUILD / CHANGELOG 全量核对到当前版本（1.19.0 / build 78）。
 
 ## v1.18.20 · build77
 
+### Fix: NetEase returned no lyrics / 修复网易云取不到歌词
+
+**English**
+
+The `yrc` field returned by NetEase's `/api/song/lyric/v1` is actually a **mixed
+format**: the first lines are metadata like
+`{"t":0,"c":[{"tx":"Lyricist: "}]}`, while the body is QRC-style
+`[lineStart,duration](charStart,charDuration,0)char`. The old implementation fed
+the entire `yrc` to the YRC parser, which only recognises lines starting with `{`
+and only reads `c` (not `tx`) for character text — so the body was discarded
+wholesale: the song was found, but had no lyrics.
+
+It now decides by content: if QRC body lines are present, parse as QRC (yielding
+word-level timings); otherwise treat it as YRC-JSON. The YRC parser now also
+accepts both `tx` and `c` as the character text field.
+
+> Songs previously marked "no lyrics" still have a 3-day negative cache on device;
+> tap "Refetch" on the lyrics page after updating to restore them immediately.
+
+**中文**
+
 ### 修复：网易云取不到歌词
 
 网易云 `/api/song/lyric/v1` 返回的 `yrc` 字段其实是**混排格式**：
@@ -3377,6 +3398,27 @@ README / BUILD / CHANGELOG 全量核对到当前版本（1.19.0 / build 78）。
 
 ## v1.18.19 · build76
 
+### New: Kuwo and QQ Music now provide word-level lyrics / 改为逐字
+
+**English**
+
+The previous release only gave line-level lyrics for these two sources. Both now
+go through their own encrypted channels and support word-by-word colouring:
+
+- **Kuwo**: the encrypted payload from `newlyric.kuwo.cn` (XOR + zlib + GB18030);
+  the decoded `[mm:ss.mmm]<p1,p2>char` is converted to word timings using the
+  octal ratio from `[kuwo:xxx]`.
+- **QQ**: the 3DES + zlib payload from `crypt=1&qrc=1`; the decoded QRC XML goes
+  to the existing QRC parser.
+
+When either channel fails, it falls back to the plain line-level lyrics, so a
+decryption failure never means no lyrics at all.
+
+> APK size is essentially unchanged (both are pure Kotlin, no crypto library
+> added).
+
+**中文**
+
 ### 新增：酷我与 QQ 音乐改为逐字
 
 上一版这两个源只给整行歌词。现在都走各自的加密通道，支持逐字染色：
@@ -3391,6 +3433,28 @@ README / BUILD / CHANGELOG 全量核对到当前版本（1.19.0 / build 78）。
 > 包体积基本不变（都是纯 Kotlin 实现，没有引入加密库）。
 
 ## v1.18.18 · build75
+
+### New: Kuwo and QQ Music as built-in lyric sources / 新增两个内置源
+
+**English**
+
+Following the same integration as the three existing built-in sources, Kuwo and QQ
+Music were added as Kotlin implementations, placed last by default as fallbacks and
+reorderable on the Lyric sources page.
+
+Both **avoid copying upstream scripts and avoid pulling in a decryption engine**:
+- Kuwo uses the public mobile endpoint, which returns plain line-level lyrics,
+  bypassing the encrypted channel;
+- QQ sets `crypt=0/qrc=0`, and the public gateway returns base64 plain LRC with no
+  3DES decryption.
+
+So these two sources produce **line-level lyrics without word-by-word colouring**.
+Word-level would require porting Kuwo's encrypted channel and QQ's 3DES, with high
+complexity and breakage risk, so it is deferred.
+
+APK grows by about 0.1 MB.
+
+**中文**
 
 ### 新增：酷我与 QQ 音乐两个内置歌词源
 
@@ -3408,6 +3472,28 @@ README / BUILD / CHANGELOG 全量核对到当前版本（1.19.0 / build 78）。
 
 ## v1.18.17 · build74
 
+### Change: plugins and subscriptions removed, back to built-in sources / 移除插件与订阅
+
+**English**
+
+As you decided, the entire plugin system is gone: the "Plugins" entry in settings,
+the subscription directory, local ZIP install, the Rhino engine, the seven bundled
+plugin ZIPs and all their unit tests.
+
+Lyric sources are back to three built-in implementations: **Kugou → NetEase →
+Lrclib**, reorderable on the Lyric sources page. They ship with the app, do not
+download lyric source code from the network, and need no external subscription
+links.
+
+APK size is back to pre-plugin levels: about 2.9 MB release / 14.6 MB debug.
+
+> "Lyrics still arrive with every source disabled" was not a bug: a track change
+> reads the local cache first (30-day validity), and a cache hit issues no network
+> request. Disabling sources only blocks new network fetches; it does not clear
+> cached lyrics.
+
+**中文**
+
 ### 变更：移除插件与订阅，回到内置歌词源
 
 按你的决定，整套插件系统已删除：设置页的「插件」入口、订阅目录、
@@ -3424,6 +3510,32 @@ README / BUILD / CHANGELOG 全量核对到当前版本（1.19.0 / build 78）。
 > 不清除已缓存歌词。
 
 ## v1.18.16 · build73
+
+### Fix: all lyrics empty / 修复歌词全空
+
+**English**
+
+v1.18.14 removed the built-in sources (Kugou / NetEase / Lrclib), and on a real
+device **every song showed "no lyrics found"**. The reason: lyrics had always been
+coming from the built-in sources — the plugin sources were last in order and had in
+fact never succeeded. Removing the built-in sources tore out the only working path.
+
+Built-in sources are restored as a **fallback**: plugins still get tried first, and
+the built-in ones take over when every plugin fails. If plugins work again they
+naturally take priority, and in the meantime not a single song is left without
+lyrics.
+
+### Fix: About page icon / 修复关于页图标
+
+**English**
+
+The About page still used the old vector icon; it now uses the green note icon
+matching the new launcher icon.
+
+> The seven bundled lyric sources from v1.18.15 remain in place and can still be
+> uninstalled, restored and updated.
+
+**中文**
 
 ### 修复：歌词全空
 
@@ -3443,6 +3555,25 @@ v1.18.14 把内置源（酷狗 / 网易云 / Lrclib）全部移除了，结果�
 
 ## v1.18.15 · build72
 
+### New: common lyric sources bundled with the app / 常用歌词源随应用自带
+
+**English**
+
+Seven common sources (Kugou, NetEase, QQ, Qishui, Apple Music, LrcShare,
+MusicBrainz) are now packed into the app and installed and enabled on first launch.
+They work offline or when GitHub is unreachable, with no manual plugin download.
+
+They are ordinary plugins: they can be disabled, uninstalled or updated from the
+subscription directory under Settings → Plugins, and more can be added. After
+uninstalling they are **not** reinstalled on the next launch; instead the page's
+bottom shows "restorable built-in plugins" and one tap brings them back. Plugins you
+have already upgraded are never downgraded to the version inside the package.
+
+The cost is a bigger APK: about +1.7 MB release and +1.7 MB debug (the seven plugin
+ZIPs total 1.7 MB, already compressed).
+
+**中文**
+
 ### 新增：常用歌词源随应用自带
 
 七个常用源（酷狗、网易云、QQ、汽水、Apple Music、LrcShare、MusicBrainz）
@@ -3458,6 +3589,33 @@ v1.18.14 把内置源（酷狗 / 网易云 / Lrclib）全部移除了，结果�
 （七个插件 ZIP 合计 1.7 MB，本身就是压缩过的）。
 
 ## v1.18.14 · build71
+
+### Fix: plugin names no longer all read `@plugin.name` / 修复插件名占位符
+
+**English**
+
+A batch of upstream plugins have a placeholder `name` in their manifest, with the
+real name in `locales`. The plugins page and lyric sources page displayed the
+placeholder directly, so four plugins collapsed into the same name and were
+impossible to tell apart. Both now resolve localisation, showing real names such as
+"Kugou Music" and "NetEase Music" on a Chinese system.
+
+### Change: built-in sources all removed; lyrics come entirely from plugins / 内置源全部移除
+
+**English**
+
+Kugou / NetEase / Lrclib no longer participate. After installing and enabling at
+least one plugin with lyric capability under Settings → Plugins, lyrics arrive;
+leftover built-in source ids in old configs are cleared automatically. Order is
+still adjustable on the Lyric sources page.
+
+**The app icon changed to the new green note icon.**
+
+> With every plugin disabled or none installed, lyrics will be empty — the direct
+> consequence of going fully plugin-based. Restoring built-in sources would require
+> rolling back to v1.18.13.
+
+**中文**
 
 ### 修复
 
