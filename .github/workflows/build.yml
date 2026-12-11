@@ -96,12 +96,13 @@ jobs:
         with:
           fetch-depth: 0   # 完整历史，用于取短commit hash 命名
 
-      # JDK 17 —— 必须与 app/build.gradle.kts 中 JavaVersion.VERSION_17 一致
-      - name: 配置 JDK 17
+      # v1.19.47：JDK 17 → 21 —— AGP 9.4.1 / Kotlin 2.4.21 / compileSdk 37.1
+      # 时代标准（与 app/build.gradle.kts 的 JavaVersion.VERSION_21 一致）。
+      - name: 配置 JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # ── 可选：配置正式签名（详见文件末尾说明）────────────────────
       # 若已在 Settings → Secrets 配置了 RELEASE_JKS_BASE64 等 4 个变量，
@@ -116,7 +117,17 @@ jobs:
       - name: 配置 Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.7'
+          gradle-version: '9.6.0'
+
+      # v1.19.47：compileSdk 升到 37.1（Glasmio AAR 要求）。
+      # ubuntu-latest runner 预装的 SDK 平台不一定包含 37.1，
+      # AGP 虽能自动下载（license 已接受时），但显式安装更稳：
+      # 失败会在这一步报错，而不是混进编译错误里难排查。
+      - name: 安装 Android SDK Platform 37.1
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.1" > /dev/null
+          echo "::notice::已安装 $(ls "$ANDROID_HOME/platforms")"
 
       - name: 缓存 Gradle 依赖
         uses: actions/cache@v5

@@ -34,9 +34,9 @@
 
 ### 版本与历史
 
-每个版本对应一个独立 Release，tag 形如 `v1.19.46-build124`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+每个版本对应一个独立 Release，tag 形如 `v1.19.47-build125`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
 
-APK 文件名格式：`AutoLyrics-1.19.46-build124-{提交短SHA}-release.apk`
+APK 文件名格式：`AutoLyrics-1.19.47-build125-{提交短SHA}-release.apk`
 （版本名 - 构建号 - 提交短 SHA - 签名类型）
 
 > 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
@@ -417,18 +417,20 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 | 项 | 版本 |
 | --- | --- |
 | 语言 | Kotlin 2.0.21 |
-| UI | Jetpack Compose（BOM 2024.10.01）+ Material 3 |
-| Android Gradle Plugin | 8.6.1 |
-| Gradle | 8.7 |
-| compileSdk / targetSdk | 34 |
+| UI | Jetpack Compose（BOM 2026.09.00）+ Material 3 |
+| Android Gradle Plugin | 9.4.1（内建 Kotlin） |
+| Gradle | 9.6.0 |
+| compileSdk / targetSdk | 37.1 / 34 |
 | minSdk | 26 |
-| JDK | 17 |
+| JDK | 21 |
 | 组件库 | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 |
 | 网络 | OkHttp 4.12 + kotlinx-coroutines |
 | 封面加载 | Coil 2.6 |
 | 主色提取 | androidx.palette |
 
 > **盐选 UI 版本锁定 2.0.10**：3.0.0-beta01 要求 Compose 1.12 + AGP 9.1 + compileSdk 37，还会拖来 `AndroidHiddenApiBypass`（隐藏 API，上架 Google Play 会被拒）等一大堆新依赖。2.0.10 的 aar-metadata 是 `minCompileSdk=1 / minAGP=1.0.0`，零门槛。
+>
+> v1.19.47 起构建链已升到 Compose 1.12 + AGP 9.4.1 + compileSdk 37.1（为引入 Glasmio），SaltUI 仍锁定 2.0.10——其声明依赖 Compose 1.7.0-alpha03，Gradle 会统一解析到 1.12.1，API 兼容性由 CI 验证。
 >
 > 另注：README 里写的 `io.github.moriafly:salt-ui` 只是 KMP 元数据入口，直接写会 404，真实 Android 产物是 `salt-ui-android`，两个都要声明。
 
@@ -452,7 +454,7 @@ RELEASE_KEY_PASSWORD=<你的密码>
 
 凭据齐备才配置 release 签名，缺失时会warn 并退回未签名——这是**有意设计**，防止密码被硬编码进源码。详见 [`BUILD.md`](BUILD.md)。
 
-CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 17 + Gradle 8.7 云端构建，同时产出 debug 与 release 包并发布到 Releases。
+CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 21 + Gradle 9.6.0 云端构建，同时产出 debug 与 release 包并发布到 Releases。
 有签名凭据时 **debug 包也用正式签名**（`debuggable` 仍为 true），可以直接覆盖安装到
 已装正式版的手机上，不必先卸载丢掉设置和缓存。
 

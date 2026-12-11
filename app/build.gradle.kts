@@ -1,27 +1,30 @@
+// v1.19.47：构建链升级 —— AGP 9.4.1 内建 Kotlin，kotlin-android 插件移除，
+// kotlinOptions block 一并删除（jvmTarget 由 compileOptions 自动对齐）。
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "org.eu.dinghongyu.autolyrics"
-    compileSdk = 34
+    // v1.19.47：compileSdk 34 → 37.1。
+    // Glasmio 0.1.6 的 aar-metadata 写死 minCompileSdk=37 / minor=1，
+    // 旧的 `compileSdk = 34` 写法编不过去。AGP 9 的新 DSL 用
+    // `release(37) { minorApiLevel = 1 }` 表达"37.1"这个新式 minor SDK。
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 124
-        versionName = "1.19.46"
+        versionCode = 125
+        versionName = "1.19.47"
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
+        // v1.19.47：17 → 21（AGP 9 / Kotlin 2.4 时代标准；CI 同步升 JDK 21）
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -119,10 +122,15 @@ android {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.activity:activity-compose:1.9.2")
+    // v1.19.47：activity-compose 1.9.2 → 1.13.0（与 Glasmio POM 声明一致）。
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    // v1.19.47：BOM 2024.10.01（Compose 1.7.5）→ 2026.09.00（Compose 1.12.1）。
+    // Glasmio 0.1.6 的 POM 以此 BOM 为准拖入 Compose 1.12 / material3 1.4.0。
+    // SaltUI 2.0.10 声明依赖 Compose 1.7.0-alpha03，Gradle 会统一到 1.12.1；
+    // 它的 API 兼容性由 CI 验证，若挂再议降级或升 SaltUI。
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

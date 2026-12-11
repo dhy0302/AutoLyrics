@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.46-build124`。
+每个版本一个独立 Release，tag 形如 `v1.19.47-build125`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.46-build124-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.46-build124-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.47-build125-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.47-build125-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 124 / versionName 1.19.46
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 125 / versionName 1.19.47
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -59,8 +59,10 @@
 ⚠️ **版本号不变会导致复用已有 tag**，新 APK 追加进同一个 Release 页面。
 这也是「升版本号」是唯一可靠触发方式的原因——只改 CHANGELOG 不会触发构建。
 
-如需本地构建：装JDK 17 + Android SDK（`platforms;android-34`、
-`build-tools;34.0.0`），然后 `./gradlew :app:assembleRelease`（或 `:app:assembleDebug`）。
+如需本地构建：装JDK 21 + Android SDK（`platforms;android-37.1`、
+配套 build-tools），然后 `./gradlew :app:assembleRelease`（或 `:app:assembleDebug`）。
+v1.19.47 起构建链为 Gradle 9.6.0 / AGP 9.4.1（内建 Kotlin）/
+Kotlin 2.4.21 / Compose BOM 2026.09.00。
 
 ### 排查 CI 失败
 

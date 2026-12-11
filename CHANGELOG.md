@@ -11,6 +11,28 @@
 
 ---
 
+## v1.19.47 · build125
+
+### 构建链整体升级（为下一版 UI 改造铺路）
+
+本版**没有任何用户可见的功能变化**，纯粹是换地基——下一版将引入
+Glasmio（iOS 27 Liquid Glass 的 Compose 复刻）作为第三套可选界面风格，
+而它的 AAR 硬性要求 compileSdk 37.1、Kotlin 2.4、Compose 1.12 时代的
+构建链，旧链编不过去。本次升级的版本组合直接对齐 Glasmio 仓库自己的
+构建配置（它能编过自己就是组合可行的证明）：
+
+- Gradle 8.7 → 9.6.0，AGP 8.6.1 → 9.4.1，Kotlin 2.0.21 → 2.4.21；
+- compileSdk 34 → 37.1（AGP 9 新 DSL `release(37) { minorApiLevel = 1 }`）；
+- JDK 17 → 21（CI 同步）；
+- Compose BOM 2024.10.01 → 2026.09.00，activity-compose → 1.13.0；
+- AGP 9 内建 Kotlin：`org.jetbrains.kotlin.android` 插件移除，
+  Kotlin 编译由 com.android 插件自带，jvmTarget 随 compileOptions 对齐。
+
+minSdk 26 不变（Android 8.0+ 照旧可装），targetSdk 34 不变（行为无差异）。
+SaltUI 保持 2.0.10，与 Compose 1.12 的兼容性由本版 CI 验证。
+
+---
+
 ## v1.19.46 · build124
 
 ### 封面重比对提速：0.2 秒一次（用户拍板）
