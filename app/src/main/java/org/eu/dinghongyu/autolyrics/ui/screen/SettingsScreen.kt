@@ -14,7 +14,6 @@
 package org.eu.dinghongyu.autolyrics.ui.screen
 
 import org.eu.dinghongyu.autolyrics.R
-import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import org.eu.dinghongyu.autolyrics.data.UiStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,9 +51,14 @@ import android.content.Context
  * 设置项继续增加而变得冗长。
  */
 enum class SettingsPage(val title: String, val summary: String, @DrawableRes val icon: Int) {
-    DISPLAY(
-        "显示方式",
-        "悬浮窗 / 歌词页",
+    /**
+     * v1.19.52：外观——收纳所有「长什么样」的设置：界面风格 / 强调色（Monet）/
+     * 预测性返回 / 显示方式，以及歌词页与桌面悬浮窗的导航入口。
+     * 原「显示方式」页（只有悬浮窗总开关一项）已整体并入。
+     */
+    APPEARANCE(
+        "外观",
+        "风格、强调色、显示方式",
         R.drawable.ic_cat_display,
     ),
     LYRIC_PAGE(
@@ -140,66 +143,19 @@ fun SettingsScreen(
 
         item {
             SettingCard {
-                SettingsPage.entries.forEachIndexed { index, page ->
+                // v1.19.52：歌词页与桌面悬浮窗移进「外观」页导航，一级目录不再出现。
+                val topPages = remember {
+                    SettingsPage.entries.filter { it != SettingsPage.LYRIC_PAGE && it != SettingsPage.OVERLAY }
+                }
+                topPages.forEachIndexed { index, page ->
                     if (index > 0) SettingDivider()
                     NavigationRow(
                         title = page.title,
                         subtitle = summaryOf(page, settings, ctx),
                         icon = page.icon,
                         onClick = { onOpenPage(page) },
-                        // MIUIX 风格下目录行错峰入场
+                        // MIUIX/M3E 风格下目录行错峰入场
                         staggerIndex = index,
-                    )
-                }
-            }
-        }
-
-        // 界面风格三选一（v1.19.50：Emil/Glass 因 Glasmio 依赖链体积失控已删除；
-        // v1.19.51：新增 Material 3 Expressive——material3 1.4.0 正式 API，零新依赖）。
-        item {
-            GroupHeader("界面风格")
-            val styleOptions = remember {
-                UiStyle.entries.map { it.label to it.id }
-            }
-            SettingCard {
-                OptionGroup(
-                    options = styleOptions,
-                    selected = settings.uiStyle.id,
-                    onSelect = { id ->
-                        SettingsStore.update { s -> s.copy(uiStyle = UiStyle.fromId(id)) }
-                    },
-                )
-            }
-        }
-
-        // v1.19.51：外观与系统——Monet 动态取色 + 预测性返回手势。
-        // 两个开关都按系统版本门控：设备不支持就不出现这一项，
-        // 避免「开关拨了没反应」的困惑。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            item {
-                GroupHeader("外观与系统")
-                SettingCard {
-                    SwitchRow(
-                        label = "动态取色（Material You）",
-                        subtitle = "强调色跟随系统壁纸自动生成",
-                        checked = settings.dynamicColor,
-                        onCheckedChange = { v ->
-                            SettingsStore.update { s -> s.copy(dynamicColor = v) }
-                        },
-                    )
-                }
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            item {
-                SettingCard {
-                    SwitchRow(
-                        label = "预测性返回手势",
-                        subtitle = "在应用根层级返回时预览回到桌面",
-                        checked = settings.predictiveBack,
-                        onCheckedChange = { v ->
-                            SettingsStore.update { s -> s.copy(predictiveBack = v) }
-                        },
                     )
                 }
             }
@@ -251,9 +207,9 @@ private fun summaryOf(
     s: org.eu.dinghongyu.autolyrics.util.Settings,
     ctx: Context,
 ): String = when (page) {
-    // v1.18.7：「通知栏歌词」功能已删，摘要里只剩桌面歌词一项。
-    // 原来还要带「通知栏 开/关」，那个开关没有了。
-    SettingsPage.DISPLAY -> buildList {
+    // v1.19.52：外观页摘要 = 界面风格 + 桌面歌词状态，两项都是用户最想一眼看到的。
+    SettingsPage.APPEARANCE -> buildList {
+        add(s.uiStyle.label)
         add(if (s.overlayEnabled) "桌面歌词 开" else "桌面歌词 关")
     }.joinToString(" · ")
 
@@ -300,6 +256,7 @@ fun SettingsSubPageContent(
     page: SettingsPage,
     permTick: Int,
     modifier: Modifier = Modifier,
+    onOpenPage: (SettingsPage) -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -308,17 +265,18 @@ fun SettingsSubPageContent(
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item { PageBody(page, permTick) }
+        item { PageBody(page, permTick, onOpenPage) }
     }
 }
 
 /** 各二级页的正文。由 [SettingsSubPageContent] 包在 LazyColumn 里。 */
 @Composable
-private fun PageBody(page: SettingsPage, permTick: Int) {
+private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPage) -> Unit) {
     val settings by SettingsStore.settings.collectAsState()
     Column {
         when (page) {
-            SettingsPage.DISPLAY -> DisplayPage()
+            // v1.19.52：外观页是「外观相关设置」的集散地；原显示方式页并入其中。
+            SettingsPage.APPEARANCE -> AppearancePage(onOpenPage)
             SettingsPage.LYRIC_PAGE -> LyricPageSettings()
             SettingsPage.OVERLAY -> OverlaySettings()
             SettingsPage.SOURCES -> SourceSettings()

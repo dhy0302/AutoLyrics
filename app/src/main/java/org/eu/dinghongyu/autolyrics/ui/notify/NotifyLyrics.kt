@@ -132,15 +132,20 @@ object NotifyLyrics {
         //
         // 线程用 `AppScope.io`：notify() 与 PendingIntent.getBroadcast
         // 都要过 Binder，属于阻塞调用，不能留在主线程。
-        // v1.19.51：⚠️ `.collect` 绝不能省 —— combine(...) 是冷流，
+        // v1.19.51：⚠️ `.collect { }` 绝不能省 —— combine(...) 是冷流，
         // 只构建不订阅的话 transform 永远不执行。
         //
-        // 这正是 v1.19.46 把 collect 改成三流时引入的回归（v1.19.51 修复）：
+        // 这正是 v1.19.46 把 collect 改成三流时引入的回归（v1.19.52 修复）：
         // 当时把 `.collect { (track, overlayOn) -> ... }` 重写进 combine 的
-        // transform lambda，却忘了在末尾补 `.collect`，于是整条通知更新链
+        // transform lambda，却忘了在末尾补 collect，于是整条通知更新链
         // 静默死亡 —— 前台服务发出的「正在启动…」占位通知再也没有人覆盖，
         // 按钮也全部消失。静态检查只查 combine 元数，查不出「没 collect」，
         // CI 编译也通过（Flow 不订阅是合法表达式），只有真机观察能抓到。
+        //
+        // 注意写法是 `.collect { }` 而不是 `.collect()`：Flow 的无参 collect
+        // 不存在（只有 collect(collector) 与 collect(action) 两个签名），
+        // 无参写法编译报「No value passed for parameter 'collector'」。
+        // combine 的 transform 已经把每条发射处理掉了，collector 用空 lambda。
         job = AppScope.io.launch {
             combine(
                 LyricEngine.state.map { it.track },
@@ -148,7 +153,7 @@ object NotifyLyrics {
                 SettingsStore.settings.map { it.overlayLocked },
             ) { track, overlayOn, locked ->
                 postTrackOnly(track, overlayOn, locked)
-            }.collect()
+            }.collect { }
         }
     }
 

@@ -71,44 +71,8 @@ import kotlinx.coroutines.withContext
  */
 
 /* ==================================================================== *
- *  显示方式
+ *  显示方式 —— v1.19.52 已并入「外观」页（AppearancePage），独立页面删除
  * ==================================================================== */
-
-@Composable
-fun DisplayPage() {
-    val s by SettingsStore.settings.collectAsState()
-    Column {
-        GroupHeader("显示位置")
-        SettingCard {
-            SwitchRow(
-                "桌面悬浮窗歌词",
-                s.overlayEnabled,
-                subtitle = "在所有App 上方浮一层歌词，可拖动",
-            ) { v -> SettingsStore.update { it.copy(overlayEnabled = v) } }
-        }
-        // v1.18.7：「通知栏歌词」开关已删除。
-        //
-        // 通知栏不再显示歌词（功能与开关一起删掉了），
-        // 但**通知本身仍然存在** —— 它是前台服务的身份载体，
-        // 也是桌面歌词的开启/关闭入口。撤掉它等于自断保活。
-        //
-        // 字段 `notificationEnabled` 与持久化项 `notify` 一并删除，
-        // 与 v1.12.6 删 `inAppEnabled` 同一做法。
-        // v1.12.6：原先这里还有「App 内歌词页」开关，现已删除。
-        //
-        // App 内歌词页是本App 的主界面（底部「播放」标签页），属于基本功能，
-        // 不该被关掉。而且那个开关**本来就没起过作用**：
-        // `inAppEnabled` 只在设置页自己和调试页摘要里被读取，
-        // 没有任何逻辑拿它去控制歌词页的显示 —— 关掉它，歌词页照样照常显示。
-        // 留着只会被误以为「关掉就没歌词了」，属于误导。
-        //
-        // 因此字段与持久化项（inapp）一并删除，不再读写。
-        HintText(
-            "关闭后桌面不再浮动歌词；" +
-                "通知栏仍会显示当前歌曲名（不含歌词）。"
-        )
-    }
-}
 
 /* ==================================================================== *
  *  歌词页
@@ -134,7 +98,8 @@ fun LyricPageSettings() {
         )
     }
     Column {
-        GroupHeader("外观")
+        // v1.19.52：原叫「外观」——与一级页新增的「外观」重名，改为「主题与颜色」。
+        GroupHeader("主题与颜色")
         SettingCard {
             // v1.19.34：歌词页主题改成三档。
             // 默认「跟随全局」：设置页右上角那个太阳/月亮切到白天，歌词页就是
@@ -181,12 +146,9 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        "默认按背景自动取色：半透明白色压在封面上，透明度自动调到" +
-                            "看得清为止 —— 于是字色会带上封面的色调，每首歌不同" +
-                            "（对齐 SaltPlayer 的做法）。在这里改色会固定成你选的颜色。"
+                        "默认按背景自动取色（Salt 同款半透明字色，每首歌随封面变化）。在这里改色会固定成你选的颜色。"
                     } else {
-                        "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
-                            "不再随背景自动取色。未唱部分自动降低亮度。"
+                        "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，不再随背景自动取色；未唱部分自动降低亮度。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -361,15 +323,10 @@ fun OverlaySettings() {
             SwitchRow(
                 "锁定位置",
                 s.overlayLocked,
-                // v1.18.8：解锁入口只剩这里了。
-                //
-                // 原本有三个（设置页 / 悬浮窗标题行 / 右上角解锁小窗），
-                // 但用户要求「锁定时屏幕上除歌词外什么都不显示」——
-                // 标题行与工具栏在锁定时都隐藏（且主窗整窗点击穿透，
-                // 本来也点不到），右上角小窗也被撤掉了。
-                //
-                // 于是一句话把这个取舍说清楚：锁了就得回设置页解。
-                subtitle = "锁定后只显示歌词、不可拖动、点击穿透；解锁需回到此页面",
+                // v1.18.8：解锁入口只剩这里。
+                // v1.19.46：通知栏「解锁桌面歌词」按钮回归——文案随之更新，
+                // 不再说「只能回设置页解」。
+                subtitle = "锁定后只显示歌词、不可拖动、点击穿透；可在通知栏或此处解锁",
             ) { v -> SettingsStore.update { it.copy(overlayLocked = v) } }
             SettingDivider()
             SwitchRow(

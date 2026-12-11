@@ -287,6 +287,15 @@ data class Settings(
      * 默认开启（用户 2026-12-11 指定）。
      */
     val predictiveBack: Boolean = true,
+
+    /**
+     * v1.19.52：自定义强调色（ARGB）。`0` = 使用内置钢蓝（不覆盖主题配色）。
+     *
+     * 只在「动态取色」关闭（或设备低于 Android 12）时生效——开启动态取色时
+     * 强调色由壁纸派生，自定义值被跳过（设置项保留，关掉 Monet 后自动恢复）。
+     * 应用位置：M3 ColorScheme.primary（开关、标题、选中态等强调处）。
+     */
+    val accentColor: Int = 0,
 ) {
     companion object {
         /**
@@ -549,6 +558,7 @@ object SettingsStore {
                 // v1.19.51：Monet 取色与预测性返回。老配置缺键走默认值（均开）。
                 dynamicColor = jo.optBoolean("dynamicColor", true),
                 predictiveBack = jo.optBoolean("predictiveBack", true),
+                accentColor = jo.optInt("accentColor", 0),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -606,6 +616,7 @@ object SettingsStore {
         // v1.19.51：Monet 取色与预测性返回开关
         jo.put("dynamicColor", s.dynamicColor)
         jo.put("predictiveBack", s.predictiveBack)
+        jo.put("accentColor", s.accentColor)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

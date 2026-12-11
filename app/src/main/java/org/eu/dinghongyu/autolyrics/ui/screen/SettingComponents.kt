@@ -385,26 +385,29 @@ fun HintText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 颜色快选的一枚色块：选中时外圈加粗描边。 */
+/** 颜色快选的一枚色块：选中时外圈加粗描边；[enabled] = false 时变暗且不可点（v1.19.52）。 */
 @Composable
 fun ColorDot(
     argb: Int,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
+    val alpha = if (enabled) 1f else 0.35f
     Box(
         modifier
             .size(28.dp)
             .clip(CircleShape)
-            .background(Color(argb))
+            .background(Color(argb).copy(alpha = alpha))
             .border(
                 width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary
+                color = if (!enabled) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                else if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.outline,
                 shape = CircleShape,
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
     )
 }
 

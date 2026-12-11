@@ -335,6 +335,8 @@ fun AutoLyricsTheme(
     // v1.19.51：Monet 动态取色（Material You）。Android 12+ 且开关打开时，
     // M3 配色改由系统壁纸派生（强调色/表面色全部跟随用户的桌面主题）。
     dynamic: Boolean = false,
+    // v1.19.52：自定义强调色（ARGB，0 = 内置钢蓝）。仅在未启用动态取色时生效。
+    accent: Int = 0,
     content: @Composable () -> Unit,
 ) {
     SaltTheme(
@@ -349,11 +351,18 @@ fun AutoLyricsTheme(
         // 在 API < 31 的设备上会返回默认蓝（不是崩溃），但为语义清晰仍显式判版本。
         // SaltUI 层的 SaltDayColors/NightColors 保持不变——歌词页的 Salt 组件
         // 是核心对标场景，不参与 Monet。
-        val m3Scheme = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val baseScheme = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val ctx = LocalContext.current
             if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         } else {
             if (dark) NightColors else DayColors
+        }
+        // v1.19.52：自定义强调色 → 覆盖 primary（开关选中态、标题、色轮描边等）。
+        // 只染 primary 一处：secondary/tertiary 继续跟随主题，避免整版配色失控。
+        val m3Scheme = if (accent != 0 && !(dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)) {
+            baseScheme.copy(primary = Color(accent))
+        } else {
+            baseScheme
         }
         MaterialTheme(
             colorScheme = m3Scheme,

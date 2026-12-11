@@ -129,7 +129,11 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            AutoLyricsTheme(dark = settings.darkMode, dynamic = settings.dynamicColor) {
+            AutoLyricsTheme(
+                dark = settings.darkMode,
+                dynamic = settings.dynamicColor,
+                accent = settings.accentColor,
+            ) {
                 // v1.19.48：界面风格贯穿全树。组件深处直接读 LocalUiStyle，
                 // 不必层层传参；风格切换即改设置，下一帧整树重组生效。
                 CompositionLocalProvider(
@@ -458,7 +462,13 @@ private fun MainScaffold(
                     title = t.page.title,
                     onBack = { nav.back() },
                 ) { pad ->
-                    SettingsSubPageContent(page = t.page, permTick = permTick, modifier = pad)
+                    SettingsSubPageContent(
+                        page = t.page,
+                        permTick = permTick,
+                        modifier = pad,
+                        // v1.19.52：外观页内导航到歌词页/悬浮窗需要一级页同款跳转
+                        onOpenPage = { nav.openSettings(it) },
+                    )
                 }
 
                 ShellTarget.SettingsHome -> SettingsShell(
