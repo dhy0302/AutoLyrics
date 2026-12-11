@@ -8,7 +8,6 @@
 
 package org.eu.dinghongyu.autolyrics.lyric
 
-import org.eu.dinghongyu.autolyrics.data.Candidate
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 
 import org.eu.dinghongyu.autolyrics.util.ChineseConverter
