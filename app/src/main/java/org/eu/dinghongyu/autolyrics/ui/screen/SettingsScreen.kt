@@ -58,12 +58,6 @@ enum class SettingsPage(
     private val titleEn: String = titleZh,
     private val summaryEn: String = summaryZh,
 ) {
-     * v1.19.54：title/summary 用 getter 而非构造参数——枚举项在类初始化时
-     * 求值一次，写成 tr() 构造参数会导致切语言后这一页的标题不跟着变。
-     */
-    val title: String get() = tr(titleZh, titleEn)
-    val summary: String get() = tr(summaryZh, summaryEn)
-
     /**
      * v1.19.52：外观——收纳所有「长什么样」的设置：界面风格 / 强调色（Monet）/
      * 预测性返回 / 显示方式，以及歌词页与桌面悬浮窗的导航入口。
@@ -126,6 +120,16 @@ enum class SettingsPage(
         titleEn = "About",
         summaryEn = "Version, repo, licenses",
     ),
+    ;
+
+    /**
+     * v1.19.54：title/summary 用 getter 而非构造参数——枚举项在类初始化时
+     * 求值一次，写成 tr() 构造参数会导致切语言后这一页的标题不跟着变。
+     *
+     * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
+     */
+    val title: String get() = tr(titleZh, titleEn)
+    val summary: String get() = tr(summaryZh, summaryEn)
 }
 
 /**

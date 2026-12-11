@@ -35,14 +35,6 @@ enum class UiStyle(
     private val descZh: String,
     private val descEn: String,
 ) {
-    /**
-     * v1.19.54：label/description 用 getter 而非构造参数。
-     * 枚举项在类初始化时求值一次，若把 tr() 写进构造参数，
-     * 切换语言后这两项不会跟着变（详见 PlayerThemeMode 的同款说明）。
-     */
-    val label: String get() = tr(labelZh, labelEn)
-    val description: String get() = tr(descZh, descEn)
-
     M3E(
         "m3e",
         "Material 3 Expressive", "Material 3 Expressive",
@@ -56,6 +48,16 @@ enum class UiStyle(
         "MIUI/HyperOS cards and switches with springy press feedback",
     ),
     ;
+
+    /**
+     * v1.19.54：label/description 用 getter 而非构造参数。
+     * 枚举项在类初始化时求值一次，若把 tr() 写进构造参数，
+     * 切换语言后这两项不会跟着变（详见 PlayerThemeMode 的同款说明）。
+     *
+     * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
+     */
+    val label: String get() = tr(labelZh, labelEn)
+    val description: String get() = tr(descZh, descEn)
 
     companion object {
         /**

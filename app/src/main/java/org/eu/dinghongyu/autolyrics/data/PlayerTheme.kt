@@ -131,9 +131,6 @@ enum class PlayerThemeMode(
     private val labelEn: String,
     private val descEn: String,
 ) {
-    val label: String get() = tr(labelZh, labelEn)
-    val desc: String get() = tr(descZh, descEn)
-
     /** 跟随全局：白天→浅色流光，夜间→深色流光。 */
     FOLLOW_GLOBAL(
         "跟随全局", "白天模式用浅色流光，夜间模式用深色流光",
@@ -151,6 +148,22 @@ enum class PlayerThemeMode(
         "浅色流光", "始终提亮封面，用深色歌词",
         "Light flowing", "Always brighten the cover and use dark lyrics",
     );
+
+    /**
+     * v1.19.54：label/desc 用 getter 而非构造参数。
+     *
+     * 原因：枚举项在**类初始化时求值一次**。若写成构造参数
+     * `FOLLOW_GLOBAL(label = tr("跟随全局", "Follow global"))`，
+     * tr() 只在进程启动那一刻执行一次，之后切换语言永远读的是旧值 ——
+     * 界面其它文字都换了，这三项还停在启动时的语言。
+     * 改成每次读取都调用 tr()，切换语言后自然跟着变。
+     *
+     * ⚠️ 这两个成员必须写在**枚举项之后**：Kotlin 语法要求枚举常量
+     * 先于成员声明，写在前面会报 "Expecting ';' after the last enum entry"
+     * （v1.19.54 第二次 CI 就是这么挂的）。
+     */
+    val label: String get() = tr(labelZh, labelEn)
+    val desc: String get() = tr(descZh, descEn)
 
     /** 按全局深浅求出实际生效的主题。 */
     fun resolve(globalDark: Boolean): PlayerTheme = when (this) {
