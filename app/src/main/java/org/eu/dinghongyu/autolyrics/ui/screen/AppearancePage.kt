@@ -92,10 +92,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             // 下面的白天/夜间开关置灰（而不是隐藏——让用户看到它被接管了）。
             SwitchRow(
                 label = tr("跟随系统", "Follow system"),
-                subtitle = tr(
-                    tr("由系统的深色模式开关决定；关闭后可手动选择白天或夜间", "Driven by the system dark mode; turn off to pick light or dark manually"),
-                    "Decide by the system dark mode; turn off to pick light or dark manually",
-                ),
+                subtitle = tr("由系统的深色模式开关决定；关闭后可手动选择白天或夜间", "Driven by the system dark mode; turn off to pick light or dark manually"),
                 checked = s.darkModeFollowSystem,
             ) { v -> SettingsStore.update { st -> st.copy(darkModeFollowSystem = v) } }
             SettingDivider()
@@ -119,10 +116,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 SettingDivider()
                 SwitchRow(
                     label = tr("OLED 纯黑", "OLED true black"),
-                    subtitle = tr(
-                        tr("夜间背景用纯黑替代深灰；OLED 屏幕上黑色像素不发光，更省电", "Pure black instead of dark grey; unlit pixels save power on OLED"),
-                        "Use pure black instead of dark grey; unlit pixels save power on OLED",
-                    ),
+                    subtitle = tr("夜间背景用纯黑替代深灰；OLED 屏幕上黑色像素不发光，更省电", "Pure black instead of dark grey; unlit pixels save power on OLED"),
                     checked = s.oledBlack,
                 ) { v -> SettingsStore.update { st -> st.copy(oledBlack = v) } }
             }
@@ -157,10 +151,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                             "当前：${CustomFont.displayName}（已复制到应用私有目录，原文件删除也不影响）",
                             "Current: ${CustomFont.displayName} (copied into app storage; safe if the original is deleted)",
                         )
-                        else -> tr(
-                            tr("选择本地的 ttf / otf 字体文件，替换应用内全部文字（含歌词与桌面悬浮窗）", "Pick a local ttf / otf file to replace all text (lyrics and overlay included)"),
-                            "Pick a local ttf / otf file to replace all text (including lyrics and the overlay)",
-                        )
+                        else -> tr("选择本地的 ttf / otf 字体文件，替换应用内全部文字（含歌词与桌面悬浮窗）", "Pick a local ttf / otf file to replace all text (lyrics and overlay included)")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -212,10 +203,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SwitchRow(
                     label = tr("动态取色（Material You）", "Dynamic color (Material You)"),
-                    subtitle = tr(
-                        tr("强调色与表面色跟随系统壁纸自动生成", "Accent and surface colors derive from your wallpaper"),
-                        "Accent and surface colors derive from your wallpaper",
-                    ),
+                    subtitle = tr("强调色与表面色跟随系统壁纸自动生成", "Accent and surface colors derive from your wallpaper"),
                     checked = s.dynamicColor,
                 ) { v -> SettingsStore.update { it.copy(dynamicColor = v) } }
                 SettingDivider()
@@ -224,10 +212,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 Text(
                     text = when {
                         s.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                            tr(
-                                tr("正在跟随壁纸取色；关闭上面的开关后可自选强调色", "Following your wallpaper; turn the switch off to pick an accent"),
-                                "Following your wallpaper; turn the switch off to pick an accent",
-                            )
+                            tr("正在跟随壁纸取色；关闭上面的开关后可自选强调色", "Following your wallpaper; turn the switch off to pick an accent")
                         s.accentColor == 0 -> tr("当前使用内置强调色（钢蓝）", "Using the built-in accent (steel blue)")
                         else -> tr(
                             "当前强调色 #${"%06X".format(s.accentColor and 0xFFFFFF)}",
@@ -251,10 +236,7 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             SettingCard {
                 SwitchRow(
                     label = tr("预测性返回手势", "Predictive back gesture"),
-                    subtitle = tr(
-                        tr("返回时预览目标页面并跟随手指；关闭则立即返回", "Preview the destination while swiping back; turn off to return instantly"),
-                        "Preview the destination while swiping back; turn off to return instantly",
-                    ),
+                    subtitle = tr("返回时预览目标页面并跟随手指；关闭则立即返回", "Preview the destination while swiping back; turn off to return instantly"),
                     checked = s.predictiveBack,
                 ) { v -> SettingsStore.update { it.copy(predictiveBack = v) } }
             }
@@ -266,31 +248,19 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
             SwitchRow(
                 tr("桌面悬浮窗歌词", "Desktop overlay lyrics"),
                 s.overlayEnabled,
-                subtitle = tr(
-                    tr("在所有应用上方浮一层歌词，可拖动", "Float lyrics above any app; draggable"),
-                    "Float lyrics above any app; draggable",
-                ),
+                subtitle = tr("在所有应用上方浮一层歌词，可拖动", "Float lyrics above any app; draggable"),
             ) { v -> SettingsStore.update { it.copy(overlayEnabled = v) } }
         }
         HintText(
-            tr(
-                tr("关闭后桌面不再浮动歌词；通知栏仍会显示当前歌曲名（不含歌词）。", "When off, no floating lyrics; the notification still shows the track name."),
-                "When off, no floating lyrics; the notification still shows the current track name.",
-            )
+            tr("关闭后桌面不再浮动歌词；通知栏仍会显示当前歌曲名（不含歌词）。", "When off, no floating lyrics; the notification still shows the track name.")
         )
 
         // ---- 详细设置导航 ----
         GroupHeader(tr("详细设置", "Details"))
         SettingCard {
-            SwitchRow(
-                label = tr("歌词居中显示", "Center lyrics"),
-                subtitle = tr(
-                    tr("每行歌词水平居中；默认居左（与 Salt / Apple Music 一致）", "Center each line; off means left-aligned like Salt / Apple Music"),
-                    "Center each line; off means left-aligned like Salt / Apple Music",
-                ),
-                checked = s.lyricCentered,
-            ) { v -> SettingsStore.update { st -> st.copy(lyricCentered = v) } }
-            SettingDivider()
+            // v1.19.57：「歌词居中显示」已移到「设置 → 歌词页 → 歌词内容」
+            // （用户要求）。这里只留两个导航入口。
+            //
             // v1.19.54：带上来源页，返回时回到外观页而不是设置一级页。
             NavigationRow(
                 title = tr("歌词页", "Lyrics page"),

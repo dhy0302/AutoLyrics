@@ -200,6 +200,18 @@ fun LyricPageSettings() {
                 s.showTranslation,
                 subtitle = tr("在原文下方以小字显示翻译行", "Show the translation in small text under each line"),
             ) { v -> SettingsStore.update { it.copy(showTranslation = v) } }
+            SettingDivider()
+            // v1.19.57：从「外观 → 详细设置」移到此处（用户要求）。
+            // 它管的是歌词正文的排版，和「逐字染色 / 显示译文」是同一类偏好，
+            // 放在歌词页设置里比放在外观页更符合「改歌词长什么样就去歌词页找」。
+            SwitchRow(
+                tr("歌词居中显示", "Center lyrics"),
+                s.lyricCentered,
+                subtitle = tr(
+                    "每行歌词水平居中；默认居左（与 Salt / Apple Music 一致）",
+                    "Center each line; off means left-aligned like Salt / Apple Music",
+                ),
+            ) { v -> SettingsStore.update { it.copy(lyricCentered = v) } }
         }
 
         GroupHeader(tr("桌面悬浮窗", "Desktop overlay"))

@@ -29,6 +29,56 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.57 · build135
+
+### Refactor: introduce `LyricRequestSettings` / 重构：取词设置改为可替换接口
+
+**English**
+
+`LyricRepository` used to call `SettingsStore.current()` directly. Two problems
+with that: the data layer depended on UI-maintained global state, and the three
+lookups were **separate reads**, so a settings change in between could yield a
+half-old/half-new snapshot — a candidate from source A while source A is no
+longer enabled.
+
+Now it takes one `LyricRequestSettings.snapshot()` per request. The interface
+exposes only the fields fetching needs, and `requestSettings` is a `var` so a
+test double can be swapped in without touching the global store. Behaviour is
+unchanged.
+
+**中文**
+
+`LyricRepository` 原先直接调 `SettingsStore.current()`。两个问题：数据层反向
+依赖 UI 维护的全局状态；而且那三个字段是**分三次读**的，中间若有设置变更，
+会拿到一半新一半旧的快照——出现「候选属于 A 源、但 A 源已不在启用列表」。
+
+现在每次请求只取一次 `LyricRequestSettings.snapshot()`。接口只暴露取词真正
+需要的字段，`requestSettings` 是 `var`，换测试替身不必动全局存储。行为不变。
+
+### Change: move "Center lyrics" to the Lyrics page / 调整：歌词居中开关移到歌词页
+
+**English**
+
+Moved from *Appearance → Details* to *Lyrics page → Lyric content*, next to
+word-by-word coloring and translation — it is a layout preference for the lyric
+body, so it belongs with the other lyric-content switches.
+
+**中文**
+
+从「外观 → 详细设置」移到「歌词页 → 歌词内容」，与逐字染色、显示译文并列——
+它管的是歌词正文排版，归在歌词内容里更符合「改歌词长什么样就去歌词页找」。
+
+### Fix: redundant nested `tr()` calls / 修复：多余的嵌套 tr() 调用
+
+Nine `tr(tr(...), ...)` call sites in AppearancePage had a translation wrapped
+around another. Displayed text was correct, but the outer call was dead weight
+and made the English strings look duplicated. Collapsed to a single `tr()`.
+
+AppearancePage 里有 9 处 `tr(tr(...), ...)` 嵌套。显示结果是对的，但外层调用
+完全是冗余，还让英文串看起来重复了一遍。已折叠成单个 `tr()`。
+
+---
+
 ## v1.19.56 · build134
 
 ### Refactor: split oversized core files / 重构：拆分过大的核心文件

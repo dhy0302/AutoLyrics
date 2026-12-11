@@ -39,7 +39,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
 data class LyricResult(
     val lyric: Lyric?,
@@ -136,6 +135,16 @@ object LyricRepository {
     fun sourceName(id: String): String = allSources.firstOrNull { it.id == id }?.displayName ?: id
 
     private lateinit var app: Context
+
+    /**
+     * v1.19.57：取词所需的设置来源。
+     *
+     * 默认就是读全局 SettingsStore（行为与之前完全一致）；
+     * 测试或多配置场景可以换成固定快照。
+     * 用 `var` 而不是 `val` 就是为了留这个替换点——
+     * 这也正是引入 [LyricRequestSettings] 接口的目的。
+     */
+    internal var requestSettings: LyricRequestSettings = GlobalLyricRequestSettings
 
     /** 内存缓存：切歌来回切换时不重复读文件。 */
     private val memory = object : LinkedHashMap<String, LyricResult>(MEMORY_CACHE_SIZE, 0.75f, true) {
@@ -261,9 +270,16 @@ object LyricRepository {
         val key = track.key()
 
         // 手动锁定来源：跳过缓存与自动回退，直接按指定源/候选取词
-        val ovSource = SettingsStore.current().sourceOverride[key]
-        val ovCand = SettingsStore.current().sourceOverrideCandidate[key]
-        if (ovSource != null && ovSource in SettingsStore.current().enabledSources) {
+        //
+        // v1.19.57：改为从 [requestSettings] 取**一次**快照，而不是连调三次
+        // SettingsStore.current()。三次读之间若有设置变更（用户刚好点了
+        // 「锁定来源」），会读到一半新一半旧的状态，出现
+        // 「候选属于 A 源、但 A 源已不在启用列表」这种自相矛盾的组合。
+        // 同时 Repository 不再直接依赖全局 SettingsStore 单例。
+        val snap = requestSettings.snapshot()
+        val ovSource = snap.sourceOverride[key]
+        val ovCand = snap.sourceOverrideCandidate[key]
+        if (ovSource != null && ovSource in snap.enabledSources) {
             val result = fetchForced(track, ovSource, ovCand)
             memoryPut(key, result)
             // v1.12.1：磁盘写挪到锁外。这条路径本来就没加 per-key 锁，
