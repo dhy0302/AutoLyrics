@@ -6192,6 +6192,30 @@ depends on how many lines the left column has.
 
 ## v1.12.8 · build43
 
+### Adjustment: "transparent background" switch added to the notification / 通知栏新增透明背景开关
+
+**English**
+
+The notification now carries two buttons:
+
+| Button | Current state → label |
+| --- | --- |
+| Overlay toggle | on → "Disable overlay" / off → "Enable overlay" |
+| Transparent background | opaque → "Transparent background" / transparent → "Opaque background" |
+
+Both labels describe **what tapping will do**, so you never have to work out the
+current state first. This switch is the same setting as "Transparent background" in
+settings, kept in sync.
+
+Both buttons use broadcasts, so they work even when the overlay is locked
+(untappable, undraggable) — effectively making the notification a remote control for
+the overlay.
+
+The overlay toggle's label dropped the word "overlay": "Close/Open desktop lyrics
+overlay" became "Disable/Enable desktop lyrics".
+
+**中文**
+
 ### 调整
 
 - **通知栏歌词新增「透明背景」开关**
@@ -6213,6 +6237,57 @@ depends on how many lines the left column has.
   「关闭／打开桌面歌词悬浮窗」改为「关闭／开启桌面歌词」。
 
 ## v1.12.7 · build42
+
+### Fix: lyrics lost after a track change while the screen was locked, fully fixed / 彻底修复锁屏切歌丢词
+
+**English**
+
+Symptom: change tracks while the screen is off and locked; after waking, the lyrics
+page shows "No lyrics found; check the Lyric sources page" and the overlay goes blank
+too, yet tapping "Refetch" always works.
+
+**Root cause**: lyric sources reported "network failure" as "this song does not
+exist".
+
+Every layer had `catch (_: Throwable) { null } ?: return emptyList()` — with the
+screen off Android restricts networking, so the request fails outright, but the
+exception was swallowed on the spot and turned into an **empty list** handed upward.
+The layer above can only conclude "we checked, there really is nothing", and wrote
+that into the **negative cache for 3 days**. One lock-screen network outage locked the
+song out.
+
+Manual refetch worked because it uses `force = true` to bypass the cache and go back
+online — which proves the problem was not the sources but "a bad result cached as a
+valid conclusion".
+
+**Changes**:
+- added `SearchOutcome`, forcing lyric sources to **report success or failure
+  truthfully**, distinguishing "genuinely no candidates" from "the request did not go
+  through";
+- Kugou / NetEase / Lrclib all adopt the new contract; exceptions are no longer
+  swallowed, and a response with the wrong structure (rate-limit HTML, etc.) also
+  counts as "could not fetch";
+- only "we really checked and found nothing" writes a negative cache; "could not
+  fetch" never does;
+- added **automatic backoff retry**: while the state is still "not fetched", it
+  re-queries after 3 / 10 / 30 / 60 / 120 seconds (about 4 minutes total), then stops
+  bothering.
+
+**Why retry matters**: fixing the cache only stops the permanent lockout; that round's
+failure state stayed in memory, and since the track had not changed, only "Refetch" or
+"open the app" would retrigger it — so a user who only looked at the overlay without
+opening the app kept seeing blank lyrics. Now it recovers by itself once the network
+is back, app open or not.
+
+### Internal
+
+**English**
+
+The three sources' `search()` return type changed from `List<Candidate>` to
+`SearchOutcome`, with callers updated in step (the main fetch flow, the pinned-source
+flow, the debug page).
+
+**中文**
 
 ### 修复
 
@@ -6255,6 +6330,17 @@ depends on how many lines the left column has.
   调用方同步更新（取词主流程、锁定来源流程、调试页）。
 
 ## v1.12.6 · build41
+
+### Adjustment: release notes moved to the top of the Releases page / 更新日志移到最上面
+
+**English**
+
+"Changes in this release" used to sit between the version info table and "which APK to
+choose", so you had to scroll past two tables to see what changed. The order is now
+"title → changes → version info → which APK → install notes": the first thing on the
+page is what changed, with version number and commit moved below for lookups.
+
+**中文**
 
 ### 调整
 
