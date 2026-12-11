@@ -51,7 +51,7 @@ import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.ui.components.ColorWheel
 import org.eu.dinghongyu.autolyrics.util.CacheCleaner
-import org.eu.dinghongyu.autolyrics.util.ContrastColor
+import org.eu.dinghongyu.autolyrics.util.AlbumTextColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
@@ -123,15 +123,15 @@ fun LyricPageSettings() {
     val s by SettingsStore.settings.collectAsState()
     // 实际生效的歌词页主题（跟随全局时由 darkMode 决定）。
     val activeTheme = s.playerThemeMode.resolve(s.darkMode)
-    // v1.19.37：自动取色的**参考色**。
+    // v1.19.39：自动取色的**参考色**。
     //
-    // 设置页本身没有流光背景可采样，所以这里用「主题基准色 + 中性背景」
+    // 设置页本身没有流光背景可采样，所以这里用「主题倾向 + 中性背景」
     // 估算一个参考值，供色轮初值与预览使用。
     // 真正的取色发生在歌词页（那里有实时背景色）。
     val autoColor = remember(activeTheme) {
-        ContrastColor.foregroundFor(
+        AlbumTextColor.textColorFor(
             background = if (activeTheme.isDarkTheme) 0xFF141210.toInt() else 0xFFF2EFEA.toInt(),
-            baseColor = activeTheme.lyricColor,
+            preferDark = !activeTheme.isDarkTheme,
         )
     }
     Column {
@@ -182,8 +182,9 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        "默认按背景明暗自动取色：字色随封面流光的明暗连续变化，" +
-                            "始终保证对比度达标（对齐 SaltPlayer 的取色机制）。" +
+                        "默认按背景自动取色：浅色流光用黑字、深色流光用白字，" +
+                            "背景太暗或太亮时自动换另一种，始终保证看得清" +
+                            "（对齐 SaltPlayer：它的字色也是纯黑/纯白加动态透明度）。" +
                             "在这里改色会固定成你选的颜色。"
                     } else {
                         "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +

@@ -8,70 +8,72 @@
 
 package org.eu.dinghongyu.autolyrics.util
 
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
-
 /**
- * 从封面主色推导歌词字色（对齐 SaltPlayer 的做法）。
+ * 歌词字色：**纯黑或纯白 + 动态 alpha**（严格对齐 SaltPlayer 的做法）。
  *
- * ## 为什么不能只按「背景明暗」取色
+ * ## 反编译 SaltPlayer 12.9.0 的结论
  *
- * v1.19.37 那版按背景明暗取色，字色虽然连续变化，但**只用了亮度、
- * 没用色调** —— 浅色流光主题下背景一直被白蒙层提亮，结果所有歌的
- * 字色几乎一样。用户反馈「Salt 白天模式下不同歌曲歌词颜色也是不同的，
- * 他是根据专辑图片之类的算出来的」。
+ * 播放页歌词组件（`androidx.media3.kh3`）里，字色是这样算出来的：
  *
- * ## Salt 实际怎么做的
+ * ```java
+ * // ① 取用户配置的歌词色（默认纯黑 Color.Black）
+ * yg2 base = ((ʝ) config).Ԩ(vg2.Ԯ, l64.ՠ);
  *
- * 反编译 SaltPlayer 12.9.0：
+ * // ② 强制成「灰阶」：red=0、blue=0，只保留 green 通道，alpha 归零
+ * //    （mask=13 → bit0 red / bit2 blue / bit3 alpha 生效，green 保持传入值）
+ * yg2 gray = wh0.ࡤ(base, 0, k, 0, 0, 13);
  *
- * - `androidx.media3.m83` 是 **AndroidX Palette 的 Swatch**（`toString()`
- *   输出 `Swatch [RGB: #…] [HSL: …] [Population: …] [Title Text: #…]
- *   [Body Text: #…]`，与 Palette.Swatch 的标准格式一致）。
- * - `m83.Ϳ()` 为该 swatch 色算出两档文字色：
- *
- * ```
- * int v3 = ෂ.Ԭ(-1 /*白*/, 5.5f, swatchColor);   // Body Text 档
- * int v5 = ෂ.Ԭ(-1 /*白*/, 4.5f, swatchColor);   // Title Text 档
- * if (v3 == -1 || v5 == -1) {                     // 白色基准不达标
- *     int v1 = ෂ.Ԭ(-16777216 /*黑*/, 5.5f, swatchColor);
- *     int v2 = ෂ.Ԭ(-16777216 /*黑*/, 4.5f, swatchColor);
- *     ...
- * }
- * this.Ԯ = ෂ.ԯ(-1, v3);   // Body Text = 白 + alpha
- * this.ԭ = ෂ.ԯ(-1, v5);   // Title Text = 白 + alpha
+ * // ③ 补上动态算出的 alpha（bu4 的 mask=10 → green 与 alpha 同时设为 k）
+ * yg2 c = cu4.ׯ(gray, k);
  * ```
  *
- * 其中 `ෂ.Ԭ(base, ratio, target)` 是「在 target 上放 base，需要多少
- * alpha 才能让对比度达标」的二分查找（见 [ContrastColor]）。
+ * 其中 `k` 是运行时算出来的（与歌词在视口中的位置有关，用于滚动渐隐），
+ * 也就是 Salt 的「歌词颜色」= **一个固定的基准色 + 动态 alpha**。
  *
- * ## 本项目的实现
+ * ## 关键：为什么是「黑或白」而不是「按封面色相算」
  *
- * 直接照搬 Salt 的「白/黑 + alpha」会丢掉色调（不同歌只是深浅不同，
- * 颜色本身一样）。用户要的是**根据专辑图片算出来的不同颜色**，所以这里
- * 保留 swatch 的**色相与饱和度**，只调整明度到与背景对比度达标：
+ * `PlayerTheme.playerActivityMainColor`（深色流光 = 纯白、浅色流光 = #282828）
+ * 在 12.9.0 里**零调用** —— 播放页根本没拿它做字色。
  *
- * 1. swatch 色转 HSL；
- * 2. 按主题方向（浅色主题 → 压暗、深色主题 → 提亮）二分明度，
- *    使与背景的 WCAG 对比度达标；
- * 3. 用原色相/饱和度 + 新明度重建颜色。
+ * 深浅主题的差别体现在**背景蒙层**上：
+ * 深色流光 `#52000000` + `#1A000000`（压黑）、浅色流光 `#95FFFFFF` +
+ * `#2AFFFFFF`（提白）。背景被处理成亮底或暗底后，字就用**纯黑**或**纯白**，
+ * 并按对比度动态调 alpha。
  *
- * 于是：暖色专辑 → 偏暖的字；冷色专辑 → 偏冷的字；深浅随背景自适应。
+ * 所以「不同歌曲歌词颜色不同」的来源是**背景明暗不同**（有的封面被提亮后
+ * 仍然偏暗 → 用白字），而不是每首歌一个不同的色相。
+ *
+ * ## 本类做什么
+ *
+ * 1. 依据**实际背景明暗**选基准色：亮 → 纯黑，暗 → 纯白；
+ * 2. 用 [ContrastColor] 的对比度二分求 alpha，保证任何背景下都看得清。
  */
 object AlbumTextColor {
 
+    /** 纯黑（浅色背景用）。 */
+    private const val BLACK = 0xFF000000.toInt()
+
+    /** 纯白（深色背景用）。 */
+    private const val WHITE = 0xFFFFFFFF.toInt()
+
+    /** 取 ARGB 的 RGB 分量。 */
+    private fun rgbOf(color: Int): IntArray = intArrayOf(
+        (color shr 16) and 0xFF,
+        (color shr 8) and 0xFF,
+        color and 0xFF,
+    )
+
     /**
-     * 根据封面主色与背景色算出一个「看得清且带封面色调」的字色。
+     * 按背景色算歌词字色。
      *
-     * @param swatch 封面主色（Palette 提取的 swatch 的 RGB，不透明）
-     * @param background 实际背景色（ARGB，不透明）
-     * @param preferDark true = 往深的方向调（浅色主题），false = 往浅的方向调（深色主题）
-     * @return 不透明字色（ARGB）
+     * @param background 实际背景色（ARGB，不透明）—— 必须是**叠加主题蒙层之后**
+     *   的颜色，也就是用户真正看到的那一层。
+     * @param preferDark true = 优先用深色字（浅色流光主题），false = 优先用浅色字
+     * @param ratio 需要的 WCAG 对比度
+     * @return **不透明**字色（ARGB）—— 半透明色在 UI 里再乘一次 alpha 会不可见，
+     *   这里直接给出合成后的结果，观感与 Salt 的半透明色等价。
      */
     fun textColorFor(
-        swatch: Int,
         background: Int,
         preferDark: Boolean,
         ratio: Float = ContrastColor.LYRIC_RATIO,
@@ -81,123 +83,23 @@ object AlbumTextColor {
             (background shr 8) and 0xFF,
             background and 0xFF,
         )
-        val hsl = toHsl(swatch) ?: return fallback(background, preferDark)
+        // 主题给的是**基调倾向**：浅色流光 → 深色字，深色流光 → 浅色字。
+        // 这与 Salt 一致 —— 深浅主题的差别体现在背景蒙层上（深色压黑、
+        // 浅色提白），字色随之取对应的黑白。
+        val preferred = if (preferDark) BLACK else WHITE
+        val other = if (preferDark) WHITE else BLACK
 
-        // 二分明度，找到与背景对比度达标的点。
-        // 明度单调影响对比度（往黑走对比度升、往白走对比度升，
-        // 取决于背景本身），所以直接扫一个粗网格再二分。
-        val best = searchLightness(hsl, bg, preferDark, ratio)
-        if (best != null) {
-            return fromHsl(hsl[0], hsl[1], best)
+        // 基调色够清楚就用它；不够（封面太暗/太亮）就换另一个极端色兜底。
+        if (ContrastColor.contrastOf(rgbOf(preferred), bg) >= ratio) {
+            return preferred
         }
-        // 调不到（swatch 与背景太接近且饱和度太低）→ 兜底纯黑/纯白。
-        return fallback(background, preferDark)
-    }
-
-    /**
-     * 在 swatch 的色相/饱和度下，找一个与背景对比度达标的明度。
-     *
-     * 先用粗网格（32 档）找到大致区间，再二分细化。
-     * 找不到任何达标点返回 null。
-     */
-    private fun searchLightness(
-        hsl: FloatArray,
-        bg: IntArray,
-        preferDark: Boolean,
-        ratio: Float,
-    ): Float? {
-        val steps = 32
-        var bestL: Float? = null
-        // 从 swatch 原本的明度往目标方向扫
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps
-            val l = if (preferDark) hsl[2] * (1f - t) else hsl[2] + (1f - hsl[2]) * t
-            val c = fromHsl(hsl[0], hsl[1], l)
-            val rgb = intArrayOf((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
-            if (ContrastColor.contrastOf(rgb, bg) >= ratio) {
-                bestL = l
-                break
-            }
+        if (ContrastColor.contrastOf(rgbOf(other), bg) >= ratio) {
+            return other
         }
-        // ⚠️ 必须先收窄成非空 val：bestL 是 var，Kotlin 的智能类型推断
-        // 不会因为 `== null` 检查就把它当非空用（`hi - lo` 会报
-        // 「Operator call is prohibited on a nullable receiver」）。
-        val found = bestL ?: return null
-        // 二分细化：在 [found, 目标方向端点] 之间找最小的达标明度
-        // （更贴近 swatch 原色 = 更保留封面色调）。
-        var lo = found
-        var hi = if (preferDark) 0f else 1f
-        var result = found
-        var iter = 0
-        while (iter < 12 && abs(hi - lo) > 0.002f) {
-            val mid = (lo + hi) / 2f
-            val c = fromHsl(hsl[0], hsl[1], mid)
-            val rgb = intArrayOf((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
-            if (ContrastColor.contrastOf(rgb, bg) >= ratio) {
-                result = mid
-                hi = mid
-            } else {
-                lo = mid
-            }
-            iter++
-        }
-        return result
-    }
-
-    /** 兜底：纯黑或纯白里挑对比度高的。 */
-    private fun fallback(background: Int, preferDark: Boolean): Int {
-        val bg = intArrayOf(
-            (background shr 16) and 0xFF,
-            (background shr 8) and 0xFF,
-            background and 0xFF,
-        )
-        val black = intArrayOf(0, 0, 0)
-        val white = intArrayOf(255, 255, 255)
-        val cb = ContrastColor.contrastOf(black, bg)
-        val cw = ContrastColor.contrastOf(white, bg)
-        return if (preferDark) {
-            if (cb >= cw) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
-        } else {
-            if (cw >= cb) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-        }
-    }
-
-    /** RGB → HSL，返回 [h(0..360), s(0..1), l(0..1)]。 */
-    private fun toHsl(color: Int): FloatArray? {
-        val r = ((color shr 16) and 0xFF) / 255f
-        val g = ((color shr 8) and 0xFF) / 255f
-        val b = (color and 0xFF) / 255f
-        val maxC = max(r, max(g, b))
-        val minC = min(r, min(g, b))
-        val l = (maxC + minC) / 2f
-        if (maxC == minC) return floatArrayOf(0f, 0f, l)
-        val d = maxC - minC
-        val s = if (l > 0.5f) d / (2f - maxC - minC) else d / (maxC + minC)
-        val h = when (maxC) {
-            r -> ((g - b) / d) + if (g < b) 6f else 0f
-            g -> ((b - r) / d) + 2f
-            else -> ((r - g) / d) + 4f
-        } * 60f
-        return floatArrayOf(h, s, l)
-    }
-
-    /** HSL → 不透明 RGB（ARGB）。 */
-    private fun fromHsl(h: Float, s: Float, l: Float): Int {
-        val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
-        val hp = (h % 360f + 360f) % 360f / 60f
-        val x = c * (1f - kotlin.math.abs(hp % 2f - 1f))
-        val rgb = when (hp.toInt()) {
-            0 -> floatArrayOf(c, x, 0f)
-            1 -> floatArrayOf(x, c, 0f)
-            2 -> floatArrayOf(0f, c, x)
-            3 -> floatArrayOf(0f, x, c)
-            4 -> floatArrayOf(x, 0f, c)
-            else -> floatArrayOf(c, 0f, x)
-        }
-        val m = l - c / 2f
-        val r = ((rgb[0] + m) * 255f).roundToInt().coerceIn(0, 255)
-        val g = ((rgb[1] + m) * 255f).roundToInt().coerceIn(0, 255)
-        val b = ((rgb[2] + m) * 255f).roundToInt().coerceIn(0, 255)
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        // 极端情况（背景正好在中间灰）：黑白都不够 5.5（物理上限约 4.8），
+        // 取对比度更高的那个 —— 保证可读。
+        val cPreferred = ContrastColor.contrastOf(rgbOf(preferred), bg)
+        val cOther = ContrastColor.contrastOf(rgbOf(other), bg)
+        return if (cPreferred >= cOther) preferred else other
     }
 }

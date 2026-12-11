@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.38-build116`。
+每个版本一个独立 Release，tag 形如 `v1.19.39-build117`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.38-build116-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.38-build116-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.39-build117-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.39-build117-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 116 / versionName 1.19.38
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 117 / versionName 1.19.39
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3480,3 +3480,33 @@ v1.19.37 按背景明暗取色 ⇒ 只用亮度不用色调 ⇒ 所有歌字色�
 新 `util/AlbumTextColor.kt`：取 Palette 主色，保留色相/饱和度，
 二分明度直到 WCAG 对比度达标。实测暖红→`#A53223`、蓝→`#3357B1`、
 紫→`#733BB7`，对比度均 ≥5.5。
+
+
+## v1.19.39 build117：歌词色严格对齐 Salt（纯黑/纯白 + 动态 alpha）
+
+### 反编译的确切机制（SaltPlayer 12.9.0，`androidx.media3.kh3`）
+
+```java
+yg2 base = ((ʝ) config).Ԩ(vg2.Ԯ, l64.ՠ);   // 用户配置色，默认纯黑
+yg2 gray = wh0.ࡤ(base, 0, k, 0, 0, 13);       // mask=13 → red=0 blue=0 保留 green alpha=0
+yg2 c    = cu4.ׯ(gray, k);                    // bu4 mask=10 → green=k alpha=k
+```
+
+`k = uh0.ދ(of(ʝ.Ԫ()-64.0f), of(v4_7-12.0f))`（除法，下限 0）= 运行时算的透明度。
+
+**⇒ Salt 的歌词色 = 「基准色（默认纯黑）+ 动态 alpha」，不按封面色相算。**
+
+### 关键事实
+
+`PlayerTheme.playerActivityMainColor`（深色=纯白 / 浅色=#282828）**零调用** ——
+播放页不用它做字色。深浅主题的差别只在**背景蒙层**（深色压黑 / 浅色提白），
+那部分已复刻。
+
+⇒ 「不同歌曲歌词颜色不同」来自**背景明暗不同**，不是色相。
+
+### 改动
+
+- `util/AlbumTextColor.kt`（重写）：按主题倾向选黑/白，对比度不足自动翻转，
+  返回不透明色。
+- `ui/screen/HomeScreen.kt`：歌词色改用上述逻辑，跟随实时背景。
+- 删除 v1.19.38 的「按封面色相算」（方向错了）。

@@ -487,16 +487,9 @@ data class AlbumColors(
 )
 
 /** 一次性从封面取到的全部颜色信息。 */
-data class AlbumPalette(
+private data class AlbumPalette(
     val accent: Color,
     val colors: AlbumColors,
-    /**
-     * v1.19.38：封面的**主色**（Palette 的 dominant swatch）。
-     *
-     * 歌词字色按它推导 —— 对齐 SaltPlayer「根据专辑图片算歌词颜色」的做法：
-     * 不同专辑的主色不同 ⇒ 不同歌曲的歌词颜色不同。
-     */
-    val swatchColor: Int = 0,
 )
 
 /**
@@ -514,7 +507,7 @@ data class AlbumPalette(
  * 渲染一帧，下一帧 Palette 算完才恢复，肉眼看就是整页"一闪一闪"。
  */
 @Composable
-fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette {
+private fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette {
     var result by remember { mutableStateOf(AlbumPalette(fallback, AlbumColors(fallback, fallback, fallback))) }
 
     LaunchedEffect(cover) {
@@ -540,12 +533,6 @@ fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette {
                 AlbumPalette(
                     accent = accentSwatch?.rgb?.let { Color(it) } ?: fallback,
                     colors = AlbumColors(p, s, shiftHue(p, 40f)),
-                    // v1.19.38：歌词字色的基准 —— 用 dominant（没有则退回 vibrant）。
-                    // dominant 是封面的「代表色」，最贴近用户对这张专辑的印象。
-                    swatchColor = (palette.dominantSwatch?.rgb
-                        ?: primarySwatch?.rgb
-                        ?: accentSwatch?.rgb)
-                        ?: 0,
                 )
             }.getOrNull()
         }
