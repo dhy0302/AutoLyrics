@@ -25,6 +25,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import org.eu.dinghongyu.autolyrics.data.UiStyle
+import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
+import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -115,24 +128,30 @@ class MainActivity : ComponentActivity() {
             }
 
             AutoLyricsTheme(dark = settings.darkMode) {
-                MainScaffold(
-                    gotoLyricsTick = gotoLyricsTick,
-                    permTick = permTick,
-                    onGrantNotifications = {
-                        requestPostNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    },
-                    onOpenListenerSettings = {
-                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    },
-                    onOpenOverlaySettings = {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:$packageName")
+                // v1.19.48：界面风格贯穿全树。组件深处直接读 LocalUiStyle，
+                // 不必层层传参；风格切换即改设置，下一帧整树重组生效。
+                CompositionLocalProvider(
+                    LocalUiStyle provides settings.uiStyle
+                ) {
+                    MainScaffold(
+                        gotoLyricsTick = gotoLyricsTick,
+                        permTick = permTick,
+                        onGrantNotifications = {
+                            requestPostNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
+                        onOpenListenerSettings = {
+                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        onOpenOverlaySettings = {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
                             )
-                        )
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }
@@ -359,42 +378,103 @@ private fun MainScaffold(
         val sub = nav.subPage
         val overlay = nav.overlay
 
-        if (sub != null) {
-            // 设置二级页：顶部带返回栏
-            SettingsShell(
-                title = sub.title,
-                onBack = { nav.back() },
-            ) { pad ->
-                SettingsSubPageContent(page = sub, permTick = permTick, modifier = pad)
+        // v1.19.48：覆盖层切换从裸 if 硬切改为 AnimatedContent 风格化转场。
+        //
+        //  - SALT：EnterTransition.None——与旧版行为完全一致（瞬间替换）；
+        //  - EMIL：进入从右滑入+淡入（250ms EASE_OUT），退出更快（160ms）
+        //    ——进出不对称是 Emil 的核心原则：用户关注点已在新页面，旧页面早走；
+        //  - GLASS：iOS 推入——新页从右 1/4 处弹入（视差），旧页向右 1/3 弹出。
+        //
+        // 用 sealed target 而不是直接拿 (overlay, subPage) 当 state：
+        // AnimatedContent 靠 equals 判断目标变化，sealed 单例最稳；
+        // None 状态让「关闭覆盖层」也走同一条退出动画。
+        val target: ShellTarget = when {
+            sub != null -> ShellTarget.Sub(sub)
+            overlay == Overlay.SETTINGS -> ShellTarget.SettingsHome
+            overlay == Overlay.SOURCES -> ShellTarget.Sources
+            else -> ShellTarget.None
+        }
+        val uiStyle = LocalUiStyle.current
+
+        AnimatedContent(
+            targetState = target,
+            transitionSpec = {
+                val tokens = StyleTokens
+                when (uiStyle) {
+                    UiStyle.SALT ->
+                        EnterTransition.None togetherWith
+                            ExitTransition.None
+
+                    UiStyle.EMIL -> (
+                        slideInHorizontally(
+                            tokens.emilTween(tokens.PAGE_ENTER_MS)
+                        ) { it } +
+                            fadeIn(tokens.emilTween(tokens.PAGE_ENTER_MS))
+                        ) togetherWith (
+                        slideOutHorizontally(
+                            tokens.emilTween(tokens.PAGE_EXIT_MS)
+                        ) { it } +
+                            fadeOut(tokens.emilTween(tokens.PAGE_EXIT_MS))
+                        )
+
+                    UiStyle.GLASS -> (
+                        slideInHorizontally(
+                            tokens.glassSpringOffset()
+                        ) { it / 4 } +
+                            fadeIn(tokens.glassSpring())
+                        ) togetherWith (
+                        slideOutHorizontally(
+                            tokens.glassSpringOffset()
+                        ) { it / 3 } +
+                            fadeOut(tokens.glassSpring())
+                        )
+                }
+            },
+            label = "shellTransition",
+        ) { t ->
+            when (t) {
+                is ShellTarget.Sub -> SettingsShell(
+                    title = t.page.title,
+                    onBack = { nav.back() },
+                ) { pad ->
+                    SettingsSubPageContent(page = t.page, permTick = permTick, modifier = pad)
+                }
+
+                ShellTarget.SettingsHome -> SettingsShell(
+                    title = null,
+                    onBack = { nav.back() },
+                ) { pad ->
+                    SettingsScreen(permTick = permTick, onOpenPage = { nav.openSettings(it) }, modifier = pad)
+                }
+
+                ShellTarget.Sources -> SourcesShell(onBack = { nav.back() })
+
+                ShellTarget.None -> Box(Modifier.fillMaxSize())
             }
-        } else if (overlay == Overlay.SETTINGS) {
-            SettingsShell(
-                title = null,
-                onBack = { nav.back() },
-            ) { pad ->
-                SettingsScreen(permTick = permTick, onOpenPage = { nav.openSettings(it) }, modifier = pad)
-            }
-        } else if (overlay == Overlay.SOURCES) {
-            SourcesShell(onBack = { nav.back() })
         }
     }
 }
 
+/** 覆盖层的动画目标态（v1.19.48）。None 表示只显示歌词页。 */
+private sealed interface ShellTarget {
+    data class Sub(val page: SettingsPage) : ShellTarget
+    data object SettingsHome : ShellTarget
+    data object Sources : ShellTarget
+    data object None : ShellTarget
+}
+
 /**
- * 覆盖页的通用外壳：半透明底+ 左侧滑入动画 + 顶部返回栏。
+ * 覆盖页的通用外壳：半透明底 + 顶部返回栏。
+ *
+ * v1.19.48：GLASS 风格下，整壳包进 GlasmioTheme + GlasmioBackdropHost——
+ *  - GlasmioTheme 内部会再包一个 MaterialTheme（iOS 配色：groupedBackground
+ *    背景、iOS 蓝主色），所以壳内的 M3 文本/组件颜色自动跟随 iOS 观感；
+ *  - BackdropHost 用「纯色采样」（设置页背景就是纯色，正好走 sampledColor
+ *    的快速路径），为壳内的 GlassSurface / GlasmioSwitch 提供玻璃采样源。
+ *    玻璃控件必须在 host 的 overlay 层内，否则 LocalGlassBackdrop 取不到值。
  *
  * 底色用 `surface` 的 97% 不透明而不是纯色：底下流动背景隐约透出来一点，
  * 视觉上还是同一个世界，而不是硬切到另一个页面。
- *
- * ## v1.8.3：状态栏安全区
- * `enableEdgeToEdge` 让内容绘制到系统栏后面（沉浸式），但**内容自己必须让位** ——
- * 否则设置页顶部的「设置」标题会直接顶进状态栏图标里。
- * 这里在 Column 上加 `statusBarsPadding()`：它排在 `.background()` 之后，
- * 所以**背景依然铺满状态栏区域**（沉浸感不变），只是内容整体下移让开。
- *
- * 不用 `WindowInsets.statusBars` 去手算高度再减 padding：那样每台设备
- * （刘海、挖孔、状态栏多行）都要自己算对，而 `statusBarsPadding` 直接读系统给的
- * inset，永远不会算错。
  */
 @Composable
 private fun SettingsShell(
@@ -402,7 +482,33 @@ private fun SettingsShell(
     onBack: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
-    Column(
+    val style = LocalUiStyle.current
+    if (style == UiStyle.GLASS) {
+        val settings by SettingsStore.settings.collectAsState()
+        GlasmioTheme(isDark = settings.darkMode) {
+            GlasmioBackdropHost(
+                sampledColor = GlasmioTheme.colors.groupedBackground,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                ShellBody(title = title, onBack = onBack, content = content, glass = true)
+            }
+        }
+    } else {
+        ShellBody(title = title, onBack = onBack, content = content, glass = false)
+    }
+}
+
+/** 壳的骨架。GLASS 下背景交给 BackdropHost 的采样色，不再自己画底。 */
+@Composable
+private fun ShellBody(
+    title: String?,
+    onBack: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
+    glass: Boolean,
+) {
+    val baseModifier = if (glass) {
+        Modifier.fillMaxSize().statusBarsPadding()
+    } else {
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
@@ -413,9 +519,9 @@ private fun SettingsShell(
                     1f to Color.Transparent,
                 )
             )
-            // 让开状态栏。注意放在 background 之后：背景照旧铺到屏幕最上沿
             .statusBarsPadding()
-    ) {
+    }
+    Column(baseModifier) {
         if (title != null) SettingsSubBar(title = title, onBack = onBack)
         content(Modifier.weight(1f))
     }
@@ -424,14 +530,29 @@ private fun SettingsShell(
 /** 歌词源页（旧的 DebugScreen）的外壳，同样带返回栏与状态栏让位。 */
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
-            .statusBarsPadding()
-    ) {
-        SettingsSubBar(title = "歌词源", onBack = onBack)
-        DebugScreen(Modifier.weight(1f))
+    val style = LocalUiStyle.current
+    if (style == UiStyle.GLASS) {
+        val settings by SettingsStore.settings.collectAsState()
+        GlasmioTheme(isDark = settings.darkMode) {
+            GlasmioBackdropHost(
+                sampledColor = GlasmioTheme.colors.groupedBackground,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                ShellBody(title = "歌词源", onBack = onBack, glass = true) { pad ->
+                    DebugScreen(pad)
+                }
+            }
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
+                .statusBarsPadding()
+        ) {
+            SettingsSubBar(title = "歌词源", onBack = onBack)
+            DebugScreen(Modifier.weight(1f))
+        }
     }
 }
 

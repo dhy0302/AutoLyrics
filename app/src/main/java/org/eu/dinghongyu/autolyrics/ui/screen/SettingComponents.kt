@@ -16,6 +16,7 @@ package org.eu.dinghongyu.autolyrics.ui.screen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +42,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.ui.GlasmioSwitch
+import org.eu.dinghongyu.autolyrics.data.UiStyle
+import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
+import org.eu.dinghongyu.autolyrics.ui.theme.pressScale
+import org.eu.dinghongyu.autolyrics.ui.theme.staggerIn
 
 /**
  * 设置页共用的小组件。
@@ -65,18 +73,36 @@ fun GroupHeader(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 一组设置的容器：大圆角卡片，包住若干行。 */
+/**
+ * 一组设置的容器：大圆角卡片，包住若干行。
+ *
+ * v1.19.48：GLASS 风格下换成 Glasmio 的 [GlassSurface]——iOS 27 液态玻璃
+ * 材质（背景采样模糊 + 折射 + 高光描边），内容仍是原来的行组件
+ * （GlasmioTheme 已把 MaterialTheme 配色换成 iOS 色，文字颜色自动跟随）。
+ * GlassSurface 必须有 backdrop（SettingsShell 在 GLASS 下包了
+ * GlasmioBackdropHost），否则 LocalGlassBackdrop 取值直接抛异常。
+ */
 @Composable
 fun SettingCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer),
-    ) { content() }
+    val style = LocalUiStyle.current
+    if (style == UiStyle.GLASS) {
+        GlassSurface(
+            modifier = modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            Column(Modifier.fillMaxWidth()) { content() }
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer),
+        ) { content() }
+    }
 }
 
 /** 行间分隔线：只画线不画块，是让卡片内部「透气」的关键。 */
@@ -102,11 +128,21 @@ fun SwitchRow(
     subtitle: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    // v1.19.48：Emil/Glass 风格下整行按压缩放；SALT 保持默认 ripple。
+    val pressSource = remember { MutableInteractionSource() }
+    val style = LocalUiStyle.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .pressScale(pressSource)
+            .clickable(
+                interactionSource = pressSource,
+                // Emil 原则：按压反馈用 scale 表达，ripple 会和缩放打架；
+                // SALT 保留默认 indication 不动现状。
+                indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
+                    androidx.compose.foundation.LocalIndication.current else null,
+            ) { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 13.dp),
     ) {
         Column(Modifier.weight(1f)) {
@@ -125,11 +161,20 @@ fun SwitchRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = ivorySwitchColors(),
-        )
+        // v1.19.48：GLASS 用 GlasmioSwitch（iOS 原生开关观感 + 控件透镜渲染），
+        // 其余风格保持 M3 Switch。
+        if (style == UiStyle.GLASS) {
+            GlasmioSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+            )
+        } else {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = ivorySwitchColors(),
+            )
+        }
     }
 }
 
@@ -164,12 +209,24 @@ fun NavigationRow(
     icon: Int?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    staggerIndex: Int = -1,
 ) {
+    // v1.19.48：staggerIndex ≥ 0 时启用错峰入场（Emil/Glass 风格下生效）。
+    val staggerMod = if (staggerIndex >= 0) Modifier.staggerIn(staggerIndex) else Modifier
+    val pressSource = remember { MutableInteractionSource() }
+    val style = LocalUiStyle.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
+            .then(staggerMod)
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressScale(pressSource)
+            .clickable(
+                interactionSource = pressSource,
+                indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
+                    androidx.compose.foundation.LocalIndication.current else null,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 15.dp),
     ) {
         if (icon != null) {
@@ -275,11 +332,18 @@ fun OptionGroup(
     Column(modifier.fillMaxWidth()) {
         options.forEach { (label, value) ->
             val active = value == selected
+            val pressSource = remember { MutableInteractionSource() }
+            val style = LocalUiStyle.current
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onSelect(value) }
+                    .pressScale(pressSource)
+                    .clickable(
+                        interactionSource = pressSource,
+                        indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
+                            androidx.compose.foundation.LocalIndication.current else null,
+                    ) { onSelect(value) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Box(

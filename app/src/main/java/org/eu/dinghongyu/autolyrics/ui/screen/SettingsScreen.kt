@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import android.os.Build
 import org.eu.dinghongyu.autolyrics.R
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -33,6 +34,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import org.eu.dinghongyu.autolyrics.data.UiStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,8 +147,34 @@ fun SettingsScreen(
                         subtitle = summaryOf(page, settings, ctx),
                         icon = page.icon,
                         onClick = { onOpenPage(page) },
+                        // v1.19.48：Emil/Glass 风格下目录行错峰入场
+                        staggerIndex = index,
                     )
                 }
+            }
+        }
+
+        // v1.19.48：界面风格三选一（用户 2026-12-11 指定三套：Salt / Emil / Glasmio）。
+        // GLASS 需要 Android 12（API 31+，Glasmio AAR minSdk 31），
+        // 低版本设备上该选项直接不出现并注明原因。
+        item {
+            GroupHeader("界面风格")
+            val styleOptions = remember {
+                UiStyle.entries
+                    .filter { it != UiStyle.GLASS || Build.VERSION.SDK_INT >= 31 }
+                    .map { it.label to it.id }
+            }
+            SettingCard {
+                OptionGroup(
+                    options = styleOptions,
+                    selected = settings.uiStyle.id,
+                    onSelect = { id ->
+                        SettingsStore.update { s -> s.copy(uiStyle = UiStyle.fromId(id)) }
+                    },
+                )
+            }
+            if (Build.VERSION.SDK_INT < 31) {
+                HintText("Glasmio 玻璃风格需要 Android 12 或更高版本，当前设备不可用。")
             }
         }
     }

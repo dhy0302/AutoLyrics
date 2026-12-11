@@ -11,6 +11,35 @@
 
 ---
 
+## v1.19.48 · build126
+
+### 三套界面风格：Salt 经典 / Emil 动效 / Glasmio 玻璃（用户指定）
+
+设置首页新增「界面风格」卡片，三选一，即点即生效：
+
+- **Salt 经典**（默认）：现状界面语言，零花哨动效；
+- **Emil 动效**：应用 Emil Kowalski（emilkowalski/skills）的动效工程原则
+  ——EASE_OUT 曲线、按压缩放（scale 0.97）、页面转场进出不对称
+  （进入 250ms / 退出 160ms）、设置目录行错峰入场。外观不变，只换「动」；
+- **Glasmio 玻璃**：引入 [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio)
+  （iOS 27 Liquid Glass 的 Compose 1:1 复刻，Apache-2.0）——
+  设置卡片换玻璃材质（背景采样模糊 + 折射 + 高光），开关换 iOS 原生观感
+  的 GlasmioSwitch，页面转场是 iOS 推入弹簧，配色自动切 iOS 色。
+
+**范围约定**：三套风格只作用于设置页 / 歌词源页等 App 内界面；
+歌词页的 Salt 流光背景与半透明字色、桌面悬浮窗**不受任何风格影响**
+（核心对标场景不动）。Glasmio 组件要求 Android 12（API 31+），
+低版本设备上该选项不出现；配置迁移到旧设备时自动回退 Salt 经典。
+
+### 配套
+
+- 设置目录行与开关行、选项行在 Emil/Glass 风格下有按压缩放反馈
+  （SALT 保持原生 ripple，行为零变化）；
+- 上一版（build125）升级的构建链在本版完整投入使用：
+  Glasmio AAR 依赖随 R8 混淆自动裁剪，release 体积增长可控。
+
+---
+
 ## v1.19.47 · build125
 
 ### 构建链整体升级（为下一版 UI 改造铺路）

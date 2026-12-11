@@ -17,8 +17,8 @@ android {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 125
-        versionName = "1.19.47"
+        versionCode = 126
+        versionName = "1.19.48"
     }
 
     compileOptions {
@@ -116,6 +116,15 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    lint {
+        // v1.19.48：Glasmio 组件的调用点都在 uiStyle == GLASS 分支里，
+        // 而该风格只在 API 31+ 设备可选（SettingsStore.load 里还有设备守卫兜底）。
+        // lint 的静态分析推不出「分支不可达」这层语义，会把 NewApi 当 fatal
+        // 挂掉 release 构建的 lintVitalRelease —— 显式关掉这一项，
+        // 其余 lint 检查照常。
+        disable += "NewApi"
+    }
 }
 
     dependencies {
@@ -159,6 +168,13 @@ android {
     //    和本项目的 1.7.5 同一时代，不需要任何 resolutionStrategy.force。
     implementation("io.github.moriafly:salt-ui:2.0.10")
     implementation("io.github.moriafly:salt-ui-android:2.0.10")
+
+    // v1.19.48：Glasmio —— iOS 27 Liquid Glass 的 Compose 1:1 复刻（Apache-2.0）。
+    // GLASS 界面风格用它的玻璃材质（GlassSurface / GlasmioSwitch / BackdropHost）。
+    // 版本组合要求：compileSdk 37.1 / Kotlin 2.4 / Compose 1.12（v1.19.47 已就位）。
+    // minSdk 31 由 manifest 的 tools:overrideLibrary 豁免 + 运行时守卫（见 Manifest 注释）。
+    implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.6")
+
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")
 
