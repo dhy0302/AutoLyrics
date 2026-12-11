@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.34-build112`。
+每个版本一个独立 Release，tag 形如 `v1.19.35-build113`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.34-build112-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.34-build112-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.35-build113-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.35-build113-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 112 / versionName 1.19.34
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 113 / versionName 1.19.35
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3344,3 +3344,39 @@ previousPaint（旧图 alpha 255→0）先画、currentPaint（新图 0→255）
 3. 播放条时间与按钮同样看得清；
 4. 换歌时背景有 500ms 交叉淡化，不是硬切；
 5. 不同歌曲的流光形状不同（mesh 预设轮换）。
+
+
+## v1.19.35 build113：优化封面获取（切歌时及时更新）
+
+### 三个真实缺陷
+
+**① 封面没有归属**
+封面是全局单一 StateFlow。切歌那一瞬新旧元数据错位到达（新歌封面还没
+上报，旧歌的还挂着），UI 拿到裸 Bitmap 无从判断归属。
+新增 `TrackCover`（封面 + 归属曲目 key）；归属取自与封面**同一份**
+MediaMetadata（`snapshot.track.key()`），天然不会错配。
+
+**② 取图 key 错了 —— 「不会自动更新」的根因**
+`remember(uri)` / `LaunchedEffect(uri)` 的 key 是 uri，而**很多播放器切歌时
+沿用同一个 art URI**（同一专辑或常量占位 URI）。uri 没变 → remember 不重置
+→ 取图协程不重启 → 封面停在上一首。改为以**曲目**为 key。
+
+**③ MediaSession 的图把 URI 那条路挡死**
+`bitmap ?: loaded`：MediaSession 给了任何 Bitmap（含占位图）就再也用不到
+URI 那条路，占位图永远显示不出来。改为两条来源都参与，用内容指纹判断
+谁更新（uri 路径换过图 → 它更新鲜；否则用 MediaSession 的）。
+
+### 体验优化
+
+- 切歌时保留旧封面（不闪空白），配合背景 500ms 交叉淡化平滑过渡；
+- 观察窗口首次比对提前到 400ms（原来固定 2 秒），消除「占位图→真图」的
+  2 秒迟滞；
+- 归属基准用 `PlaybackMonitor.track`（封面同一来源），不用歌词引擎的 track
+  （要等歌词匹配，慢一拍）。
+
+### 改动文件
+
+- `media/PlaybackMonitor.kt`：新增 `TrackCover` 与 `albumArtOf` 流。
+- `ui/components/AlbumBackdrop.kt`：重写 `rememberAlbumCover`（归属校验 +
+  曲目 key + 双来源合并 + 保留旧封面 + 首查提前）。
+- `ui/screen/HomeScreen.kt`：改用带归属的封面流。

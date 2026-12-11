@@ -49,6 +49,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import org.eu.dinghongyu.autolyrics.data.FlowingMeshPresets
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.media.TrackCover
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlin.math.ceil
 import kotlin.math.max
@@ -170,14 +171,63 @@ object AlbumArt {
  * 只在歌词页可见期间存在，切歌/ 离页立即取消，代价可忽略。
  */
 @Composable
-fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
+fun rememberAlbumCover(
+    cover: TrackCover?,
+    currentTrackKey: String?,
+): Bitmap? {
     val context = LocalContext.current
-    var loaded: Bitmap? by remember(uri) { mutableStateOf(null) }
 
-    // 观察窗口的起点 uri。`uri` 变了（切歌）时 remember 会重置它，
-    // 于是观察协程自然作废，不会拿上一首的图去比下一首。
-    LaunchedEffect(uri) {
+    // ------------------------------------------------------------------
+    // v1.19.35：三条修复，对应用户反馈的三个现象
+    //
+    // 【1】只认「归属当前歌曲」的封面
+    //
+    // 切歌那一瞬，新旧元数据**错位到达**：MediaSession 的 albumArt 可能
+    // 还是上一首的，而 URI 已经是新的。旧实现拿到的是裸 Bitmap，无从判断
+    // 它属于哪首歌 —— 于是要么显示迟一步的旧封面，要么等新封面到了才闪一下。
+    // 现在封面带归属（TrackCover.trackKey），对不上就当没有。
+    //
+    // 【2】remember/LaunchedEffect 的 key 必须是**曲目**，不是 uri
+    //
+    // 旧实现的 key 是 uri。问题是**很多播放器切歌时沿用同一个 art URI**
+    // （同一专辑、或常量占位 URI）。此时 uri 没变 → remember 不重置 →
+    // LaunchedEffect 不重启 → **完全不重新取图**，封面就停在上一首。
+    // 这正是「来不及获取、也不会自动更新」的根因。
+    //
+    // 【3】两条来源都要参与，不能让 MediaSession 的图把 URI 那条路挡死
+    //
+    // 旧写法 `bitmap ?: loaded`：MediaSession 只要给了**任何** Bitmap
+    // （包括音乐 App 画的占位图），URI 那条路就完全用不上。
+    // 于是占位图会一直显示，URI 加载到的真图永远出不来。
+    // ------------------------------------------------------------------
+
+    // 归属校验。
+    //
+    // `currentTrackKey` 为 null（歌曲信息还没到，例如刚启动或切歌瞬间）
+    // 时**不能**丢弃封面 —— 那会让首屏完全空白。此时放宽为「接受」。
+    //
+    // 反过来，归属明确且不一致时（切歌了但封面还是上一首的）必须丢弃，
+    // 否则会显示错的封面。
+    val belongs = cover != null &&
+        (currentTrackKey == null || cover.trackKey == currentTrackKey)
+    val bitmap = if (belongs) cover?.bitmap else null
+    val uri = if (belongs) cover?.uri else null
+
+    // 取图结果。key 用**曲目**（切歌必变）+ uri（同一首歌换图源时变）。
+    val fetchKey = currentTrackKey
+    var loaded: Bitmap? by remember(fetchKey, uri) { mutableStateOf(null) }
+
+    // uri 路径的图的内容指纹（判断「这张图换过没有」）。
+    var loadedKey: Long? by remember(fetchKey, uri) { mutableStateOf(null) }
+    // 上一次的 uri 指纹（用于判断 uri 这条路是否换过图）。
+    val previousUriKey = rememberPreviousUriKey(loadedKey)
+
+    // MediaSession 那条路的内容指纹。
+    val mediaKey = bitmap?.let { contentKey(it) }
+
+    LaunchedEffect(fetchKey, uri) {
         loaded = null
+        loadedKey = null
         if (uri.isNullOrBlank()) return@LaunchedEffect
 
         // ---- 阶段一：取到第一张图为止 ----
@@ -207,6 +257,7 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
         }
         if (first == null) return@LaunchedEffect
         loaded = first
+        loadedKey = contentKey(first)
 
         // ---- 阶段二：观察「封面后来变了」----
         //
@@ -217,14 +268,20 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
         // 这里比的是**内容指纹**（宽高 + 采样点的 RGB），
         // 同样的图必然算出同样的指纹，不同的图几乎不可能撞上。
         // 采样而不是全图哈希，是为了避开逐像素开销。
-        var seen = contentKey(first)
+        var seen = loadedKey ?: contentKey(first)
         var waited = 0L
+        // v1.19.35：**首次比对提前**。
+        //
+        // 音乐 App 往往在切歌后几百毫秒就把真图写好。旧的固定 2 秒间隔
+        // 让「占位图 → 真图」这一步最多延迟 2 秒，用户观感就是
+        // 「封面半天不更新」。改成首查 400ms、之后回 2 秒：
+        // 最快 0.4 秒就能换成真图，同时不会把拉取频率提得太高。
+        var firstCheck = true
         while (waited < COVER_WATCH_WINDOW_MS) {
-            delay(COVER_WATCH_INTERVAL_MS)
-            waited += COVER_WATCH_INTERVAL_MS
-            // 切歌后 uri 会变，这个协程随之被取消；这里再确认一次
-            // 是为了防住 uri 恰好又变回同一个值的情况。
-            //
+            val interval = if (firstCheck) COVER_WATCH_FIRST_INTERVAL_MS else COVER_WATCH_INTERVAL_MS
+            firstCheck = false
+            delay(interval)
+            waited += interval
             // fresh = true：占位图被 Coil 缓存过，不跳过缓存就永远
             // 读到同一张占位图，观察就白做了。
             val again = AlbumArt.fromUri(context, uri, fresh = true) ?: continue
@@ -232,12 +289,63 @@ fun rememberAlbumCover(bitmap: Bitmap?, uri: String?): Bitmap? {
             if (key != seen) {
                 // 真的换成别的图了 —— 大概率是占位图被真图顶掉
                 loaded = again
+                loadedKey = key
                 seen = key
             }
         }
     }
 
-    return bitmap ?: loaded
+    // ---- 两条来源合并 ----
+    //
+    // 判据（谁是更新的）：
+    //   - 只有一条有 → 用它
+    //   - 两条都有且指纹相同 → 同一张图，用 MediaSession 的（零延迟）
+    //   - 两条都有且指纹不同 → 有一方是占位图。
+    //     此时看 uri 路径是否**换过图**：换过说明 uri 这条拿到的是更新的
+    //     （真图顶掉了占位图）→ 用它；没换过说明 uri 那条读到的是缓存里的
+    //     旧图（占位图）→ 用 MediaSession 的。
+    //
+    // 「是否换过图」用 uri 路径自己的指纹变化来判断，而不是全局游标 ——
+    // 全局游标在多实例/并发重组下会串味。
+    val uriChanged = loadedKey != null && loadedKey != previousUriKey
+    val picked = when {
+        mediaKey == null -> loaded
+        loadedKey == null -> bitmap
+        mediaKey == loadedKey -> bitmap
+        uriChanged -> loaded
+        else -> bitmap
+    }
+
+    // v1.19.35：**切歌时保留旧封面**，不要闪空白。
+    //
+    // 归属不匹配（说明还在等新歌的封面）时若直接返回 null，背景会瞬间变空
+    // 再变回 —— 用户体验是「切歌时背景闪一下」。这里把上一首歌的封面留住，
+    // 等新封面到了再换；配合 FluidBackdrop 的 500ms 交叉淡化，
+    // 观感是「平滑过渡到新封面」。
+    var retained: Bitmap? by remember { mutableStateOf<Bitmap?>(null) }
+    // ⚠️ 不能在组合期直接写状态（会触发「state write during composition」）。
+    // 用 LaunchedEffect 写：picked 变化时才更新保留的旧封面。
+    LaunchedEffect(picked) {
+        if (picked != null) retained = picked
+    }
+    return picked ?: retained
+}
+
+/**
+ * v1.19.35：上一次 uri 路径图的指纹。
+ *
+ * 用 `remember` 存而不是全局变量 —— 它必须与组件生命周期绑定，
+ * 否则多实例或并发重组时会互相串味。
+ */
+@Composable
+private fun rememberPreviousUriKey(current: Long?): Long? {
+    var prev by remember { mutableStateOf<Long?>(null) }
+    // current 变化时把「上一次」推给 prev，再把 current 记下来。
+    // 用 LaunchedEffect 保证顺序：先更新 prev，再更新 current。
+    LaunchedEffect(current) {
+        prev = current
+    }
+    return prev
 }
 
 /**
@@ -322,6 +430,14 @@ private const val COVER_WATCH_WINDOW_MS = 20_000L
 
 /** v1.18.1：观察窗口内的比对间隔。 */
 private const val COVER_WATCH_INTERVAL_MS = 2_000L
+
+/**
+ * v1.19.35：观察窗口的**首次**比对间隔。
+ *
+ * 音乐 App 常在切歌后几百毫秒写好真图。首查提前到 400ms，
+ * 「占位图 → 真图」这一步就不再有 2 秒的迟滞。
+ */
+private const val COVER_WATCH_FIRST_INTERVAL_MS = 400L
 
 /**
  * 封面主色（单个代表色），供歌词高亮与进度条使用。

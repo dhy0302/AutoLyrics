@@ -203,11 +203,19 @@ fun HomeScreen(
     // 下面这些则是页面自己真正要用的，保留在顶层。
     val playing by PlaybackMonitor.isPlaying.collectAsState()
     val capabilities by PlaybackMonitor.capabilities.collectAsState()
-    val artBitmap by PlaybackMonitor.albumArt.collectAsState()
-    val artUri by PlaybackMonitor.albumArtUri.collectAsState()
     val settings by SettingsStore.settings.collectAsState()
-
-    val cover = rememberAlbumCover(artBitmap, artUri)
+    // v1.19.35：封面带归属曲目（TrackCover），用于识别切歌时的旧封面。
+    val trackCover by PlaybackMonitor.albumArtOf.collectAsState()
+    // 当前歌曲（封面数据的同一个来源）。必须 collectAsState —— 直接读
+    // .value 不会触发重组，切歌时 UI 就不更新了。
+    val currentTrack by PlaybackMonitor.track.collectAsState()
+    // 当前歌曲的 key —— 封面归属要与它一致才生效。
+    //
+    // ⚠️ 必须用 **PlaybackMonitor.track**（封面数据的同一个来源），
+    // 不能用 state.track（那是 LyricEngine 的，要等歌词匹配才更新，
+    // 会比封面慢一拍）。用错的话：切歌时 key 还是旧的 → 归属校验通过 →
+    // 既显示旧封面，又因为 key 没变而不重新取图 —— 正是要修的问题。
+    val cover = rememberAlbumCover(trackCover, currentTrack?.key())
     val accent = rememberAlbumAccent(cover, MaterialTheme.colorScheme.primary)
     val albumColors = rememberAlbumColors(cover, MaterialTheme.colorScheme.primary)
 

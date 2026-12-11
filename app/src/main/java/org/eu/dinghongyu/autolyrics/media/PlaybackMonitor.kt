@@ -61,6 +61,25 @@ object PlaybackMonitor {
     private val _albumArtUri = MutableStateFlow<String?>(null)
     val albumArtUri: StateFlow<String?> = _albumArtUri.asStateFlow()
 
+    /**
+     * v1.19.35：封面及其**归属歌曲**。
+     *
+     * ## 为什么需要归属
+     *
+     * 切歌那一瞬，MediaSession 的新旧元数据是**错位到达**的：
+     * 新歌的 `albumArt` 可能还没上报，而旧歌的 `albumArt` 还挂在流里。
+     * UI 侧只拿到一个裸 Bitmap，**无从判断它是上一首的还是这一首的** ——
+     * 于是要么显示迟一步的旧封面，要么等新封面到了才闪一下。
+     *
+     * 把归属（曲目 key）一起带上，UI 侧就能：
+     * - 归属对不上 → 立刻丢弃，不显示上一首的封面；
+     * - 归属对得上 → 直接用，不用等 URI 那条慢路径。
+     *
+     * 曲目 key 用 `TrackInfo.key()`（标题+歌手），与 `_track` 同一套判据。
+     */
+    private val _albumArtOf = MutableStateFlow<TrackCover?>(null)
+    val albumArtOf: StateFlow<TrackCover?> = _albumArtOf.asStateFlow()
+
     private val _capabilities = MutableStateFlow(TransportCapabilities())
     val capabilities: StateFlow<TransportCapabilities> = _capabilities.asStateFlow()
 
@@ -295,6 +314,28 @@ object PlaybackMonitor {
         if (shouldEmitUri && snapshot.albumArtUri != _albumArtUri.value) {
             _albumArtUri.value = snapshot.albumArtUri
         }
+
+        // v1.19.35：发射「带归属」的封面。
+        //
+        // 归属取 snapshot.track.key() —— 与 snapshot.albumArt 出自**同一份**
+        // MediaMetadata（见 MediaSessionWatcher 的 MetaInfo），所以它天然
+        // 与这张封面是同一首歌的，不会错配。
+        //
+        // 判据与上面的防抖一致：内容有变化才发，避免每次 tick 都发。
+        val coverKey = snapshot.track.key()
+        val newCover = TrackCover(
+            bitmap = snapshot.albumArt,
+            uri = snapshot.albumArtUri,
+            trackKey = coverKey,
+        )
+        val oldCover = _albumArtOf.value
+        if (oldCover == null ||
+            oldCover.bitmap !== newCover.bitmap ||
+            oldCover.uri != newCover.uri ||
+            oldCover.trackKey != newCover.trackKey
+        ) {
+            _albumArtOf.value = newCover
+        }
     }
 
     /**
@@ -336,6 +377,7 @@ object PlaybackMonitor {
         _capabilities.value = TransportCapabilities()
         _albumArt.value = null
         _albumArtUri.value = null
+        _albumArtOf.value = null
     }
 
     private fun clear() {
@@ -348,6 +390,7 @@ object PlaybackMonitor {
         // 让 GC 回收 —— 位图已降采样到 320px，单张约 410KB，不再是隐患。
         _albumArt.value = null
         _albumArtUri.value = null
+        _albumArtOf.value = null
         _capabilities.value = TransportCapabilities()
         smoothedPosition = null
     }
@@ -465,3 +508,17 @@ object PlaybackMonitor {
         heartbeatCount++
     }
 }
+
+/**
+ * v1.19.35：一首歌的封面，附带**归属曲目**。
+ *
+ * @param bitmap 封面位图（可能来自 MediaSession 的 ALBUM_ART 字段）
+ * @param uri 封面 URI（可能来自 MediaSession 的 ART_URI 字段）
+ * @param trackKey 归属曲目的 key（`TrackInfo.key()`）。UI 侧用它判断
+ *   「这张封面是不是当前这首歌的」，避免切歌时显示上一首的封面。
+ */
+data class TrackCover(
+    val bitmap: Bitmap?,
+    val uri: String?,
+    val trackKey: String,
+)
