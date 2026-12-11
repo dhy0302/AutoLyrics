@@ -44,7 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.data.PlayerThemeMode
 import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
@@ -120,12 +120,14 @@ fun DisplayPage() {
 @Composable
 fun LyricPageSettings() {
     val s by SettingsStore.settings.collectAsState()
+    // 实际生效的歌词页主题（跟随全局时由 darkMode 决定）。
+    val activeTheme = s.playerThemeMode.resolve(s.darkMode)
     Column {
         GroupHeader("外观")
         SettingCard {
-            // v1.19.32：歌词页主题（深色/浅色流光）。
-            // 对齐 SaltPlayer 的播放页「分控主题」：主题同时决定背景蒙层与
-            // 歌词字色，两者成套绑定，与全局白天/夜间开关无关。
+            // v1.19.34：歌词页主题改成三档。
+            // 默认「跟随全局」：设置页右上角那个太阳/月亮切到白天，歌词页就是
+            // 浅色流光；切到夜间就是深色流光。也可用下面两档强制。
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
                     "歌词页主题",
@@ -134,20 +136,20 @@ fun LyricPageSettings() {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "主题同时决定背景蒙层与歌词字色，两者成套绑定（与全局白天/夜间无关）",
+                    "默认跟随全局白天/夜间切换；歌词颜色按背景明暗自动取，保证看得清",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
             }
             OptionGroup(
-                options = PlayerTheme.entries.map { it.label to it.name },
-                selected = s.playerTheme.name,
+                options = PlayerThemeMode.entries.map { it.label to it.name },
+                selected = s.playerThemeMode.name,
                 // 注意：这里**不能**写 `?: return@OptionGroup` —— 标签指向的是
                 // OptionGroup(...) 调用表达式，而 lambda 实际传给 onSelect 参数，
                 // 编译期会报「标签不指向函数」。用 let 表达「取不到就什么都不做」。
                 onSelect = { name ->
-                    PlayerTheme.entries.firstOrNull { it.name == name }?.let { theme ->
-                        SettingsStore.update { st -> st.copy(playerTheme = theme) }
+                    PlayerThemeMode.entries.firstOrNull { it.name == name }?.let { mode ->
+                        SettingsStore.update { st -> st.copy(playerThemeMode = mode) }
                     }
                 },
             )
@@ -168,11 +170,11 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        "当前用「${s.playerTheme.label}」自带的字色（${colorLabel(Color(s.playerTheme.lyricColor), s.playerTheme.lyricColor)}）。" +
-                            "在这里改色会覆盖它；未唱部分会自动降低亮度。"
+                        "默认按背景明暗自动取色：背景亮用深色字，背景暗用浅色字，" +
+                            "保证对比度达标。在这里改色会固定成你选的颜色。"
                     } else {
-                        "已自定义为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
-                            "覆盖了「${s.playerTheme.label}」自带的字色。未唱部分自动降低亮度。"
+                        "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
+                            "不再随背景自动取色。未唱部分自动降低亮度。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -180,14 +182,14 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ColorWheel(
-                        initial = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor,
+                        initial = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor,
                         onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                         onCancel = {},
                         size = 150.dp,
                     )
                     Spacer(Modifier.width(16.dp))
                     QuickColorRow(
-                        current = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor,
+                        current = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor,
                         onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                     )
                 }
@@ -195,7 +197,7 @@ fun LyricPageSettings() {
                 if (s.inAppTextColor != 0) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "恢复「${s.playerTheme.label}」自带字色",
+                        "恢复自动取色",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable {
@@ -261,8 +263,8 @@ fun LyricPageSettings() {
 
         GroupHeader("当前生效")
         SettingCard {
-            val activeColor = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor
-            InfoRow("歌词页主题", s.playerTheme.label)
+            val activeColor = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor
+            InfoRow("歌词页主题", activeTheme.label)
             SettingDivider()
             InfoRow("已唱 / 逐字擦亮色", colorLabel(Color(activeColor), activeColor))
             SettingDivider()

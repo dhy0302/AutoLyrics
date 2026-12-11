@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.33-build111`。
+每个版本一个独立 Release，tag 形如 `v1.19.34-build112`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.33-build111-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.33-build111-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.34-build112-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.34-build112-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 111 / versionName 1.19.33
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 112 / versionName 1.19.34
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3283,3 +3283,64 @@ Salt 是「三层合成完才模糊」，层间边界被彻底糊掉。纯 Compo
 3. 浅色主题下歌词是**深灰字**压亮底，可读；
 4. 没有任何硬边/黑三角；
 5. 不同歌曲的背景色明显不同。
+
+
+## v1.19.34 build112：歌词按背景取色 + 主题跟随全局 + mesh/交叉淡化
+
+### 反编译的三处实证
+
+**① 歌词颜色是「按背景取色」，不是固定色**
+
+关键发现：`PlayerTheme.playerActivityMainColor`（浅色主题那个固定的
+`0xFF282828`）在 SaltPlayer 12.9.0 里**零调用点** —— Salt 播放页早已不用
+固定字色。取色算法在 `androidx.media3.ෂ` + `m83.Ϳ()`：
+
+```
+ෂ.Ԫ(fg, bg)             : WCAG 对比度（fg 半透明时先与 bg 合成）
+ෂ.ԯ(base, alpha)        : 给 base 设 alpha
+ෂ.Ԭ(base, ratio, target): 二分找最小 alpha，使 contrast ≥ ratio
+m83.Ϳ()                  : 以白为基准对背景求 5.5/4.5 两档；白不够则改黑基准
+```
+
+探针 scripts/salt_contrast_probe.py 实测：
+背景亮 → `#000000@15x`（半透明黑）；背景暗 → `#FFFFFF@13x`（半透明白）。
+**字色永远随背景明暗反向**，这才是「根据背景取色」。
+
+**② mesh 是静态预设，不是每帧重算**（修正此前的错误记忆）
+
+`androidx.media3.ju3` 枚举，每个预设带 `float[72]`（= 6×6 网格 × 2 坐标，
+对应 `drawBitmapMesh(bitmap, meshW=5, meshH=5, verts)` 的 6×6 顶点）。
+顶点是归一化坐标（渲染时乘 buffer 宽/高），边界整齐、内部扰动（可越界到
+-0.09 / 1.13）。共 **5 个预设**。`setMeshVertices` 只在 `setArtwork`
+（换封面）调用一次 —— **不是每帧重算**。
+
+mesh 在 onDraw 里的位置：三层合成之后、模糊之前，扭曲结果**直接进入最终输出**。
+
+**③ 交叉淡化 = 双 shader + AlphaAnimation**
+
+`AlphaAnimation(1.0f → 0.0f)`，duration 500ms，PathInterpolator(0,0,2.2,1.0)。
+previousPaint（旧图 alpha 255→0）先画、currentPaint（新图 0→255）后画；
+结束 `setPreviousShader(0)`。动画中收到新封面则排队（this.ׯ）。
+
+### 改动
+
+- 新增 `data/PlayerThemeMode`（跟随全局 / 深色 / 浅色）。
+- 新增 `util/ContrastColor.kt`：还原对比度二分取色 + 按 alpha 加权求平均色。
+- 新增 `data/FlowingMeshPresets.kt`：5 个 mesh 顶点预设（反编译提取）。
+- 新增 `util/MeshWarp.kt`：纯 CPU 正向光栅化的 mesh 扭曲
+  （本机软件 Canvas 画 mesh 是纯黑）。
+- `FlowingLightFrames`：加 mesh 步骤（合成→mesh→模糊，与 Salt 同序）、
+  每帧上报「叠加蒙层后的背景平均色」、500ms 交叉淡化状态机。
+- `AlbumBackdrop`：叠两个 Image 做交叉淡化；上报背景色。
+- `HomeScreen`：主题按 `playerThemeMode.resolve(darkMode)` 求；
+  歌词色/播放条文字/渐隐遮罩统一按实际背景取色。
+- `SettingsStore`：`playerTheme` → `playerThemeMode`（旧值迁移为强制深/浅）。
+- `SettingsPages`：主题选择器改三档。
+
+### 验证标准
+
+1. 设置页右上角切白天 → 歌词页整体变浅色流光；切夜间 → 深色流光；
+2. 歌词颜色随封面明暗自动变（深封面浅字、浅封面深字），始终看得清；
+3. 播放条时间与按钮同样看得清；
+4. 换歌时背景有 500ms 交叉淡化，不是硬切；
+5. 不同歌曲的流光形状不同（mesh 预设轮换）。

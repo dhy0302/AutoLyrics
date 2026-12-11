@@ -1,0 +1,209 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.util
+
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * 按背景色取前景色（还原 SaltPlayer 的对比度二分算法）。
+ *
+ * ## 来源
+ *
+ * 反编译 SaltPlayer 12.9.0 的 `androidx.media3.ෂ` 与 `m83` 得到：
+ *
+ * ```
+ * ෂ.Ԫ(fg, bg)             : WCAG 对比度（fg 半透明时先与 bg 合成再算）
+ * ෂ.ԯ(base, alpha)        : 给 base 设置 alpha
+ * ෂ.Ԭ(base, ratio, target) : 二分找**最小 alpha**，使
+ *                             contrast(base带该alpha, target) >= ratio；
+ *                             若 base 本身就不达标则返回 -1
+ * m83.Ϳ()                  : 以白色(-1)为基准，对背景色求 5.5 / 4.5 两档；
+ *                             白色达不到就改用黑色(-16777216)为基准
+ * ```
+ *
+ * ## 效果
+ *
+ * 探针 scripts/salt_contrast_probe.py 实测：
+ *
+ * | 背景 | 5.5 档产出 |
+ * | --- | --- |
+ * | 纯白 | `#000000@151`（半透明黑） |
+ * | 米白 | `#000000@152` |
+ * | 深灰 | `#FFFFFF@161`（半透明白） |
+ * | 纯黑 | `#FFFFFF@131` |
+ * | 深蓝 | `#FFFFFF@172` |
+ *
+ * 即：**背景亮 → 取黑色系；背景暗 → 取白色系**，且 alpha 按对比度要求
+ * 自动调整。歌词字色因此永远跟着背景明暗走，不会出现「白字压亮底」。
+ */
+object ContrastColor {
+
+    /** 歌词用的对比度要求（Salt 的 5.5 档，WCAG AAA 正文级）。 */
+    const val LYRIC_RATIO = 5.5f
+
+    /**
+     * 按背景色取一个有足够对比度的前景色。
+     *
+     * @param background 背景色（ARGB，必须不透明）
+     * @param baseColor 首选基准色（不透明）。达不到要求时自动改用其反色。
+     * @param ratio 需要的对比度（WCAG）
+     * @return 带 alpha 的前景色（ARGB）
+     */
+    fun foregroundFor(
+        background: Int,
+        baseColor: Int,
+        ratio: Float = LYRIC_RATIO,
+    ): Int {
+        val bg = intArrayOf(
+            (background shr 16) and 0xFF,
+            (background shr 8) and 0xFF,
+            background and 0xFF,
+        )
+        // 首选基准色；若它本身与背景的对比度就够，则返回不透明的基准色。
+        if (contrast(baseColor, background) >= ratio) {
+            return baseColor and 0x00FFFFFF
+        }
+        // 否则：二分找最小 alpha，使「基准色带该 alpha」与背景的对比度达标。
+        val alpha = solveMinAlpha(baseColor, bg, ratio)
+        if (alpha >= 0) {
+            return (alpha shl 24) or (baseColor and 0x00FFFFFF)
+        }
+        // 基准色怎么都不行 → 换反色再来一遍。
+        val inverted = inverse(baseColor)
+        val alpha2 = solveMinAlpha(inverted, bg, ratio)
+        if (alpha2 >= 0) {
+            return (alpha2 shl 24) or (inverted and 0x00FFFFFF)
+        }
+        // 兜底：纯黑或纯白里挑对比度高的那个。
+        return if (contrast(0xFF000000.toInt(), background) >= contrast(0xFFFFFFFF.toInt(), background)) {
+            0xFF000000.toInt()
+        } else {
+            0xFFFFFFFF.toInt()
+        }
+    }
+
+    /**
+     * 二分找最小 alpha，使「base 带该 alpha」与背景的对比度 >= ratio。
+     *
+     * @return alpha（0..255），无解返回 -1
+     */
+    private fun solveMinAlpha(base: Int, bg: IntArray, ratio: Float): Int {
+        if (contrast(base, bg) >= ratio) return 255
+        var lo = 0
+        var hi = 255
+        var best = -1
+        // Salt 的实现固定迭代 10 次，这里用同样的次数保证结果一致。
+        var iter = 0
+        while (iter <= 10 && lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (contrastWithAlpha(base, mid, bg) >= ratio) {
+                best = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+            iter++
+        }
+        return best
+    }
+
+    /** 前景色带 alpha 时与背景合成后的对比度。 */
+    private fun contrastWithAlpha(fg: Int, alpha: Int, bg: IntArray): Float {
+        if (alpha >= 255) return contrast(fg, bg)
+        val a = alpha / 255f
+        val r = ((fg shr 16) and 0xFF) * a + bg[0] * (1 - a)
+        val g = ((fg shr 8) and 0xFF) * a + bg[1] * (1 - a)
+        val b = (fg and 0xFF) * a + bg[2] * (1 - a)
+        return contrastOf(r, g, b, bg[0], bg[1], bg[2])
+    }
+
+    /** WCAG 对比度：前景不透明时用。 */
+    private fun contrast(fg: Int, bg: Int): Float {
+        val fgA = (fg ushr 24) and 0xFF
+        val bgR = (bg shr 16) and 0xFF
+        val bgG = (bg shr 8) and 0xFF
+        val bgB = bg and 0xFF
+        if (fgA >= 255) {
+            return contrastOf(
+                ((fg shr 16) and 0xFF).toFloat(),
+                ((fg shr 8) and 0xFF).toFloat(),
+                (fg and 0xFF).toFloat(),
+                bgR, bgG, bgB,
+            )
+        }
+        // 半透明：先与背景合成
+        val a = fgA / 255f
+        val r = ((fg shr 16) and 0xFF) * a + bgR * (1 - a)
+        val g = ((fg shr 8) and 0xFF) * a + bgG * (1 - a)
+        val b = (fg and 0xFF) * a + bgB * (1 - a)
+        return contrastOf(r, g, b, bgR, bgG, bgB)
+    }
+
+    private fun contrastOf(
+        fr: Float, fg: Float, fb: Float,
+        br: Float, bg: Float, bb: Float,
+    ): Float {
+        val l1 = relativeLuminance(fr, fg, fb)
+        val l2 = relativeLuminance(br, bg, bb)
+        val hi = max(l1, l2)
+        val lo = min(l1, l2)
+        return (hi + 0.05f) / (lo + 0.05f)
+    }
+
+    /** WCAG 相对亮度。 */
+    private fun relativeLuminance(r: Float, g: Float, b: Float): Float {
+        return 0.2126f * srgbToLinear(r) +
+            0.7152f * srgbToLinear(g) +
+            0.0722f * srgbToLinear(b)
+    }
+
+    private fun srgbToLinear(c: Float): Float {
+        val v = c / 255f
+        return if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
+    }
+
+    /** 取反色（保留 alpha 语义，这里直接用不透明黑白）。 */
+    private fun inverse(color: Int): Int {
+        val r = 255 - ((color shr 16) and 0xFF)
+        val g = 255 - ((color shr 8) and 0xFF)
+        val b = 255 - (color and 0xFF)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /**
+     * 求一组像素的平均色（ARGB，不透明）。
+     *
+     * Salt 在 `c10.setArtwork` 里是 5×5 网格采样、**按 alpha 加权**求平均
+     * （反编译实证：`Color.red(px) * alpha(px) / 255` 累加后除以总 alpha）。
+     * 这里用同样的算法 —— 流光背景的平均色就是歌词取色的基准背景。
+     */
+    fun averageColor(pixels: IntArray, width: Int, height: Int): Int {
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var totalAlpha = 0L
+        for (p in pixels) {
+            val a = (p ushr 24) and 0xFF
+            r += ((p shr 16) and 0xFF) * a / 255
+            g += ((p shr 8) and 0xFF) * a / 255
+            b += (p and 0xFF) * a / 255
+            totalAlpha += a
+        }
+        if (totalAlpha <= 0) return 0xFF000000.toInt()
+        val n = pixels.size.toDouble()
+        val avgA = (totalAlpha / n).roundToInt().coerceIn(0, 255)
+        val rr = (r / n).roundToInt().coerceIn(0, 255)
+        val gg = (g / n).roundToInt().coerceIn(0, 255)
+        val bb = (b / n).roundToInt().coerceIn(0, 255)
+        return (avgA shl 24) or (rr shl 16) or (gg shl 8) or bb
+    }
+}

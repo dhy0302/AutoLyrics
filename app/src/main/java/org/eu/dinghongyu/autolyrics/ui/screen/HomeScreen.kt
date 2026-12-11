@@ -100,6 +100,7 @@ import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumAccent
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumColors
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumCover
 import org.eu.dinghongyu.autolyrics.util.Permissions
+import org.eu.dinghongyu.autolyrics.util.ContrastColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.delay
 
@@ -214,16 +215,28 @@ fun HomeScreen(
     val timeOffset = settings.globalOffsetMs + (state.lyric?.offsetMs ?: 0L)
 
     // 歌词页主题（深色流光 / 浅色流光）。
-    // v1.19.32：跟 Salt 的播放页「分控主题」一致 —— 主题同时决定
-    // 「背景蒙层色」与「歌词字色」，两者成套绑定，与全局白天/夜间无关。
-    // 背景蒙层由 FluidBackdrop/AlbumBackdrop 按 theme 施加。
-    val playerTheme = settings.playerTheme
+    // v1.19.34：默认跟随全局白天/夜间（设置页右上角的太阳/月亮），
+    // 也可在设置里强制深色/浅色。主题决定背景蒙层方向。
+    val playerTheme = settings.playerThemeMode.resolve(settings.darkMode)
 
-    // 歌词高亮色：主题自带字色；用户在设置里自选过则用用户的。
-    // 未唱色由它按 0.45 透明度自动派生，保证配色协调。
+    // 歌词高亮色 —— v1.19.34 改成**按背景取色**。
+    //
+    // 反编译 Salt 12.9.0 发现：PlayerTheme.playerActivityMainColor（固定的
+    // #282828）在该版本里零调用，Salt 播放页改用「按当前背景明暗动态取色」：
+    // 二分找最小 alpha，使前景与背景的 WCAG 对比度 ≥ 5.5（见 ContrastColor）。
+    //
+    // 用户自选的字色优先；没自选就按背景算：
+    //   背景亮 → 深色字；背景暗 → 浅色字。
+    // 背景色来自 FlowingLightFrames 每帧算出的平均色（含主题蒙层）。
     // 注意：悬浮窗歌词色是独立的 overlayTextColor，不受这里影响。
+    // 背景色由 FluidBackdrop 每帧上报（叠蒙层后的实际明暗）。
+    var backdropColor by remember { mutableStateOf(0) }
+    val themeLyricColor = remember(backdropColor, playerTheme, settings.inAppTextColor) {
+        val bg = if (backdropColor != 0) backdropColor else playerTheme.lyricColor
+        ContrastColor.foregroundFor(bg, playerTheme.lyricColor)
+    }
     val lyricColor = Color(
-        if (settings.inAppTextColor != 0) settings.inAppTextColor else playerTheme.lyricColor
+        if (settings.inAppTextColor != 0) settings.inAppTextColor else themeLyricColor
     )
     val lyricDim = lyricColor.copy(alpha = 0.45f)
 
@@ -286,9 +299,14 @@ fun HomeScreen(
             colors = albumColors,
             theme = playerTheme,
             animationScale = animScale,
+            onBackgroundColor = { backdropColor = it },
         )
     } else {
-        AlbumBackdrop(cover = cover, theme = playerTheme)
+        AlbumBackdrop(
+            cover = cover,
+            theme = playerTheme,
+            onBackgroundColor = { backdropColor = it },
+        )
     }
 
     Column(
@@ -467,8 +485,15 @@ fun HomeScreen(
                     showTranslation = settings.showTranslation,
                     highlight = lyricColor,
                     dim = lyricDim,
-                    // 渐隐遮罩挖的是背景色，跟随主题（深色挖黑、浅色挖白）。
-                    fadeColor = if (playerTheme.isDarkTheme) Color.Black else Color.White,
+                    // 渐隐遮罩挖的是**背景实际颜色**（v1.19.34）：浅色主题遇到深封面时，
+                    // 挖白会露出一条白带；按背景实际明暗决定挖黑还是挖白才对。
+                    fadeColor = if (backdropColor != 0) {
+                        Color(backdropColor)
+                    } else if (playerTheme.isDarkTheme) {
+                        Color.Black
+                    } else {
+                        Color.White
+                    },
                     fontSize = lyricFontSize,
                     onSeekTo = { timeMs -> PlaybackMonitor.seek(timeMs + timeOffset) },
                     // v1.8.2：底栏已删，只需给右下角那两枚小图标留出高度，
@@ -521,8 +546,13 @@ fun HomeScreen(
                     isPlaying = playing,
                     capabilities = capabilities,
                     accent = accent,
-                    // v1.19.32：跟随歌词页主题（浅色主题下白字压亮底看不清）。
-                    onTextColor = if (playerTheme.isDarkTheme) Color.White else Color(0xFF282828),
+                    // v1.19.34：跟随歌词页主题 + 按背景取色（与歌词同一套逻辑，
+                    // 否则浅色主题遇到深封面时播放条会看不清）。
+                    onTextColor = if (settings.inAppTextColor != 0) {
+                        Color(settings.inAppTextColor)
+                    } else {
+                        Color(themeLyricColor)
+                    },
                     onSeek = { PlaybackMonitor.seek(it) },
                     onPrevious = { PlaybackMonitor.skipToPrevious() },
                     onNext = { PlaybackMonitor.skipToNext() },

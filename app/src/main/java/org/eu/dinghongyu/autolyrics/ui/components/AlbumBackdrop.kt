@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import org.eu.dinghongyu.autolyrics.data.FlowingMeshPresets
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlin.math.ceil
@@ -486,6 +488,13 @@ fun FluidBackdrop(
     theme: PlayerTheme,
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
+    /**
+     * v1.19.34：每帧上报「叠加蒙层后的背景平均色」。
+     *
+     * 歌词字色要按背景取色（对齐 Salt 的对比度二分机制），而背景在
+     * 本组件内部合成，调用方拿不到 —— 用回调把色传出去。
+     */
+    onBackgroundColor: (Int) -> Unit = {},
 ) {
     var art by remember { mutableStateOf<FlowingArt?>(null) }
 
@@ -540,12 +549,22 @@ fun FluidBackdrop(
                     val side = round(max(bw, bh) * 1.3f).toInt().coerceIn(48, 640)
 
                     // 每帧合成：角度变化 → 后台线程算 → 回主线程贴图
-                    val frame = remember(current, bw, bh, side) {
+                    // mesh 预设按封面哈希挑选（Salt 也是换封面时换一个预设，
+                    // 同一首歌保持稳定）。换封面 → 预设变 → 流光形状变。
+                    val meshSeed = remember(current) { current.texture.hashCode() }
+                    val frame = remember(current, bw, bh, side, theme, meshSeed) {
                         FlowingLightFrames(
                             bw = bw, bh = bh, side = side,
                             texture = current.texture,
                             baseColor = current.averageColor,
+                            theme = theme,
+                            meshVerts = FlowingMeshPresets.pick(meshSeed),
                         )
+                    }
+                    // 上报背景色，供歌词按背景取色。
+                    val bgColor by frame.backgroundColor
+                    LaunchedEffect(bgColor) {
+                        onBackgroundColor(bgColor)
                     }
                     // running 变化不能重启循环（会丢角度进度），用
                     // rememberUpdatedState 让循环内部读到最新值。
@@ -553,13 +572,36 @@ fun FluidBackdrop(
                     LaunchedEffect(frame) {
                         frame.loop { runningState.value }
                     }
+                    // 换封面 → 触发 500ms 交叉淡化（Salt 的 AlphaAnimation）。
+                    // 检测方式：帧对象变了（remember 的 key 含 texture）就是换封面了。
+                    LaunchedEffect(frame) {
+                        frame.onCoverChanged()
+                    }
                     // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）
-                    Image(
-                        bitmap = frame.current,
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        // 旧画面（淡出）
+                        val prev by frame.previous
+                        val fade by frame.crossFade
+                        if (prev != null && fade < 1f) {
+                            Image(
+                                bitmap = prev,
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = 1f - fade },
+                            )
+                        }
+                        // 新画面（淡入）
+                        Image(
+                            bitmap = frame.current,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = fade },
+                        )
+                    }
                 }
             }
         } else {
@@ -739,9 +781,52 @@ fun AlbumBackdrop(
     cover: Bitmap?,
     theme: PlayerTheme,
     modifier: Modifier = Modifier,
+    /**
+     * v1.19.34：上报背景平均色（叠蒙层后），供歌词按背景取色。
+     * 静态背景不逐帧变，所以只在封面/主题变化时上报一次。
+     */
+    onBackgroundColor: (Int) -> Unit = {},
 ) {
     // 64px 小图做两趟盒式模糊，再靠 Compose 放大插值得到柔和的大模糊
     val blurred = remember(cover) { cover?.let { BitmapBlur.blur(it, downSize = 64, radius = 4) } }
+
+    // 背景色上报（静态背景：封面/主题变化时算一次）。
+    // 蒙层与 FluidBackdrop 一致（压黑/提白，浓度取 overlayStrength），
+    // 保证两条路径下歌词取色结果相同。
+    LaunchedEffect(blurred, theme) {
+        val src = blurred ?: return@LaunchedEffect
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val overlayColor = if (theme.isDarkTheme) 0 else 0xFFFFFF
+        val a1 = theme.overlayStrength
+        val a2 = theme.overlayStrength * 0.4f
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        for (p in px) {
+            var cr = ((p shr 16) and 0xFF).toFloat()
+            var cg = ((p shr 8) and 0xFF).toFloat()
+            var cb = (p and 0xFF).toFloat()
+            cr += (overlayColor - cr) * a1
+            cg += (overlayColor - cg) * a1
+            cb += (overlayColor - cb) * a1
+            cr += (overlayColor - cr) * a2
+            cg += (overlayColor - cg) * a2
+            cb += (overlayColor - cb) * a2
+            r += cr.toInt()
+            g += cg.toInt()
+            b += cb.toInt()
+        }
+        val n = px.size.coerceAtLeast(1)
+        onBackgroundColor(
+            (0xFF shl 24) or
+                ((r / n).toInt().coerceIn(0, 255) shl 16) or
+                ((g / n).toInt().coerceIn(0, 255) shl 8) or
+                (b / n).toInt().coerceIn(0, 255)
+        )
+    }
 
     Box(modifier.fillMaxSize()) {
         if (blurred != null) {

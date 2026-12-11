@@ -14,7 +14,7 @@
 package org.eu.dinghongyu.autolyrics.util
 
 import android.content.Context
-import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.data.PlayerThemeMode
 import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -198,12 +198,14 @@ data class Settings(
      */
     val inAppTextColor: Int = 0,
     /**
-     * **歌词页主题**（深色流光 / 浅色流光）。
+     * **歌词页主题选取方式**（跟随全局 / 强制深色 / 强制浅色）。
      *
-     * 决定歌词字色与背景蒙层，两者成套绑定 —— 对齐 SaltPlayer 的播放页
-     * 「分控主题」。与全局白天/夜间开关**无关**。
+     * v1.19.34：默认跟随全局白天/夜间 —— 设置页右上角那个太阳/月亮切到
+     * 白天，歌词页就是浅色流光；切到夜间就是深色流光。也可手动强制。
+     *
+     * 实际生效的主题由 [playerThemeMode].resolve(darkMode) 求出。
      */
-    val playerTheme: PlayerTheme = PlayerTheme.DARK,
+    val playerThemeMode: PlayerThemeMode = PlayerThemeMode.FOLLOW_GLOBAL,
     /** **歌词页**歌词字号（sp） */
     val inAppFontSizeSp: Float = 21f,
     /** 歌词页精简模式：隐藏封面/歌名/歌手/进度条，只留歌词 */
@@ -486,9 +488,20 @@ object SettingsStore {
                         else 0
                     }
                 },
-                playerTheme = PlayerTheme.entries.getOrNull(
-                    jo.optInt("playerTheme", PlayerTheme.DARK.ordinal)
-                ) ?: PlayerTheme.DARK,
+                // v1.19.34：旧版存的是 playerTheme（DARK/LIGHT 的 ordinal），
+                // 迁移成新语义：旧的 DARK → 强制深色、LIGHT → 强制浅色；
+                // 没有旧值 → 跟随全局。
+                playerThemeMode = jo.optInt("playerThemeMode", -1).let { v ->
+                    if (v >= 0) {
+                        PlayerThemeMode.entries.getOrNull(v) ?: PlayerThemeMode.FOLLOW_GLOBAL
+                    } else {
+                        when (jo.optInt("playerTheme", -1)) {
+                            0 -> PlayerThemeMode.DARK
+                            1 -> PlayerThemeMode.LIGHT
+                            else -> PlayerThemeMode.FOLLOW_GLOBAL
+                        }
+                    }
+                },
                 inAppFontSizeSp = jo.optDouble("inAppFont", 21.0).toFloat().coerceIn(12f, 40f),
                 inAppMinimal = jo.optBoolean("inAppMinimal", false),
                 hideOverlayInLyricsPage = jo.optBoolean("hideOverlayInLyrics", true),
@@ -541,7 +554,7 @@ object SettingsStore {
         jo.put("fluid", s.fluidBackground)
         jo.put("freezeBackdrop", s.freezeBackdropOnPause)
         jo.put("inAppTextColor", s.inAppTextColor)
-        jo.put("playerTheme", s.playerTheme.ordinal)
+        jo.put("playerThemeMode", s.playerThemeMode.ordinal)
         jo.put("inAppFont", s.inAppFontSizeSp.toDouble())
         jo.put("inAppMinimal", s.inAppMinimal)
         jo.put("keepScreenOn", s.keepScreenOn)

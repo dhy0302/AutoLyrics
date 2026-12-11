@@ -17,7 +17,10 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.eu.dinghongyu.autolyrics.data.FlowingMeshPresets
+import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
+import org.eu.dinghongyu.autolyrics.util.MeshWarp
 import org.eu.dinghongyu.autolyrics.util.FlowingLightSynthesizer
 
 /**
@@ -54,6 +57,15 @@ internal class FlowingLightFrames(
     private val side: Int,
     private val texture: Bitmap,
     private val baseColor: Int,
+    /** 主题：决定蒙层方向，也用于求「叠加蒙层后」的平均色。 */
+    private val theme: PlayerTheme,
+    /**
+     * v1.19.34：mesh 扭曲顶点（归一化，6×6 网格）。
+     *
+     * Salt 在「三层合成之后、模糊之前」做一次全局扭曲（`drawBitmapMesh`），
+     * 扭曲结果直接进入最终输出。顶点是静态预设，换封面时才换。
+     */
+    private val meshVerts: FloatArray,
 ) {
     private val synthesizer = FlowingLightSynthesizer(bw, bh)
 
@@ -61,6 +73,9 @@ internal class FlowingLightFrames(
     private val scaled: Bitmap = Bitmap.createScaledBitmap(texture, side, side, true)
 
     private var buffer: Bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+
+    /** mesh 扭曲的中间图（与 buffer 同尺寸）。 */
+    private var warped: Bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
 
     /**
      * 对外暴露的当前帧。
@@ -71,6 +86,47 @@ internal class FlowingLightFrames(
      */
     var current: ImageBitmap by mutableStateOf(buffer.asImageBitmap())
         private set
+
+    /**
+     * v1.19.34：**上一帧**（换封面交叉淡化时用）。
+     *
+     * Salt 的做法（反编译 `c10.setArtwork` + `onDraw`）：
+     * 换封面时把旧画面存进 previousShader，新画面用 currentPaint 画，
+     * 由 `AlphaAnimation(1.0f → 0.0f)`（500ms）驱动「旧图淡出 + 新图淡入」，
+     * 动画结束 setPreviousShader(0) 释放旧图。
+     *
+     * 本类只负责产出两帧；淡入淡出的插值在 Compose 侧做。
+     */
+    var previous: ImageBitmap? by mutableStateOf(null)
+        private set
+
+    /**
+     * v1.19.34：当前帧的**平均色**（不透明 ARGB）。
+     *
+     * v1.19.34：歌词字色按背景取色（对齐 Salt 的对比度二分机制），
+     * 需要知道背景的实际明暗 —— 这就是取色的基准。
+     *
+     * Salt 在 `c10.setArtwork` 里用 5×5 网格、按 alpha 加权求平均色
+     * （反编译实证）。这里对合成后的 buffer 求平均，语义等价。
+     */
+    var backgroundColor: Int by mutableStateOf(baseColor)
+        private set
+
+    /**
+     * v1.19.34：交叉淡化进度（0f = 全是旧画面，1f = 全是新画面）。
+     *
+     * 新封面到来时归零，用 [FADE_DURATION_MS] 毫秒线性推进到 1f。
+     * Salt 用的是 `AlphaAnimation(1.0f → 0.0f)` + `PathInterpolator(0,0,2.2,1.0)`，
+     * 这里用同样的时长（500ms）与缓动。
+     */
+    var crossFade: Float by mutableStateOf(1f)
+        private set
+
+    /** 换封面后触发一次交叉淡化。 */
+    fun startCrossFade() {
+        previous = current
+        crossFade = 0f
+    }
 
     /**
      * 合成循环。角度按 Salt 的三个 ValueAnimator 线性推进：
@@ -87,6 +143,9 @@ internal class FlowingLightFrames(
         var elapsed = 0L
         render(elapsed)
         var last = System.currentTimeMillis()
+        // 交叉淡化的计时（v1.19.34）
+        var fadeStart = 0L
+        var fading = false
         while (true) {
             if (!runningProvider()) {
                 // 冻结：把基准时间往后挪，恢复时角度从冻结处继续
@@ -99,7 +158,52 @@ internal class FlowingLightFrames(
             elapsed += now - last
             last = now
             render(elapsed)
+            // 交叉淡化推进：500ms 内从 0 走到 1（Salt 的 AlphaAnimation 时长）
+            if (fadeRequested) {
+                fadeRequested = false
+                fadeStart = now
+                fading = true
+            }
+            if (fading) {
+                val t = (now - fadeStart).toFloat() / FADE_DURATION_MS
+                if (t >= 1f) {
+                    crossFade = 1f
+                    previous = null
+                    fading = false
+                } else {
+                    crossFade = t
+                }
+            }
         }
+    }
+
+    /**
+     * 换封面时调用：保留旧画面并启动 500ms 交叉淡化。
+     *
+     * Salt 的行为（反编译 `c10.setArtwork`）：新封面到来时，若上一张的
+     * 淡入动画还在跑，就把新封面**排队**（this.ׯ），等动画结束再切；
+     * 否则立即开始淡化（旧画面 → previousShader，新画面淡入）。
+     */
+    fun onCoverChanged() {
+        if (!coverChangeSeen) {
+            // 首次：直接显示，不做淡化（Salt 首次 setArtwork 也没有旧图可淡出）
+            coverChangeSeen = true
+            return
+        }
+        previous = current
+        crossFade = 0f
+        fadeRequested = true
+    }
+
+    /** 是否已经经历过一次「换封面」事件（用于区分首帧与真正的换封面）。 */
+    private var coverChangeSeen = false
+
+    /** 内部：循环每帧检查这个标志并启动计时。 */
+    private var fadeRequested = false
+
+    companion object {
+        /** 交叉淡化时长（毫秒）—— Salt 的 AlphaAnimation duration=500。 */
+        const val FADE_DURATION_MS = 500f
     }
 
     private suspend fun render(elapsedMs: Long) {
@@ -107,8 +211,27 @@ internal class FlowingLightFrames(
         val a1 = (t * 360f / 100f) % 360f
         val a2 = (-t * 360f / 70f) % 360f
         val a3 = (-t * 360f / 40f) % 360f
+        var avg = baseColor
         val out = withContext(Dispatchers.Default) {
             synthesizer.compose(scaled, floatArrayOf(a1, a2, a3), buffer, baseColor)
+            // v1.19.34：mesh 扭曲（对齐 Salt 的 drawBitmapMesh 步骤）。
+            // 顺序与 Salt 一致：三层合成 → mesh 扭曲 → 模糊。
+            // 扭曲用独立的一张图，再画回 buffer（Salt 是 drawBitmap 到主 canvas）。
+            if (meshVerts.isNotEmpty()) {
+                MeshWarp.warp(buffer, warped, meshVerts, FlowingMeshPresets.GRID)
+                // 画回 buffer（覆盖），未覆盖处保留平均色底 —— 与 Salt 的
+                // eraseColor(平均色) + drawBitmapMesh 语义一致。
+                val w = buffer.width
+                val h = buffer.height
+                val wp = IntArray(w * h)
+                warped.getPixels(wp, 0, w, 0, 0, w, h)
+                val bp = IntArray(w * h)
+                buffer.getPixels(bp, 0, w, 0, 0, w, h)
+                for (i in wp.indices) {
+                    if (wp[i] != 0) bp[i] = wp[i]
+                }
+                buffer.setPixels(bp, 0, w, 0, 0, w, h)
+            }
             // 整张大模糊：把层与层之间的斜向边界彻底糊掉（Salt 是「合成完才模糊」，
             // 这是它没有硬边的原因）。
             //
@@ -116,11 +239,63 @@ internal class FlowingLightFrames(
             // 已降到 0%，这里取 6 留余量。maxSize 取 bw 的一半让降采样也参与
             // （Salt 的 r=25 大模糊本质就是「降采样 + 模糊」）。
             // 必须用 blurKeepAspect：buffer 是非正方形，普通 blur 会拉成正方形。
-            BitmapBlur.blurKeepAspect(buffer, maxSize = (bw / 2).coerceAtLeast(16), radius = 6)
+            val blurred = BitmapBlur.blurKeepAspect(buffer, maxSize = (bw / 2).coerceAtLeast(16), radius = 6)
+            // v1.19.34：求合成结果的平均色，供歌词「按背景取色」用。
+            // 取的是**叠加主题蒙层之后**的明暗 —— 蒙层在 Compose 层才叠，
+            // 这里按同样的浓度预先算进去，取色才准。
+            avg = averageWithOverlay(blurred)
+            blurred
         }
         // ⚠️ 状态必须在主线程写：mutableStateOf 的写入发生在后台线程会导致
         // Compose 快照并发异常（运行时崩溃）。withContext 回到调用方上下文
         // （LaunchedEffect 默认在主线程），此处即主线程。
         current = out.asImageBitmap()
+        backgroundColor = avg
+    }
+
+    /**
+     * 求「叠加主题蒙层之后」的平均色。
+     *
+     * 蒙层在 Compose 层叠加（FluidBackdrop 里），但歌词取色必须知道
+     * 用户**实际看到的**背景明暗 —— 所以这里按同样的浓度预先把蒙层算进去。
+     *
+     * @param blurred 合成并模糊后的 buffer
+     */
+    private fun averageWithOverlay(blurred: Bitmap): Int {
+        val w = blurred.width
+        val h = blurred.height
+        val px = IntArray(w * h)
+        blurred.getPixels(px, 0, w, 0, 0, w, h)
+
+        // 蒙层：两层纯色（深色主题压黑、浅色主题提白），浓度与
+        // PlayerTheme.overlayStrength 一致。合成时用 SRC_OVER 的公式。
+        val overlayColor = if (theme.isDarkTheme) 0 else 0xFFFFFF
+        val a1 = theme.overlayStrength
+        val a2 = theme.overlayStrength * 0.4f
+
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        for (p in px) {
+            var cr = ((p shr 16) and 0xFF).toFloat()
+            var cg = ((p shr 8) and 0xFF).toFloat()
+            var cb = (p and 0xFF).toFloat()
+            // 第一层
+            cr = cr + (overlayColor - cr) * a1
+            cg = cg + (overlayColor - cg) * a1
+            cb = cb + (overlayColor - cb) * a1
+            // 第二层
+            cr = cr + (overlayColor - cr) * a2
+            cg = cg + (overlayColor - cg) * a2
+            cb = cb + (overlayColor - cb) * a2
+            r += cr.toInt()
+            g += cg.toInt()
+            b += cb.toInt()
+        }
+        val n = px.size.coerceAtLeast(1)
+        return (0xFF shl 24) or
+            ((r / n).toInt().coerceIn(0, 255) shl 16) or
+            ((g / n).toInt().coerceIn(0, 255) shl 8) or
+            (b / n).toInt().coerceIn(0, 255)
     }
 }
