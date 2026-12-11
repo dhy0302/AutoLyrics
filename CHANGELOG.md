@@ -3638,6 +3638,41 @@ still adjustable on the Lyric sources page.
 
 ## v1.18.13 · build70
 
+### New: plugin lyric sources (off by default) / 新增插件歌词源
+
+**English**
+
+Settings gained a "Plugins" entry. You can install lyric sources from a local ZIP,
+or give a subscription URL so the app checks for updates periodically; once
+installed, enable the ones you need and they take part in fetching according to the
+order on the Lyric sources page. Everything is off by default, so an upgrade never
+silently starts making network requests.
+
+Two catalogue formats are supported. The `catalog.json` mentioned in the upstream
+README is a 404 in every released version of it, so the app automatically retries
+with the `release-manifest.json` that actually exists — no need to edit the URL
+yourself. Downloaded packages are SHA-256 verified and rejected on mismatch.
+
+Plugin sources hand back structured word-level lyrics which are written as the YRC
+text the project already supports before going downstream, so caching, offsets and
+word colouring behave exactly like built-in sources.
+
+The engine is Rhino 1.9.1 (no native libraries), and it also handles the ES modules
+(`import` / `export`) that upstream adopted from QQ 0.6.0. The cost is size: about
++0.3 MB release, +0.9 MB debug.
+
+> Some upstream plugins use syntax this engine cannot interpret (Apple Music,
+> Musixmatch). They install fine but fail on fetch after being enabled and fall back
+> to the next source — no crash.
+
+### Other
+
+- Plugin sources are wired into the existing fallback chain and scoring; cache rules
+  are unchanged.
+- Plugin sources were added to the Lyric sources ordering list.
+
+**中文**
+
 ### 新增：插件歌词源（默认关闭）
 
 设置页多了一个「插件」入口。你可以从本地 ZIP 装歌词源，也可以填一条订阅链接
@@ -3664,6 +3699,73 @@ debug 约 +0.9 MB。
 - 新增插件来源页时同步把插件源接进「歌词源」排序列表。
 
 ## v1.18.12 · build69
+
+### Fix: the flowing background "does not move" — it was not frozen, just too slow to perceive / 修复背景不会流动
+
+**English**
+
+User report: "I feel like my background does not flow any more."
+
+I first investigated it as a regression and ruled things out one by one: the
+settings (both switches on), `visible` (the app was on screen), the Android version
+(13+, on the AGSL shader path, so the Canvas fallback's defects do not apply).
+**None of them.**
+
+Reproducing `fluid_bg.agsl` frame by frame in pure Python
+(`scripts/fluid_probe.py`) and measuring the difference between adjacent frames
+found the real cause:
+
+| Interval | Mean frame difference | Verdict |
+| --- | --- | --- |
+| 1 frame (1/60 s) | 0.011 / 255 | invisible |
+| 1 second | 0.542 / 255 | **below threshold** |
+| 3 seconds | 1.437 / 255 | barely perceptible |
+
+The human eye needs roughly 1.0–1.5 / 255 to notice change across a large colour
+field. In other words **you had to stare for 3 seconds to just about see "something
+moved"** — the animation was running, only slow enough to equal static. The old
+coefficients moved the noise domain 0.031 grid cells per second, so a full shape
+change took 32 seconds.
+
+**Fix: change the domain offset from linear to a circular orbit with radius 0.9**
+
+```glsl
+float ang = 6.2831853 * (iTime / 60.0);
+float2 orb1 = float2(cos(ang), sin(ang)) * 0.9;
+float2 orb2 = float2(cos(ang * 2.0), sin(ang * 2.0)) * 0.9;
+```
+
+Measured at 1/3/10 seconds: **1.81 / 4.71 / 4.54** — all above threshold, no
+overshoot.
+
+### Also fixed an existing defect
+
+On the Kotlin side `rememberFluidClock` reset `iTime` to zero at
+`FLUID_PERIOD=60s`, and at that instant the domain offset jumped back to 0, so
+**the entire pattern swapped once every 60 seconds** — measured at 5.8/255, ten
+times a normal one-second change. This is an independent defect from "too slow"; it
+was just never noticed because everything was so slow.
+
+A circular orbit is naturally seamless: at `ang = 2π` cos/sin return exactly to
+their initial values, **measured wrap difference 0.0000/255**.
+
+> Two dead ends, both recorded in the shader comments:
+> ① the intuition that "integer multiples of the coefficient make it seamless" —
+> **wrong**; `gnoise` grid gradients come from `hash21(integer coordinates)`, a
+> pseudo-random distribution with **no integer-domain period** (measured: shifting
+> by 1/2/3/4/12 cells all give different fbm values).
+> ② using the golden ratio 1.618 to offset the second phase — **also wrong**;
+> `1.618 × 2π` is not a multiple of `2π`, so the second path drifts to
+> (-1.48, -1.35) at the wrap point and the difference jumps from 0 to 2.9/255.
+> Integer multiples are mandatory.
+
+### Other
+
+- Fixed corrupted characters on line 16 of `fluid_bg.agsl`: the file contained
+  three real U+FFFD replacement characters (`EF BF BD` × 3) inside a comment,
+  harmless at runtime, dating from the initial commit.
+
+**中文**
 
 ### 修复
 
@@ -3731,6 +3833,63 @@ Kotlin 侧 `rememberFluidClock` 在 `FLUID_PERIOD=60s` 处把 `iTime` 归零，
 
 ## v1.18.11 · build68
 
+### Fixes / 修复
+
+**English**
+
+**Open-source licence page: missing entries filled in, one wrong description
+corrected**
+
+User question: "is every open-source project used actually listed on the licence
+page, or are some missing?" Comparing the `dependencies` block against the licence
+list confirmed there were gaps.
+
+**Added to the licence page:**
+
+- **three reference projects for the parsing flow** — `lx-music-desktop`,
+  `ESLyric-LyricsSource`, `QQMusicApi`. They had only been mentioned in source-file
+  headers and the README acknowledgements, so **users who install the app never saw
+  them**, and two of them are GPL-3.0. GPL-3.0 §5(d) requires preserving copyright
+  notices and statements; hiding them in source comments is not attribution to end
+  users. They now have their own group, "Lyric parsing referenced these projects",
+  noting that they were used only to understand protocols and formats and that all
+  parsers are independent implementations.
+- **`androidx.palette`** — a direct dependency used to extract the dominant colour
+  from album art, called directly in code, previously absent.
+- **direct AndroidX dependencies** — Core KTX, Lifecycle, Activity Compose and
+  SavedState had all been skipped as "internal modules", but they are named
+  explicitly in `dependencies`, so they were added.
+
+**Wrong description corrected:**
+
+The entry for "Compose Multiplatform" claimed "the whole interface is built on it",
+but in fact:
+
+- the interface is built on **androidx.compose** (BOM 2024.10.01 → ui 1.7.5 /
+  material3 1.3.1);
+- `org.jetbrains.compose` was **never declared directly** — it arrives transitively
+  through SaltUI.
+
+In other words the Jetpack Compose actually in use was missing, while a
+transitively-included JetBrains build was listed and described as the interface
+foundation. Corrected, with Jetpack Compose and Compose Material 3 listed
+separately.
+
+**Other:**
+
+- the page footer said "mostly Apache License 2.0 and MIT", lumping GPL-3.0 in with
+  Apache/MIT; it now describes each case accurately;
+- `OssLib.version` is now nullable — reference projects have no "version used by
+  this project", so listing one is misleading, and `OssRow` no longer reserves space
+  for a null version;
+- the About page subtitle counts "dependencies + references".
+
+### Compatibility
+
+No functional change; no data-format or config migration.
+
+**中文**
+
 ### 修复
 
 **开源许可页面补齐漏标，并纠正一处错误描述**
@@ -3781,6 +3940,43 @@ JetBrains 版，还把它说成了界面基础。已改为如实描述，
 ---
 
 ## v1.18.10 · build67
+
+### Removed: no probe or diagnostic logging ships in release builds / 正式版不再携带探针日志
+
+**English**
+
+User feedback: "this page is not cleaned up — I do not need any probe logs in the
+released build" — with a screenshot showing the Lyric sources page still carrying a
+"background pipeline health" panel and a "probe log: 172167 lines / refresh / clear
+/ export" row.
+
+That machinery was added in v1.18.4–v1.18.6 to diagnose "notification lyrics stall
+in the background". That feature was removed in v1.18.7 as requested, so the
+diagnostic UI lost its purpose.
+
+Removed:
+
+- the whole `util/Trace.kt` file (ring buffer plus file writing);
+- the whole `ui/screen/HealthPanel.kt` file (the health panel);
+- the `HealthPanel()` and `TraceExportRow()` blocks in `DebugScreen` and their
+  imports;
+- all eleven `Trace.*` call sites (`App` / `LyricEngine` /
+  `LyricsForegroundService` / `PlaybackMonitor` / `MainActivity`);
+- two probe-only functions in `MediaSessionWatcher`, `hasAnySession()` and
+  `describeSessions()`;
+- the empty `onPause` / `onStop` overrides in `MainActivity` (after the call sites
+  were removed they held nothing but `super`).
+
+**⚠️ The heartbeat variables and watchdog logic all stay** —
+`indexHeartbeatAt` / `indexRunning` / `lastHeartbeatAt` / `tickerRunning` /
+`restartCount`, plus the watchdog coroutine in `LyricsForegroundService`. They are
+part of the **self-healing** mechanism: removing the display is not removing the
+recovery.
+
+**Manual search and source pinning on the Lyric sources page are fully intact**;
+only those two diagnostic blocks stopped being shown.
+
+**中文**
 
 ### 移除
 
