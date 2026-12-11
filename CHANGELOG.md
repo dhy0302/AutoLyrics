@@ -25,12 +25,14 @@ v1.18.7 原版写法一直带着 `.collect`，本次恢复并补上了防回归�
 
 「界面风格」加入第三项 **Material 3 Expressive**：
 
-- 基于 material3 1.4.0 正式 API（`MaterialExpressiveTheme` +
-  `MotionScheme.expressive()`），**零新增依赖**——BOM 2026.09.00 里
-  的 material3 1.4.0 本来就带着，体积几乎无变化；
+- **零新增依赖**：material3 1.4.0 稳定版把 `MaterialExpressiveTheme` /
+  `MotionScheme` 收回了 internal（首次提交实测 CI 报错确认），
+  故 expressive 观感为自实现——动效参数取自 androidx 官方
+  ExpressiveMotionTokens，与官方 expressive 方案一字不差；
 - 页面转场与按压反馈使用官方 expressive 弹簧（dampingRatio 0.8 /
-  stiffness 380，取自 androidx ExpressiveMotionTokens）；
-- 卡片换 20dp 大圆角（M3E 的形状语言比默认 12dp 圆润一档）。
+  stiffness 380），比 Miuix 风格更「弹」一档；
+- 卡片换 20dp 大圆角（M3E 的形状语言比默认 12dp 圆润一档）；
+- 列表错峰入场、按压缩放反馈与 Miuix 风格同源。
 
 ### 新增：Monet 动态取色（Material You，Android 12+）
 

@@ -54,11 +54,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -497,7 +494,6 @@ private sealed interface ShellTarget {
  * 底色用 `surface` 的 97% 不透明而不是纯色：底下流动背景隐约透出来一点，
  * 视觉上还是同一个世界，而不是硬切到另一个页面。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SettingsShell(
     title: String?,
@@ -505,23 +501,22 @@ private fun SettingsShell(
     content: @Composable (Modifier) -> Unit,
 ) {
     when (LocalUiStyle.current) {
-        // v1.19.51：M3 Expressive——保留项目配色（含 Monet 取色后的 colorScheme），
-        // 只换上官方 expressive 动效方案（M3 组件的默认动画全部变成 expressive 弹簧）。
-        // typography/shapes 原样传递，避免被 M3 默认值覆盖。
-        UiStyle.M3E -> MaterialExpressiveTheme(
-            colorScheme = MaterialTheme.colorScheme,
-            motionScheme = MotionScheme.expressive(),
-            typography = MaterialTheme.typography,
-            shapes = MaterialTheme.shapes,
-        ) {
-            ShellBody(title = title, onBack = onBack, content = content)
-        }
-
-        UiStyle.MIUIX -> {
-            val settings by SettingsStore.settings.collectAsState()
-            MiuixTheme(
-                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
-            ) {
+        // v1.19.51：M3E 不包壳——material3 1.4.0 stable 把 MaterialExpressiveTheme/
+        // MotionScheme 收回了 internal（alpha 里才公开），CI 实测确认。
+        // M3E 的 expressive 观感全部来自我们自实现的部分：
+        // StyleTokens.m3eSpring（官方 0.8/380 弹簧）驱动的转场/按压缩放/
+        // 错峰入场 + SettingCard 的 20dp 大圆角 + M3 组件默认动效。
+        // 这几样才是用户看得见的差异，MaterialExpressiveTheme 只影响
+        // material3 组件内部动画，砍掉不影响观感。
+        UiStyle.M3E, UiStyle.MIUIX -> {
+            if (LocalUiStyle.current == UiStyle.MIUIX) {
+                val settings by SettingsStore.settings.collectAsState()
+                MiuixTheme(
+                    colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+                ) {
+                    ShellBody(title = title, onBack = onBack, content = content)
+                }
+            } else {
                 ShellBody(title = title, onBack = onBack, content = content)
             }
         }
@@ -564,25 +559,19 @@ private fun ShellBody(
 }
 
 /** 歌词源页（旧的 DebugScreen）的外壳，同样带返回栏与状态栏让位。 */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
     when (LocalUiStyle.current) {
-        UiStyle.M3E -> MaterialExpressiveTheme(
-            colorScheme = MaterialTheme.colorScheme,
-            motionScheme = MotionScheme.expressive(),
-            typography = MaterialTheme.typography,
-            shapes = MaterialTheme.shapes,
+        // v1.19.51：M3E 与 SALT 同壳（见 SettingsShell 的说明——
+        // MaterialExpressiveTheme 在 material3 1.4.0 stable 是 internal）。
+        UiStyle.M3E, UiStyle.SALT -> Column(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
+                .statusBarsPadding()
         ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
-                    .statusBarsPadding()
-            ) {
-                SettingsSubBar(title = "歌词源", onBack = onBack)
-                DebugScreen(Modifier.weight(1f))
-            }
+            SettingsSubBar(title = "歌词源", onBack = onBack)
+            DebugScreen(Modifier.weight(1f))
         }
 
         UiStyle.MIUIX -> {
@@ -600,16 +589,6 @@ private fun SourcesShell(onBack: () -> Unit) {
                     DebugScreen(Modifier.weight(1f))
                 }
             }
-        }
-
-        else -> Column(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
-                .statusBarsPadding()
-        ) {
-            SettingsSubBar(title = "歌词源", onBack = onBack)
-            DebugScreen(Modifier.weight(1f))
         }
     }
 }
