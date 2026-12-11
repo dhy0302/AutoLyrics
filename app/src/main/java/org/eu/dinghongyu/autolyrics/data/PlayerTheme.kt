@@ -52,6 +52,19 @@ enum class PlayerTheme(
      * 第一个是整体压暗/提亮，第二个是叠加在上面的第二层。
      */
     val overlayColors: List<Int>,
+    /**
+     * v1.19.33：屏幕上实际施加的蒙层浓度（0..1）。
+     *
+     * Salt 的 `flowingLightAdditionalColors` 是 `#95FFFFFF`/`#2AFFFFFF`（59%+16%
+     * 白），但那两个色**画在离屏 buffer 上、且随后被 r=25 大模糊柔化**，最终
+     * 观感远没有 59% 白那么强。本项目在屏幕上直接叠蒙层，若照搬同样的
+     * 不透明度会把封面颜色洗掉 —— 探针 scripts/salt_sat_probe.py 实测：
+     * 蒙层 0.95 → 色相桶 12→4（所有歌看起来同色，正是用户反馈的现象）。
+     *
+     * 故按「屏幕上等效浓度」重新定标：0.30/0.12 时色相桶保持 12，颜色仍在，
+     * 同时底色被提亮到足以承载深灰字。
+     */
+    val overlayStrength: Float,
 ) {
     /** 深色流光：白字 + 黑色蒙层（Salt 默认主题）。 */
     DARK(
@@ -59,6 +72,7 @@ enum class PlayerTheme(
         desc = "白字 + 黑色蒙层，封面被压暗，任何封面都看得清",
         lyricColor = 0xFFFFFFFF.toInt(),
         overlayColors = listOf(0x52000000.toInt(), 0x1A000000.toInt()),
+        overlayStrength = 0.30f,
     ),
 
     /** 浅色流光：深灰字 + 白色蒙层（Salt「2021 夏日留念」主题）。 */
@@ -67,6 +81,7 @@ enum class PlayerTheme(
         desc = "深灰字 + 白色蒙层，封面被提亮成亮底，观感清爽",
         lyricColor = 0xFF282828.toInt(),
         overlayColors = listOf(0x95FFFFFF.toInt(), 0x2AFFFFFF.toInt()),
+        overlayStrength = 0.30f,
     );
 
     /** 蒙层用哪种颜色压：深色主题压黑，浅色主题压白。 */

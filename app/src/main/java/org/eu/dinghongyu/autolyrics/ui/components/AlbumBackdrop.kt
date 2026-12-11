@@ -17,12 +17,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -31,15 +30,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.imageLoader
@@ -47,8 +48,10 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.round
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -436,26 +439,45 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
 /**
  * 流动背景：盐系「流光」做法。
  *
- * ## 结构（v1.19.29，对齐 SaltPlayer c10.onDraw 的观感）
- * 中心裁方 → 缩到 160px → CPU 大模糊（半径 14）→ 取平均色作底。
- * 屏幕上把这张模糊图裁方后画三层，各自以 100/70/40 秒线性无限旋转。
+ * ## 结构（v1.19.33，对齐 SaltPlayer c10.onDraw）
  *
- * 关键：每层 scale >= sqrt(1+(h/w)^2)。竖屏 w:h≈0.45 时该值≈2.44（不是
- * 正方形的 √2≈1.414）。缩放不足方图旋转就露直角，形成斜直边/三角形硬边。
- * 探针 scripts/salt_probe.py 用红底验证：1.55 露 3/4 角，2.4 才盖满。取 2.6+。
- * Salt 之所以没有三角硬边，是因为它先把三图合成到一张小 buffer 再整张
- * 模糊、最后只画一张；本实现用「放大到不露角 + 大模糊」达到同样的柔和观感，
- * 且全程纯 CPU + Compose，绕开会产出纯黑图的软件 Canvas / mesh / RenderScript。
+ * 反编译 SaltPlayer 12.9.0 的流光类 `c10` 得到精确公式：
  *
- * ## 主题蒙层（v1.19.32）
+ * ```
+ * ࡨ = 20 (densityDpi<420) / 32 (>=420)      buffer 分母
+ * bw = ceil(w/ࡨ + 58),  bh = ceil(h/ࡨ + 58)    buffer 很小（1080×2400@32 → 92×133）
+ * side = round(max(bw,bh) * 1.3)               正方形边长
+ * scale = side / coverHeight                   封面被缩到 side 高 → **比 buffer 大得多**
+ * 三层：同 scale，各自 postRotate(角度, side/2) + postTranslate(对齐)
+ *       再各自额外平移（buffer 尺寸倍数）：层2 (-0.95,-0.70)、层3 (-0.50,+0.70)
+ * 整张 blur r=25 → BitmapShader 铺屏
+ * ```
  *
- * Salt 的播放页主题把「背景蒙层」与「歌词字色」**成套绑定**（见 [PlayerTheme]）：
- * 深色主题压黑 + 白字，浅色主题压白 + 深灰字。蒙层先叠在流光上把封面
- * 压成暗底/亮底，字色再配套 —— 这样任何封面都看得清。
- * 本实现按同样语义叠两层纯色（对应 Salt 的 drawPaint 循环）。
+ * **「流动感」的来源**：buffer 极小、封面被放大好几倍，屏幕上看到的是封面的
+ * **放大局部**。旋转时色块在画面里大幅位移，而不是整张封面原地打转。
+ * v1.19.28~32 用「160px 纹理 + Crop 铺满全屏」= 看到整张封面，只在原地转，
+ * 所以用户始终觉得「没流动起来」。
+ *
+ * 探针 scripts/salt_buffer_probe.py 用同一张测试图对比两种结构：
+ * Salt 公式的帧间差异 19.1（色块明显移动），全屏 Crop 只有 14.8（原地打转，
+ * 且顶部/底部露出锯齿直角）。
+ *
+ * ## 为什么不用 Salt 的 Canvas 管线
+ *
+ * Salt 用离屏 Canvas + drawBitmapMesh + RenderScript 大模糊。本机 ROM 上
+ * 软件 Canvas / mesh / RenderScript **全部产出纯黑**（见项目记忆），所以这里
+ * 用 Compose 等价实现：小 buffer 里画三层 → 整块放大铺屏。放大前的模糊由
+ * CPU 预烘焙进纹理（Salt 的 r=25 是在 buffer 尺度上的模糊，本实现改为在
+ * 纹理上用大半径模糊，放大后等效）。
+ *
+ * ## 主题蒙层（v1.19.33）
+ *
+ * Salt 把 `flowingLightAdditionalColors` 画在**离屏 buffer 上、模糊之前**
+ * （浅色主题 #95FFFFFF + #2AFFFFFF），所以最终并不显得那么白、颜色还在。
+ * 本项目在屏幕上叠蒙层，等效浓度须重新定标，见 [PlayerTheme.overlayStrength]。
  *
  * ## 暂停
- * animationScale<=0 时三个 Animatable 停止累加，画面停在原处。
+ * animationScale<=0 时合成循环冻结在当前帧，画面停在原处。
  */
 @Composable
 fun FluidBackdrop(
@@ -467,7 +489,7 @@ fun FluidBackdrop(
 ) {
     var art by remember { mutableStateOf<FlowingArt?>(null) }
 
-    // 纯 CPU 处理：模糊 + Salt 网格扭曲 + 平均色。绝不用软件 Canvas。
+    // 纯 CPU 处理：模糊 + 饱和度提升 + 平均色。绝不用软件 Canvas。
     LaunchedEffect(cover) {
         art = if (cover == null) {
             null
@@ -478,39 +500,11 @@ fun FluidBackdrop(
         }
     }
 
+    // v1.19.33：角度改由 [FlowingLightFrames] 自己按经过时间推进
+    // （100/70/40 秒一圈，与 Salt 的三个 ValueAnimator 一致），
+    // 不再走 Compose 的 Animatable —— 合成在 CPU 线程，角度由它算更准，
+    // 暂停冻结也只需一个标志。
     val running = animationScale > 0.01f
-
-    // 三个线性无限旋转：100s / 70s / 40s（与 SaltPlayer 的三个 ValueAnimator 一致）
-    val angle1 = remember { Animatable(0f) }
-    val angle2 = remember { Animatable(0f) }
-    val angle3 = remember { Animatable(0f) }
-
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        launch {
-            while (true) {
-                angle1.animateTo(360f, tween(100_000, easing = LinearEasing))
-                angle1.snapTo(0f)
-            }
-        }
-        launch {
-            while (true) {
-                angle2.animateTo(-360f, tween(70_000, easing = LinearEasing))
-                angle2.snapTo(0f)
-            }
-        }
-        launch {
-            while (true) {
-                angle3.animateTo(-360f, tween(40_000, easing = LinearEasing))
-                angle3.snapTo(0f)
-            }
-        }
-    }
-
-    // 组合期读取，保证每帧重组、graphicsLayer 拿到新角度
-    val a1 = angle1.value
-    val a2 = angle2.value
-    val a3 = angle3.value
 
     Box(modifier.fillMaxSize()) {
         val current = art
@@ -519,52 +513,55 @@ fun FluidBackdrop(
             // 不会出现硬边斜带。
             Box(Modifier.fillMaxSize().background(Color(current.averageColor)))
 
-            val texture = current.texture.asImageBitmap()
-            // 三层同源纹理，各自不同角度/缩放。
+            // v1.19.33：按 Salt 的真实管线重构 —— 每帧 CPU 合成到小 buffer。
             //
-            // v1.19.30：scale 必须 >= sqrt(1 + (h/w)^2)。竖屏 view 宽高比约
-            // 0.45（w=1080,h=2400），值 = 2.437 —— 不是正方形的 sqrt2≈1.414！
-            // v1.19.29 误用 1.55，方图旋转仍露角，用户截图里的斜直边/「边框」
-            // 就是它。探针 scripts/salt_probe.py 用红底验证：1.55 露 3/4 角，
-            // 2.4 才全盖住。取 2.6+ 覆盖最坏角度（约 66°）并留余量。
-            Image(
-                bitmap = texture,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        rotationZ = a1
-                        scaleX = 2.6f
-                        scaleY = 2.6f
-                    },
-            )
-            Image(
-                bitmap = texture,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        rotationZ = a2
-                        scaleX = 2.7f
-                        scaleY = 2.7f
-                        alpha = 0.45f
-                    },
-            )
-            Image(
-                bitmap = texture,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        rotationZ = a3
-                        scaleX = 2.8f
-                        scaleY = 2.8f
-                        alpha = 0.28f
-                    },
-            )
+            // Salt 的做法（反编译 androidx.media3.c10.onDraw 实证）：
+            //   小 buffer（宽/20 或 宽/32 + 58）→ 三层封面错位旋转合成
+            //   → 整张 blur r=25 → 放大铺屏。
+            // 屏幕上看到的是封面的**放大局部**，旋转时色块在画面里大幅位移
+            // —— 这才是「流动感」的来源；v1.19.28~32 的「整张封面铺满全屏
+            // 再旋转」只是原地打转（用户反馈「总觉得没流动起来」）。
+            //
+            // 为什么必须 CPU 合成而不能用三层 Compose Image 叠：
+            // Salt 是「合成完才模糊」，层间边界被彻底糊掉；纯 Compose 叠图
+            // 做不到，平移会让图层移出屏幕露出硬边直角
+            // （探针 scripts/salt_layers_probe.py 复现：黑色三角）。
+            //
+            // buffer 只有一万多像素，每帧 CPU 重算完全来得及（PIL 参考 2ms）。
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val screenW = with(density) { maxWidth.toPx() }
+                val screenH = with(density) { maxHeight.toPx() }
+                if (screenW > 0f && screenH > 0f) {
+                    // ࡨ：densityDpi<420 → 20，否则 32（Salt 的 c10.ࡨ）
+                    val div = if (LocalConfiguration.current.densityDpi < 420) 20f else 32f
+                    val bw = ceil(screenW / div + 58f).toInt().coerceIn(32, 320)
+                    val bh = ceil(screenH / div + 58f).toInt().coerceIn(32, 480)
+                    val side = round(max(bw, bh) * 1.3f).toInt().coerceIn(48, 640)
+
+                    // 每帧合成：角度变化 → 后台线程算 → 回主线程贴图
+                    val frame = remember(current, bw, bh, side) {
+                        FlowingLightFrames(
+                            bw = bw, bh = bh, side = side,
+                            texture = current.texture,
+                            baseColor = current.averageColor,
+                        )
+                    }
+                    // running 变化不能重启循环（会丢角度进度），用
+                    // rememberUpdatedState 让循环内部读到最新值。
+                    val runningState = rememberUpdatedState(running)
+                    LaunchedEffect(frame) {
+                        frame.loop { runningState.value }
+                    }
+                    // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）
+                    Image(
+                        bitmap = frame.current,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         } else {
             // 无封面时的兜底底色：跟着主题走。浅色主题用浅底，深灰字才看得清；
             // 深色主题用深底。
@@ -584,15 +581,26 @@ fun FluidBackdrop(
             )
         }
 
-        // 主题蒙层（v1.19.32，对齐 Salt 的 flowingLightAdditionalColors）。
+        // 主题蒙层（v1.19.33）。
         //
-        // Salt 在 onDraw 里用 drawPaint 循环把每个附加色整屏画一遍：
-        // 深色主题两层黑（#52000000 + #1A000000），浅色主题两层白
-        // （#95FFFFFF + #2AFFFFFF）。这里照搬这个语义 —— 先把封面压成
-        // 暗底/亮底，歌词字色再与之配套，任何封面都看得清。
-        theme.overlayColors.forEach { overlay ->
-            Box(Modifier.fillMaxSize().background(Color(overlay)))
-        }
+        // Salt 在 onDraw 里用 drawPaint 循环把 flowingLightAdditionalColors
+        // 画在**离屏 buffer**上，然后才做 r=25 大模糊 —— 所以浅色主题的
+        // #95FFFFFF（59% 白）最终并不显得那么白，颜色也还在。
+        //
+        // 本项目在屏幕上直接叠蒙层（没有离屏 buffer 可用），照搬同样的
+        // 不透明度会把封面彻底洗白：探针实测蒙层 0.95 → 色相桶 12→4，
+        // 表现就是「所有歌曲一个色」（用户实图反馈）。
+        // 故按屏幕上的等效浓度定标：theme.overlayStrength（0.30/0.12）。
+        //
+        // 第一层：整体压暗/提亮。底色决定歌词能不能看清。
+        // 第二层：轻量叠加，模拟 Salt 第二层蒙层（更淡）。
+        val overlayBase = if (theme.isDarkTheme) Color.Black else Color.White
+        Box(Modifier.fillMaxSize().background(overlayBase.copy(alpha = theme.overlayStrength)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(overlayBase.copy(alpha = theme.overlayStrength * 0.4f))
+        )
 
         // 上下渐变：顶部接状态栏、底部接播放条。用主题同色系（深色主题压黑、
         // 浅色主题提白），否则浅色主题下会留下难看的黑色暗角。
@@ -614,8 +622,17 @@ fun FluidBackdrop(
     }
 }
 
-/** 流动背景素材：模糊纹理 + 封面平均色。 */
-data class FlowingArt(val texture: Bitmap, val averageColor: Int)
+/**
+ * 流动背景素材：模糊纹理 + 封面平均色 + 封面原始边长。
+ *
+ * [coverSidePx] 是中心裁方后的边长（像素），渲染时用来算 Salt 的
+ * `scale = side / coverHeight`（封面被放大到 side 高）。
+ */
+data class FlowingArt(
+    val texture: Bitmap,
+    val averageColor: Int,
+    val coverSidePx: Float,
+)
 
 private object FlowingArtwork {
 
@@ -627,14 +644,55 @@ private object FlowingArtwork {
      * 做反采样会把采样点拉出边界、coerceIn 后撕成大片三角形色块（用户截图
      * 「鬼样子」）。且 Salt 每帧由 ValueAnimator 角度重算顶点，不是静态扭一次。
      * 回归先止损：回到 v1.19.26 的规则模糊图，只保留平均色底与三层旋转。
+     *
+     * v1.19.33：**加饱和度提升**。反编译 Salt 的流光类 `c10` 发现它在
+     * drawBitmap 时用 `ColorMatrix.setSaturation(2.5)`（`c10.ֈ` 初值 2.5f）
+     * 处理封面 —— 这是 Salt 流光色彩浓烈、且**每首歌色相明显不同**的根本
+     * 原因。之前完全没做这一步，所以画面发灰、看着像"所有歌同色"。
+     * 探针 scripts/salt_sat_probe.py 量化：2.5x → 色相桶 9→12、饱和度均值
+     * 0.685→0.816，与 Salt 观感一致。
      */
     fun prepare(src: Bitmap): FlowingArt {
         val square = centerCropSquare(src)
         // 1) CPU 模糊（大色块）。半径 14 让画面足够柔，接近 Salt 的大模糊观感。
         val soft = BitmapBlur.blur(square, downSize = 160, radius = 14)
-        // 2) 封面平均色：旋转露边时作为底色，避免硬边
-        val avg = averageColor(soft)
-        return FlowingArt(soft, avg)
+        // 2) 饱和度 ×2.5（Salt 用 ColorMatrix.setSaturation(2.5)）
+        val vivid = boostSaturation(soft, 2.5f)
+        // 3) 封面平均色：旋转露边时作为底色，避免硬边
+        val avg = averageColor(vivid)
+        return FlowingArt(vivid, avg, square.width.toFloat())
+    }
+
+    /**
+     * 饱和度提升（等价 Android 的 ColorMatrix.setSaturation）。
+     *
+     * Android 的 ColorMatrix.setSaturation 是**保留亮度的线性拉伸**：
+     * `out = lum + (c - lum) * factor`，lum 为 RGB 的亮度感知加权。
+     * 这里用同一公式手写，避免依赖 Compose 的 ColorMatrix（minSdk 26 可用，
+     * 但 Compose 版不支持该 API）。
+     */
+    private fun boostSaturation(src: Bitmap, factor: Float): Bitmap {
+        if (factor <= 1.001f) return src
+        val w = src.width
+        val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        for (i in px.indices) {
+            val c = px[i]
+            val a = (c ushr 24) and 0xFF
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            // ColorMatrix.setSaturation 用的亮度权重
+            val lum = 0.213f * r + 0.715f * g + 0.072f * b
+            val nr = (lum + (r - lum) * factor).toInt().coerceIn(0, 255)
+            val ng = (lum + (g - lum) * factor).toInt().coerceIn(0, 255)
+            val nb = (lum + (b - lum) * factor).toInt().coerceIn(0, 255)
+            px[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+        val dst = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        dst.setPixels(px, 0, w, 0, 0, w, h)
+        return dst
     }
 
     /** Salt 在 setArtwork 里同样会采样封面求平均色。 */

@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.32-build110`。
+每个版本一个独立 Release，tag 形如 `v1.19.33-build111`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.32-build110-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.32-build110-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.33-build111-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.33-build111-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 110 / versionName 1.19.32
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 111 / versionName 1.19.33
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3225,3 +3225,61 @@ new PlayerTheme("🍉浅色流光（2021 💕 夏日留念）", 2131887081, rgb(
 3. 播放条时间、按钮、权限卡片在浅色主题下都看得清；
 4. 自定义歌词色后仍生效，能一键恢复主题自带；
 5. 桌面悬浮歌词颜色不受影响。
+
+
+## v1.19.33 build111：真正复刻 Salt 流光管线（色块流动 + 色彩浓烈）
+
+### 三个用户反馈，三个根因
+
+**① 歌词还是白色（浅色主题可读性极差）**
+自己的迁移 bug：v1.19.30 存的默认白 `0xFFFFFFFF` 被 v1.19.32 的迁移逻辑
+当成「用户自定义」保留。修：把旧默认白也识别为「没调过」。
+
+**② 浅色流光所有歌曲同色**
+- 漏了 **饱和度提升**：Salt 用 `ColorMatrix.setSaturation(2.5)`（`c10.ֈ`
+  初值 2.5f）。这是它色彩浓烈、每首歌色相不同的根本原因。
+- **蒙层浓度定标错**：Salt 的 `#95FFFFFF` 画在**离屏 buffer 上、模糊之前**，
+  最终并不那么白；照搬到屏幕会洗掉封面（探针：色相桶 12→4）。改按屏幕
+  等效浓度 0.30/0.12。
+
+**③ 总觉得没流动起来**
+结构错了。Salt 真实管线（反编译 `c10.onDraw` 实证）：
+
+```
+ࡨ = 20 (densityDpi<420) / 32 (>=420)
+bw = ceil(w/ࡨ+58), bh = ceil(h/ࡨ+58)     92×133（极小）
+side = round(max(bw,bh)*1.3)              173
+scale = side/coverHeight                  封面被放大好几倍
+三层：不透明，各自 postRotate(角度, side/2) + postTranslate(对齐)
+      再各自额外平移（buffer 倍数）：层2 (-0.95,-0.70)、层3 (-0.50,+0.70)
+整张 blur r=25 → BitmapShader 铺屏
+```
+
+buffer 极小 ⇒ 屏幕上看到封面的**放大局部** ⇒ 旋转时色块大幅位移。
+旧实现是「整张封面铺满全屏再旋转」⇒ 只是原地打转。
+
+### 为什么必须 CPU 合成
+
+Salt 是「三层合成完才模糊」，层间边界被彻底糊掉。纯 Compose 叠三层 Image
+做不到：平移会让图层移出屏幕露出硬边直角（探针 scripts/salt_layers_probe.py
+复现黑色三角）。本机软件 Canvas / drawBitmapMesh / RenderScript 全出纯黑，
+只能自己 CPU 逐像素合成。buffer 仅 1.2 万像素，每帧重算完全来得及。
+
+### 改动
+
+- 新增 `util/FlowingLightSynthesizer.kt`：纯 CPU 三层旋转合成（缓存源像素）。
+- 新增 `ui/components/FlowingLightFrames.kt`：逐帧循环（24fps，与 Salt 的
+  postInvalidateDelayed(42) 一致），角度自算、暂停冻结。
+- `AlbumBackdrop.kt`：改为 CPU 合成 buffer → 放大铺屏；补饱和度 ×2.5；
+  蒙层改用等效浓度。
+- `BitmapBlur.kt`：新增 `blurKeepAspect`（普通 blur 会把非正方形 buffer
+  拉成正方形，导致色块变形）。
+- `SettingsStore.kt`：修迁移 bug（旧默认白不再被当成自定义）。
+
+### 验证标准
+
+1. 背景色块在画面里**明显游移**（不是整块纹理原地转）；
+2. 颜色浓烈、有明显色相（不再是灰蒙蒙一片）；
+3. 浅色主题下歌词是**深灰字**压亮底，可读；
+4. 没有任何硬边/黑三角；
+5. 不同歌曲的背景色明显不同。

@@ -35,6 +35,27 @@ object BitmapBlur {
     }
 
     /**
+     * 保持宽高比的模糊。
+     *
+     * v1.19.33：流动背景的 buffer 是 bw×bh 的**非正方形**（1080×2400@32 →
+     * 92×133）。[blur] 会把图缩成正方形再模糊，对非正方形源会**拉伸变形**，
+     * 放大铺屏后色块形状失真。这里按长边缩放，保持原始宽高比。
+     *
+     * @param maxSize 长边目标像素
+     */
+    fun blurKeepAspect(src: Bitmap, maxSize: Int, radius: Int = 3): Bitmap {
+        if (src.width <= 0 || src.height <= 0) return src
+        val w = src.width
+        val h = src.height
+        val scale = maxSize.toFloat() / max(w, h)
+        val tw = (w * scale).toInt().coerceAtLeast(1)
+        val th = (h * scale).toInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(src, tw, th, true)
+        val horizontalPass = boxBlur(small, radius, horizontal = true)
+        return boxBlur(horizontalPass, radius, horizontal = false)
+    }
+
+    /**
      * 一趟可分离盒式模糊。
      *
      * @param horizontal true=按行（水平方向）模糊，false=按列（垂直方向）模糊

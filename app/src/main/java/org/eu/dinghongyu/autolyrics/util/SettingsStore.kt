@@ -467,10 +467,14 @@ object SettingsStore {
                 // 迁移链：v1.19.30 的单色 inAppTextColor → v1.19.31 的两套
                 // (inAppTextColorLight/Dark) → 现在回到单色。
                 // 取值 0 = 「用播放页主题自带的字色」（新默认）。
-                // 若用户从 v1.19.31 升上来且改过色，取「夜间那套」（当时生效的
-                // 那一套），避免丢掉他的自定义；没改过就交给主题自带。
+                //
+                // ⚠️ 旧版本的**默认白**也算「没调过」，必须识别出来丢掉 ——
+                // 否则升级后歌词色被钉死成白色，切浅色主题时白字压亮底，
+                // 什么都看不清（用户实图反馈）。v1.19.30 默认 0xFFFFFFFF，
+                // v1.19.31 两套默认 0xFFEBEEF1（夜间）/ 0xFF1E1715（白天）。
                 inAppTextColor = jo.optInt("inAppTextColor", 0).let { legacy ->
-                    if (legacy != 0) {
+                    val legacyIsDefault = legacy == 0 || legacy == 0xFFFFFFFF.toInt()
+                    if (!legacyIsDefault) {
                         legacy
                     } else {
                         val darkCustom = jo.optInt("inAppTextColorDark", 0)
