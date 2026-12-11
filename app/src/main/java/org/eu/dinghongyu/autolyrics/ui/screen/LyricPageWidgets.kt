@@ -284,7 +284,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
     }
 }
 
-private fun appLabel(pkg: String): String = when (pkg) {
+internal fun appLabel(pkg: String): String = when (pkg) {
 "com.spotify.music" -> "Spotify"
 "com.apple.android.music" -> "Apple Music"
 "com.google.android.apps.youtube.music" -> "YouTube Music"
