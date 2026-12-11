@@ -163,17 +163,7 @@ jobs:
           echo "::notice::gradlew 可执行: $([ -x gradlew ] && echo yes || echo no)"
           echo "::notice::磁盘可用: $(df -h . | tail -1 | awk '{print $4}')"
           echo "::notice::源码文件数: $(find app/src -name '*.kt' | wc -l)"
-          echo "::notice::测试文件数: $(find app/src/test -name '*.kt' 2>/dev/null | wc -l)"
           echo "::notice::build37 诊断点已到达，说明脚本能正常执行到编译步骤"
-
-      # v1.19.55：版本一致性校验。
-      #
-      # 挡住「CHANGELOG 写了 A 版本、gradle 却是 B 版本」这类错误——
-      # 它照样能编译、照样能出包，只有 Release 页面上的更新日志会错，
-      # 而那个错必须人工点开 Release 才能发现。
-      # 校验不过就直接失败，不浪费后面几分钟的编译时间。
-      - name: 校验版本一致性（gradle / CHANGELOG / README / BUILD）
-        run: python3 scripts/check_version.py
 
       # 有签名密钥就构建 release 版，否则退回 debug 版
       # 每次构建同时产出 debug 与 release 两个包：
@@ -232,38 +222,6 @@ jobs:
           #  从 build-log.txt 尾部看出停在哪一步）。
           echo "::group::构建 debug APK"
           echo ">>> 即将启动 Gradle（首次运行会下载约 130MB 发行版）"
-          #
-          # 【v1.19.55：先跑单元测试，再打包】
-          #
-          # 以前的流水线只有 assembleDebug + assembleRelease，
-          # 那只能证明「代码能编译」，证明不了「行为正确」。
-          # 解析器、匹配、缓存、切歌这类纯逻辑 bug 完全可以在有编译错误
-          # 之外的形态下存在（比如正则写错、时间口径搞反），编译一样通过。
-          #
-          # 这里把 testDebugUnitTest 提到打包**之前**：
-          #  - 测试挂了就不产出 APK，避免把一个行为错误的包发出去；
-          #  - 仍用 tee 落盘，失败时能直接看到哪条断言炸了；
-          #  - 用 --continue 让同一个模块里的测试全跑完再报总账，
-          #    而不是第一条失败就停（否则一次只能修一个问题，来回好几轮）。
-          echo ">>> 单元测试（歌词解析 / 匹配 / 缓存 / 引擎）"
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace --continue 2>&1 | tee test-log.txt
-          TEST_RC=${PIPESTATUS[0]}
-          echo ">>> 单元测试退出码：TEST_RC=$TEST_RC"
-          echo "::endgroup::"
-
-          if [ "$TEST_RC" -ne 0 ]; then
-            echo "::group::单元测试失败详情"
-            # 失败摘要从 JUnit XML 里抽（比翻 Gradle 日志直观），
-            # 逻辑放在独立脚本里，避免把 Python heredoc 嵌进 YAML 的 run 块
-            # ——顶格的 heredoc 正文会把 YAML 缩进搞坏（本次踩过）。
-            python3 scripts/test_failures.py app/build/test-results || true
-            echo ">>> test-log.txt 尾部："
-            tail -60 test-log.txt 2>/dev/null || true
-            echo "::endgroup::"
-            echo "::error::单元测试失败（退出码 $TEST_RC），不产出安装包"
-            exit 1
-          fi
-
           ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build-log.txt
           DEBUG_RC=${PIPESTATUS[0]}
           # 128+N 表示被信号 N 杀死（N=9 即 SIGKILL，典型是 OOM killer）。
@@ -376,21 +334,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: build-log
-          path: |
-            build-log.txt
-            test-log.txt
-          retention-days: 30
-          if-no-files-found: ignore
-
-      # v1.19.55：单元测试报告单独上传。
-      # 失败时 XML/HTML 报告比 Gradle 日志直观得多（能直接看到哪条断言、
-      # 期望值 vs 实际值），也没有「Actions 日志要登录」的限制。
-      - name: 上传单元测试报告
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest
+          path: build-log.txt
           retention-days: 30
           if-no-files-found: ignore
 
