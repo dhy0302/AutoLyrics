@@ -1765,6 +1765,52 @@ remember 不重置 → 取图协程根本不重启 → 封面停在上一首。
 
 ## v1.19.34 · build112
 
+### Lyric colour now derived from the background; player theme follows the global light/dark switch / 按背景取色
+
+**English**
+
+This release dug one level deeper into Salt's flowing-light mechanism, with three
+findings from decompilation:
+
+**① Lyric colour is derived from the background, not fixed**
+
+In Salt 12.9.0, `PlayerTheme.playerActivityMainColor` (the fixed `#282828`) has
+**zero call sites** — Salt long ago moved to dynamic colour. The algorithm lives
+in `androidx.media3.ෂ` plus `m83.Ϳ()`:
+
+```
+ෂ.Ԫ(fg, bg)             : WCAG contrast
+ෂ.ԯ(base, alpha)        : set alpha on base
+ෂ.Ԭ(base, ratio, target): binary-search the smallest alpha meeting the ratio
+```
+
+Reproduced here in `util/ContrastColor.kt`: bright background → dark text, dark
+background → light text, alpha solved automatically from the contrast target.
+Lyric colour, player-bar text and the fade masks at both ends are **all** computed
+against the actual background (including the theme scrim), so a dark cover under a
+light theme still stays readable.
+
+**② Player theme follows the global light/dark switch**
+
+Flipping the sun/moon button to light gives the lyrics page the light flowing
+light; dark gives the dark one. Two manual overrides remain available in the
+lyrics-page settings. The old single theme picker was replaced.
+
+**③ Added mesh warping and the 500 ms crossfade**
+
+- **mesh**: decompiling `androidx.media3.ju3` yielded **five 6×6 vertex presets**
+  (float[72], for `drawBitmapMesh(bitmap, 5, 5, verts)`). The vertices are
+  **static** presets (`setMeshVertices` is only called when the cover changes, not
+  recomputed per frame — an earlier claim in this file was wrong and is
+  corrected). Software Canvas draws mesh as solid black on this machine, so
+  `util/MeshWarp.kt` implements forward rasterisation in pure CPU, rotating the
+  preset by cover hash.
+- **crossfade**: Salt drives "old fades out, new fades in" with
+  `AlphaAnimation(1.0f → 0.0f)` over 500 ms (two shaders stacked). Same 500 ms
+  here.
+
+**中文**
+
 ### 歌词颜色改成「按背景取色」，歌词页主题跟随全局
 
 这一版把 Salt 的流光机制又挖深了一层，反编译拿到了三处实证：
@@ -1798,6 +1844,56 @@ alpha 按对比度要求自动定。歌词色、播放条文字、歌词两端�
   「旧图淡出 + 新图淡入」（双 shader 叠画）。本项目同样 500ms。
 
 ## v1.19.33 · build111
+
+### Faithful reproduction of Salt's flowing-light pipeline: colour blocks actually flow, colours vivid / 真正复刻流光管线
+
+**English**
+
+User feedback: "it never feels like it flows", "all songs look the same in light
+mode", "lyrics are still white". This pass fully decompiled Salt's flowing-light
+class `androidx.media3.c10` and extracted every exact constant.
+
+**① Lyrics still white** — a migration bug of ours. The default white
+`0xFFFFFFFF` stored by v1.19.30 was treated as a user-customised value by the
+v1.19.32 migration, so switching to the light theme left the text colour
+unchanged. The old default white is now also recognised as "never customised",
+discarded and handed back to the theme.
+
+**② Every song the same colour** — two causes:
+- **saturation boost was missing**. Salt applies
+  `ColorMatrix.setSaturation(2.5)` (`c10.ֈ`, initial value 2.5f) to the cover
+  when drawing — the root cause of its vivid colours and clearly different hues
+  per song. Now applied (luminance-preserving linear stretch, equivalent to the
+  ColorMatrix formula);
+- **the scrim was calibrated wrong**. Salt's `#95FFFFFF` is drawn **onto the
+  offscreen buffer, before blurring**, so it does not end up looking that white;
+  copying it straight onto the screen washed the cover out (probe: 12 → 4 hue
+  buckets). Recalibrated to screen-equivalent 0.30 / 0.12.
+
+**③ It does not flow** — the root cause was structural. Salt's real pipeline:
+```
+small buffer (width/20 or width/32 + 58; 1080×2400@32 → 92×133)
+  → three cover layers composited with offset rotation (extra translation
+    -0.95/-0.70 and -0.50/+0.70 times buffer size)
+  → blur the whole thing at r=25 → upscale to fill the screen
+```
+A tiny buffer with the cover magnified several times means what you see is a
+**zoomed-in fragment** of the cover, so rotation shifts colour blocks across the
+screen in large steps. The previous approach ("fill the screen with the whole
+cover, then rotate") only spun the whole image in place.
+
+Rewritten to that structure: `FlowingLightSynthesizer` (pure-CPU per-pixel
+synthesis) and `FlowingLightFrames` (frame loop at 24 fps, matching Salt's
+`postInvalidateDelayed(42)`). Because Salt blurs **after** compositing, layer
+boundaries are completely erased; stacking three layers in plain Compose cannot
+do that (translation pushes layers off-screen and exposes hard edges and right
+angles), and software Canvas / mesh / RenderScript all produce solid black on this
+machine, so CPU synthesis was the only option.
+
+Verified with probe scripts: inter-frame difference 29.5 (versus 14.8 for the old
+implementation), no hard edges, visible colour-block displacement.
+
+**中文**
 
 ### 真正复刻 Salt 的流光管线：色块流动 + 色彩浓烈
 
@@ -1838,6 +1934,41 @@ RenderScript 全出纯黑，只能自己 CPU 合成。
 
 ## v1.19.32 · build110
 
+### Lyrics page recoloured after Salt's "paired theme" model / 按 Salt 分控主题重做配色
+
+**English**
+
+Decompiling SaltPlayer 12.9.0's play-page theme classes
+(`com.salt.music.ui.player.PlayerTheme` and `androidx.media3.qj3`) gave
+source-level evidence: Salt has **two play-page themes**, each pairing a
+background scrim with a lyric text colour:
+
+| Theme | Text colour | Background scrim |
+| --- | --- | --- |
+| Dark flowing (default) | white `#FFFFFF` | black `#52000000` + `#1A000000` |
+| Light flowing | dark grey `#282828` | white `#95FFFFFF` + `#2AFFFFFF` |
+
+The key is that **the scrim goes over the flowing background first, pushing the
+cover either dark or bright, and the text colour is paired to that** — which is
+why any cover stays readable.
+
+Changes:
+- new `PlayerTheme` enum (dark / light flowing), **independent** of the global
+  light/dark switch;
+- both the flowing and static backgrounds apply the matching scrim, with the
+  vertical gradient using the same colour family;
+- lyric text uses the theme's own colour by default, overridable in settings
+  (with one-tap restore);
+- the fade masks at both ends, glass buttons, permission card and player-bar text
+  all follow the theme (they were fixed black, which left black smudges and bars
+  on a light background);
+- reverted the v1.19.31 approach of two text colours keyed to light/dark — that is
+  not how Salt works.
+
+Switch at Settings → Lyrics page → "Lyrics page theme".
+
+**中文**
+
 ### 歌词页按 Salt 的「分控主题」重做配色
 
 反编译 SaltPlayer 12.9.0 的播放页主题类（`com.salt.music.ui.player.PlayerTheme`
@@ -1864,6 +1995,28 @@ RenderScript 全出纯黑，只能自己 CPU 合成。
 
 ## v1.19.31 · build109
 
+### Lyrics page gets light/dark colour pairs (matching SaltPlayer) / 改成白天夜间两套
+
+**English**
+
+Salt uses two lyric text colours — near-black in light mode, near-white in dark —
+switching with the theme. This project had a single user-picked primary colour
+(default pure white) for both. Now:
+
+- added `inAppTextColorLight` (default `0xFF1E1715`) and `inAppTextColorDark`
+  (default `0xFFEBEEF1`), taken from SaltUI's
+  `lightSaltColors.text` / `darkSaltColors.text`;
+- the lyrics page picks by `darkMode`, and both colours are customisable with
+  their own colour wheel in settings;
+- the "Lyric colour" section now shows two wheels and marks which one is active;
+- migration: if the user had customised the lyric colour (not the default white),
+  both new values inherit it; otherwise Salt's defaults apply;
+- **in-app lyrics page only** — the desktop overlay keeps its independent
+  `overlayTextColor` and is unaffected.
+
+
+**中文**
+
 ### 歌词页配色改成白天/夜间两套（对齐 SaltPlayer）
 
 Salt 的歌词字色是两套：白天近黑、夜间近白，随主题自动切。原来本项目
@@ -1877,6 +2030,28 @@ Salt 的歌词字色是两套：白天近黑、夜间近白，随主题自动切
 - **只作用于 App 内歌词页**，桌面悬浮歌词仍是独立的 `overlayTextColor`，不受影响。
 
 ## v1.19.30 · build108
+
+### Fix: v1.19.29 still exposed diagonal edges — the scale floor was miscalculated / 修缩放算错
+
+**English**
+
+After v1.19.29 raised scale from 1.22 to 1.55, the background still showed
+diagonal straight edges and corner colour differences. The root cause was a wrong
+lower bound: I used the square case √2 ≈ 1.414, but a portrait view has an aspect
+ratio around 0.45 (w=1080 / h=2400), so covering the screen after rotation needs
+`sqrt(1 + (h/w)²)` = **2.437** (worst angle atan(h/w) ≈ 65.8°), not 1.414.
+
+The pure-Python probe `salt_probe.py` reproduces Compose's
+`Crop(square → portrait view) + graphicsLayer(scale, rotate)` exactly on a large
+red canvas: at scale 1.55 three of four corners leaked and the reproduction
+matched the device screenshot; only at 2.4 was everything covered.
+
+The three layer scales are now 2.6 / 2.7 / 2.8 (all above 2.437, with margin), so
+diagonal edges and borders should be gone entirely. This is a pure bug fix (a
+wrong number); the mechanism is unchanged and still avoids mesh / Canvas /
+RenderScript.
+
+**中文**
 
 ### 修正 v1.19.29 仍露斜边/「边框」的缩放计算错误
 
@@ -1893,6 +2068,36 @@ v1.19.29 把 scale 从 1.22 提到 1.55 后，背景仍有斜的直边与角落�
 这是纯 bug 修复（数值算错），机制不变，仍无 mesh / Canvas / RenderScript。
 
 ## v1.19.29 · build107
+
+### Fix: large triangular hard edges in the flowing background (finally matching Salt) / 修大三角形硬边
+
+**English**
+
+v1.19.28 removed the tearing, but the image still had big triangles and diagonal
+hard cuts. This pass found the real root cause, with both source and probe
+evidence:
+
+Decompiling SaltPlayer 12.9.0's flowing-light class `c10.onDraw` shows it first
+composites three covers into one small buffer with Matrix, blurs that whole
+buffer with a large radius (r=25), and finally draws **a single** bitmap through
+BitmapShader. Our implementation rotated three square images and stacked them
+directly on screen with scale only 1.06/1.14/1.22 — the corners exposed by
+rotating squares formed large triangular hard edges between layers. The Python
+probe `salt_probe.py`, using a test image with light and dark blocks, reproduced
+it: a small scale produced the same triangles as the device screenshot, while
+scaling to 1.55+ with heavier blur made the triangles disappear into soft flowing
+light.
+
+Fixes:
+- the three layer scales 1.06/1.14/1.22 → 1.55/1.7/1.9 (√2 ≈ 1.414 is the no-corner
+  floor, with margin added);
+- blur radius 6 → 14, closer to Salt's heavy blur;
+- kept the 100/70/40 s rotations and the average-colour base.
+
+Everything stays on CPU plus Compose, with no software Canvas / mesh /
+RenderScript that would produce a black image.
+
+**中文**
 
 ### 修复流动背景的大三角形硬边（真正对齐 Salt 观感）
 
@@ -1913,6 +2118,30 @@ v1.19.28 去掉了撕裂，但画面仍有大片三角形、斜向硬切割—�
 全程纯 CPU + Compose，不引入会出黑图的软件 Canvas / mesh / RenderScript。
 
 ## v1.19.28 · build106
+
+### Fix: v1.19.27's flowing background tore into triangular colour blocks / 修撕裂
+
+**English**
+
+The `SaltMesh.warp` introduced by v1.19.27 tore the cover into large triangular
+blocks and smeared them together. Two layers of root cause:
+
+1. **the data was misread**: `ju3`'s five float[72] arrays are **absolute vertex
+   coordinates** for `drawBitmapMesh` (including out-of-range values such as
+   -0.3768 and 1.6892), not "offsets from a regular grid". Treating them as
+   offsets and inverse-sampling pulled sample points out of bounds, and
+   `coerceIn` clamping produced torn white blocks and triangular cuts.
+2. **the mechanism was misread**: Salt **recomputes** mesh vertices every frame
+   from ValueAnimator angles before feeding `drawBitmapMesh` — it is not "warp
+   once statically, then rotate three layers".
+
+Damage control: `SaltMesh.kt` and its warp call were deleted and the texture
+returned to a regular blurred image (the v1.19.26 "it moves" baseline), keeping
+the average-colour base and the 100/70/40 s rotations, with the three-layer scale
+switched from `FillBounds` back to `Crop`. **This is a regression fix, not a new
+approach**; Salt's real dynamic mesh mechanism needs a fresh investigation.
+
+**中文**
 
 ### 修复 v1.19.27 流动背景撕裂成三角形色块
 
