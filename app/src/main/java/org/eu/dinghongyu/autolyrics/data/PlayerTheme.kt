@@ -1,4 +1,3 @@
-import org.eu.dinghongyu.autolyrics.i18n.tr
 /*
  * AutoLyrics — 安卓自动歌词
  * Copyright (C) 2026 丁宏宇
@@ -8,6 +7,8 @@ import org.eu.dinghongyu.autolyrics.i18n.tr
  */
 
 package org.eu.dinghongyu.autolyrics.data
+
+import org.eu.dinghongyu.autolyrics.i18n.tr
 
 /**
  * 歌词页（播放页）主题。
