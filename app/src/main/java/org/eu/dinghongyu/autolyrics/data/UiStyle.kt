@@ -23,6 +23,9 @@ package org.eu.dinghongyu.autolyrics.data
  *  - [GLASS] NEORUAA/Glasmio：iOS 27 液态玻璃的 Compose 复刻——
  *            玻璃材质卡片 + iOS 弹簧动效。需要 Android 12（API 31+），
  *            低版本设备上此选项不可选。
+ *  - [MIUIX] compose-miuix-ui/miuix：MIUI/HyperOS 的 Compose 复刻——
+ *            MIUI 大圆角卡片、带触感反馈的开关、弹性按压。
+ *            无系统版本门槛，全设备可选。
  *
  * 持久化用 [id] 字符串而非 ordinal：将来重排枚举或插入中间项，
  * 老配置的字符串照样能读回来（与 SettingsStore 处理 overlayLineMode 的做法一致）。
@@ -35,6 +38,7 @@ enum class UiStyle(
     SALT("salt", "Salt 经典", "默认样式，克制、无花哨动效"),
     EMIL("emil", "Emil 动效", "按压缩放、进出不对称转场、列表错峰入场"),
     GLASS("glass", "Glasmio 玻璃", "液态玻璃材质 + iOS 弹簧动效（需 Android 12+）"),
+    MIUIX("miuix", "Miuix 风格", "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈"),
     ;
 
     companion object {

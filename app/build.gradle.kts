@@ -17,8 +17,8 @@ android {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 126
-        versionName = "1.19.48"
+        versionCode = 127
+        versionName = "1.19.49"
     }
 
     compileOptions {
@@ -174,6 +174,13 @@ android {
     // 版本组合要求：compileSdk 37.1 / Kotlin 2.4 / Compose 1.12（v1.19.47 已就位）。
     // minSdk 31 由 manifest 的 tools:overrideLibrary 豁免 + 运行时守卫（见 Manifest 注释）。
     implementation("io.github.neoruaa.glasmio:glasmio-scaffold:0.1.6")
+
+    // v1.19.49：Miuix —— MIUI/HyperOS 的 Compose 复刻（compose-miuix-ui/miuix）。
+    // MIUIX 界面风格用它的 Card / Switch / MiuixTheme。
+    // 版本 0.9.3 与 Glasmio 传递依赖完全一致（Glasmio-scaffold 自己就拖它），
+    // 不引入第二份 miuix；此声明只是把 runtime 依赖提升为可直引。
+    // 注意坐标后缀是 -android（KMP 库），miuix 的 minSdk 无门槛，全设备可选。
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
 
     // 从专辑图提取主色，用于歌词高亮与背景基调
     implementation("androidx.palette:palette-ktx:1.0.0")

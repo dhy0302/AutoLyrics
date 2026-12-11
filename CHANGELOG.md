@@ -11,6 +11,27 @@
 
 ---
 
+## v1.19.49 · build127
+
+### 第四套界面风格：Miuix（MIUI/HyperOS 观感，用户指定）
+
+「界面风格」卡片从三选一扩为**四选一**，新增
+**Miuix 风格**——[compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)
+（MIUI/HyperOS 的 Compose 复刻）：MIUI 大圆角卡片、带拖动手势与触感反馈的
+MIUI 开关、弹性按压反馈、页面转场为弹簧推入。
+
+- 版本 0.9.3 与 Glasmio 的传递依赖完全一致（Glasmio 内部就用它），
+  不引入第二份 miuix，只把 runtime 依赖提升为可直引；
+- miuix 无 minSdk 门槛，**全部设备可选**（不像 Glasmio 要 Android 12+）；
+- MiuixTheme 独立于 MaterialTheme，壳内文字颜色仍跟随项目的白天/夜间主题，
+  卡片与开关用 MIUI 官方配色。
+
+四种风格小结：**Salt 经典**（默认）/ **Emil 动效**（外观不变只换动）/
+**Glasmio 玻璃**（Android 12+）/ **Miuix 风格**（全设备）。
+范围约定不变：只作用于 App 内界面，歌词页与桌面悬浮窗不受影响。
+
+---
+
 ## v1.19.48 · build126
 
 ### 三套界面风格：Salt 经典 / Emil 动效 / Glasmio 玻璃（用户指定）

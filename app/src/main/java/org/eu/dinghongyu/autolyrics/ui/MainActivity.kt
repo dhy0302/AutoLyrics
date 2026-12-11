@@ -36,6 +36,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 import org.eu.dinghongyu.autolyrics.data.UiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
@@ -418,7 +421,9 @@ private fun MainScaffold(
                             fadeOut(tokens.emilTween(tokens.PAGE_EXIT_MS))
                         )
 
-                    UiStyle.GLASS -> (
+                    // GLASS 与 MIUIX 同用 iOS 弹簧推入（视差 + 弹性）——
+                    // MIUI 的动效语言同样是弹簧，观感差异来自组件本身。
+                    UiStyle.GLASS, UiStyle.MIUIX -> (
                         slideInHorizontally(
                             tokens.glassSpringOffset()
                         ) { it / 4 } +
@@ -484,22 +489,35 @@ private fun SettingsShell(
     content: @Composable (Modifier) -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.GLASS) {
-        val settings by SettingsStore.settings.collectAsState()
-        GlasmioTheme(isDark = settings.darkMode) {
-            GlasmioBackdropHost(
-                sampledColor = GlasmioTheme.colors.groupedBackground,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                ShellBody(title = title, onBack = onBack, content = content, glass = true)
+    when (style) {
+        UiStyle.GLASS -> {
+            val settings by SettingsStore.settings.collectAsState()
+            GlasmioTheme(isDark = settings.darkMode) {
+                GlasmioBackdropHost(
+                    sampledColor = GlasmioTheme.colors.groupedBackground,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ShellBody(title = title, onBack = onBack, content = content, glass = true)
+                }
             }
         }
-    } else {
-        ShellBody(title = title, onBack = onBack, content = content, glass = false)
+
+        // v1.19.49：MIUIX 用 MiuixTheme 提供卡片/开关的 MIUI 配色；
+        // MiuixTheme 不包 MaterialTheme，壳内 M3 文本颜色保持项目配色不变。
+        UiStyle.MIUIX -> {
+            val settings by SettingsStore.settings.collectAsState()
+            MiuixTheme(
+                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+            ) {
+                ShellBody(title = title, onBack = onBack, content = content, glass = false)
+            }
+        }
+
+        else -> ShellBody(title = title, onBack = onBack, content = content, glass = false)
     }
 }
 
-/** 壳的骨架。GLASS 下背景交给 BackdropHost 的采样色，不再自己画底。 */
+/** 壳的骨架。GLASS 下背景交给 BackdropHost 的采样色；MIUIX 下用 miuix background。 */
 @Composable
 private fun ShellBody(
     title: String?,
@@ -507,10 +525,15 @@ private fun ShellBody(
     glass: Boolean,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val baseModifier = if (glass) {
-        Modifier.fillMaxSize().statusBarsPadding()
-    } else {
-        Modifier
+    val baseModifier = when {
+        glass -> Modifier.fillMaxSize().statusBarsPadding()
+
+        LocalUiStyle.current == UiStyle.MIUIX -> Modifier
+            .fillMaxSize()
+            .background(MiuixTheme.colorScheme.background)
+            .statusBarsPadding()
+
+        else -> Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
             // 顶部一段极淡的竖向渐变，暗示"从下面升起来"，纯装饰
@@ -532,20 +555,33 @@ private fun ShellBody(
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.GLASS) {
-        val settings by SettingsStore.settings.collectAsState()
-        GlasmioTheme(isDark = settings.darkMode) {
-            GlasmioBackdropHost(
-                sampledColor = GlasmioTheme.colors.groupedBackground,
-                modifier = Modifier.fillMaxSize(),
+    when (style) {
+        UiStyle.GLASS -> {
+            val settings by SettingsStore.settings.collectAsState()
+            GlasmioTheme(isDark = settings.darkMode) {
+                GlasmioBackdropHost(
+                    sampledColor = GlasmioTheme.colors.groupedBackground,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ShellBody(title = "歌词源", onBack = onBack, glass = true) { pad ->
+                        DebugScreen(pad)
+                    }
+                }
+            }
+        }
+
+        UiStyle.MIUIX -> {
+            val settings by SettingsStore.settings.collectAsState()
+            MiuixTheme(
+                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
             ) {
-                ShellBody(title = "歌词源", onBack = onBack, glass = true) { pad ->
+                ShellBody(title = "歌词源", onBack = onBack, glass = false) { pad ->
                     DebugScreen(pad)
                 }
             }
         }
-    } else {
-        Column(
+
+        else -> Column(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))

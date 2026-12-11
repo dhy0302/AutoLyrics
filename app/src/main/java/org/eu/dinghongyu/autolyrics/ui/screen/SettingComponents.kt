@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.ui.GlasmioSwitch
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import org.eu.dinghongyu.autolyrics.data.UiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.pressScale
@@ -88,15 +90,23 @@ fun SettingCard(
     content: @Composable () -> Unit,
 ) {
     val style = LocalUiStyle.current
-    if (style == UiStyle.GLASS) {
-        GlassSurface(
+    when (style) {
+        UiStyle.GLASS -> GlassSurface(
             modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopStart,
         ) {
             Column(Modifier.fillMaxWidth()) { content() }
         }
-    } else {
-        Column(
+
+        // v1.19.49：MIUIX 用 miuix Card（MIUI 大圆角 + 官方配色）。
+        // insideMargin 归零：行组件自带 16dp 横向 padding，
+        // 叠加 Card 默认内边距会挤出一圈双倍留白。
+        UiStyle.MIUIX -> Card(
+            modifier = modifier.fillMaxWidth(),
+            insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        ) { content() }
+
+        else -> Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
@@ -161,15 +171,21 @@ fun SwitchRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        // v1.19.48：GLASS 用 GlasmioSwitch（iOS 原生开关观感 + 控件透镜渲染），
+        // v1.19.48：GLASS 用 GlasmioSwitch（iOS 原生开关观感 + 控件透镜渲染）。
+        // v1.19.49：MIUIX 用 miuix Switch（MIUI 开关观感 + 拖动手势 + 触感反馈）。
         // 其余风格保持 M3 Switch。
-        if (style == UiStyle.GLASS) {
-            GlasmioSwitch(
+        when (style) {
+            UiStyle.GLASS -> GlasmioSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
             )
-        } else {
-            Switch(
+
+            UiStyle.MIUIX -> MiuixSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+            )
+
+            else -> Switch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = ivorySwitchColors(),
