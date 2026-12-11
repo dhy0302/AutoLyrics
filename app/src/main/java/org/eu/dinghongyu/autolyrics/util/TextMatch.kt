@@ -50,8 +50,19 @@ object TextMatch {
         // 去掉括号内的补充说明：(Live版) 【现场】 [feat. xxx] (From "xxx")
         t = t.replace(BRACKETED, " ")
         t = t.replace("（", " ").replace("）", " ")
-        t = t.replace("feat.", " ").replace("featuring", " ")
+        // ⚠️ 顺序有讲究（v1.19.55 由单元测试发现）：
+        //
+        // 原实现先用 `replace("feat.", " ")` 把 feat 标记替换成空格，
+        // 然后才跑 SUFFIX。问题在于 SUFFIX 里的 `feat\.?.*` 要靠**匹配到
+        // feat 本身**才能把后面那一整段歌手名一起吃掉；先replace 掉之后
+        // 就只剩「 somebody」这种裸文本，SUFFIX 无从下手 ——
+        // 结果是 "Shape of You feat. Somebody" 归一化成 "shape of you somebody"，
+        // 与 "Shape of You" 不相等，跨源匹配直接漏掉这首歌。
+        //
+        // 正确做法：SUFFIX 先行（它内部已有 feat 分支），replace 只作为
+        // 「SUFFIX 没覆盖到」时的兜底，且必须在 SUFFIX 之后。
         if (!isArtist) t = t.replace(SUFFIX, " ")
+        t = t.replace("feat.", " ").replace("featuring", " ")
         t = foldToHalfWidth(t)
         return PUNCT.replace(t, " ").trim()
     }

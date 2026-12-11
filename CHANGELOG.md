@@ -11,6 +11,47 @@
 
 ---
 
+## v1.19.55 · build133
+
+### 建立自动化回归测试，并接进 CI（此前 CI 只证明「能编译」）
+
+此前工作流只跑 `assembleDebug` / `assembleRelease`——它能证明代码能编译，
+**不能证明行为正确**。正则写错、时间口径搞反、偏移符号反了，编译一样通过，
+只有真机上手听才会发现。本次补上：
+
+- **CI 增加 `testDebugUnitTest`，且排在打包之前**：测试挂了就不产出 APK，
+  避免把行为错误的包发出去；用 `--continue` 让所有用例跑完再报总账。
+- 失败时从 JUnit XML 抽断言摘要打成 `::error::` 注解（不用翻 Gradle 日志），
+  测试报告 HTML 单独上传为 artifact。
+- 新增测试（约 60 条用例）：
+  - **LRC 解析**：三种毫秒写法、一行多时间戳、offset、乱序排序、
+    译文就近合并（±300ms 容差）、空行语义、增强标签剥离、
+    空串/null/垃圾/截断标签等异常输入；
+  - **逐字解析**（KRC / YRC / QRC）：行时间与词时间换算、**英文空格段保留**、
+    YRC 的游标累加时长、QRC「文字在前」格式与 XML 解包、跨格式排序一致；
+  - **进度同步**：`position - globalOffset - lyricOffset` 公式、正负偏移方向、
+    双向叠加、边界归属（恰好等于行时间命该行）、单调性、越界安全；
+  - **标题匹配**：remaster / live / official audio / cover / feat 归一化、
+    全角折叠、相似度对称性与值域、包含关系下限。
+
+### 修复：`feat.` 被提前替换导致归一化失效（测试发现的真实 bug）
+
+`TextMatch.normalize` 先执行 `replace("feat.", " ")` 再跑 SUFFIX 正则，
+而 SUFFIX 里的 `feat\.?.*` 需要匹配到 feat 本身才能把后面的歌手名一并吃掉。
+顺序反了之后 `"Shape of You feat. Somebody"` 归一化成 `"shape of you somebody"`，
+与 `"Shape of You"` 不相等 —— **跨源匹配直接漏掉这首歌**，
+表现为「明明有歌词却搜不到」。已把 SUFFIX 提前、replace 降为兜底。
+
+### 新增：版本一致性自动校验
+
+新增 `scripts/check_version.py`，在 CI 里作为**打包前置**步骤：
+校验 `build.gradle.kts` 的 versionName/versionCode 与
+`CHANGELOG.md` 顶部段落标题、`README.md` / `BUILD.md` 里的版本串、
+产物命名模板是否完全一致；CHANGELOG 段落过短（只有标题）也会拦截。
+此前这类不一致只能人工发现，而人工在半夜改第三轮文档时必漏。
+
+---
+
 ## v1.19.54 · build132
 
 ### 新增：全英文界面 + 语言选择
