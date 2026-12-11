@@ -119,12 +119,15 @@ object AlbumTextColor {
                 break
             }
         }
-        if (bestL == null) return null
-        // 二分细化：在 [bestL, 目标方向端点] 之间找最小的达标明度
+        // ⚠️ 必须先收窄成非空 val：bestL 是 var，Kotlin 的智能类型推断
+        // 不会因为 `== null` 检查就把它当非空用（`hi - lo` 会报
+        // 「Operator call is prohibited on a nullable receiver」）。
+        val found = bestL ?: return null
+        // 二分细化：在 [found, 目标方向端点] 之间找最小的达标明度
         // （更贴近 swatch 原色 = 更保留封面色调）。
-        var lo = bestL
+        var lo = found
         var hi = if (preferDark) 0f else 1f
-        var result = bestL
+        var result = found
         var iter = 0
         while (iter < 12 && abs(hi - lo) > 0.002f) {
             val mid = (lo + hi) / 2f
