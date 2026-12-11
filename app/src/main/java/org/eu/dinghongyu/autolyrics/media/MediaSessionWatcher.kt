@@ -132,6 +132,18 @@ object MediaSessionWatcher {
      */
     private val lock = Any()
 
+    /**
+     * v1.19.38：缓存里没有封面时，重解析元数据的最小间隔（毫秒）。
+     *
+     * 播放器切歌普遍分几步发 metadata，封面往往最后才到。
+     * 没有这个重试，缓存会一直钉着「无封面」的结果 —— 用户实测
+     * 「切到后台再进来才能拿到封面」（那会 `metaCache.clear()`）。
+     *
+     * 1.5 秒是权衡：足够快（用户察觉不到延迟），
+     * 又不会每 tick（10 次/秒）都去反序列化 4MB 位图。
+     */
+    private const val ARTWORK_RETRY_INTERVAL_MS = 1_500L
+
     private val controllers = LinkedHashMap<String, MediaController>()
     private val callbacks = HashMap<String, MediaController.Callback>()
 
@@ -222,6 +234,18 @@ object MediaSessionWatcher {
     private class MetaCacheEntry(
         val fingerprint: String,
         val info: MetaInfo,
+        /**
+         * v1.19.38：这份元数据是**什么时候**解析出来的（`SystemClock.elapsedRealtime`）。
+         *
+         * 用途见 [toSnapshot] 里的「无封面重试」逻辑：播放器分两步发
+         * metadata（先文本、后封面），第二步如果还没带封面，就需要在
+         * 一段时间内**反复重解析**，直到封面真的到。
+         *
+         * 没有它的话，缓存会一直钉着那份「无封面」的结果 —— 用户实测
+         * 「切到后台再进来才能拿到封面」，正是因为 `start()` 里的
+         * `metaCache.clear()` 强制重解析了一次。
+         */
+        val parsedAt: Long = SystemClock.elapsedRealtime(),
     )
 
     /**
@@ -233,6 +257,25 @@ object MediaSessionWatcher {
      */
     fun trimMetaCache() {
         synchronized(lock) { metaCache.clear() }
+    }
+
+    /**
+     * v1.19.38：让**无封面**的元数据缓存条目失效。
+     *
+     * 场景：切歌后播放器迟迟不补封面，UI 侧等了很久还没拿到，
+     * 就调这个方法主动让它重解析一次（相当于 [trimMetaCache] 的定向版本，
+     * 不会误伤其它会话的文本缓存）。
+     *
+     * 只清「albumArt == null」的条目 —— 有封面的缓存没必要重解析，
+     * 那是 4MB 位图反序列化，很贵。
+     */
+    fun invalidateArtworkCache() {
+        synchronized(lock) {
+            val it = metaCache.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value.info.albumArt == null) it.remove()
+            }
+        }
     }
 
     fun start(context: Context) {
@@ -663,9 +706,29 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
         // 例外只收窄到「缓存无封面」这一种情况，命中率基本不受影响；
         // 若改成把 hasArtKey 拼进指纹，播放器补封面那一刻指纹会变，
         // 「同一首歌封面 URI 换了」也会跟着触发重解析，得不偿失。
+        //
+        // v1.19.38：再加一条 —— **缓存里没有封面，且距上次解析已超过
+        // [ARTWORK_RETRY_INTERVAL_MS]** 时也要重解析。
+        //
+        // 为什么需要：`hasArtKey` 例外只在「当前 metadata 带着封面键」时
+        // 生效。但播放器切歌时可能是**三步**：
+        //   ① 发歌名/歌手（无封面）
+        //   ② 补发一次（仍无封面，或封面键在但 getBitmap 拿不到）
+        //   ③ 封面真正就绪
+        //
+        // 第 ② 步之后缓存就钉死了「无封面」的结果，没有第 ③ 步的机会 ——
+        // 于是封面一直空白，直到用户切后台（`start()` 里 `metaCache.clear()`）。
+        //
+        // 加了时间节流后：缓存无封面时，最多每 1.5 秒重解析一次，
+        // 封面一到就自动补上。代价可控（1.5 秒才一次 getBitmap，
+        // 不是每 tick 都做 —— 那会每次反序列化 4MB 位图）。
+        val artworkStale = cached != null &&
+            cached.info.albumArt == null &&
+            SystemClock.elapsedRealtime() - cached.parsedAt >= ARTWORK_RETRY_INTERVAL_MS
         val reusable = cached != null &&
             cached.fingerprint == fingerprint &&
-            !(cached.info.albumArt == null && hasArtKey)
+            !(cached.info.albumArt == null && hasArtKey) &&
+            !artworkStale
         if (reusable) {
             info = cached.info
         } else {

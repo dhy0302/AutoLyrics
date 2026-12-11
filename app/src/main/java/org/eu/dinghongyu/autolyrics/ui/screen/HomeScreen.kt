@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,7 +100,9 @@ import org.eu.dinghongyu.autolyrics.ui.components.PlayerBar
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumAccent
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumColors
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumCover
+import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumPalette
 import org.eu.dinghongyu.autolyrics.util.Permissions
+import org.eu.dinghongyu.autolyrics.util.AlbumTextColor
 import org.eu.dinghongyu.autolyrics.util.ContrastColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.delay
@@ -218,6 +221,9 @@ fun HomeScreen(
     val cover = rememberAlbumCover(trackCover, currentTrack?.key())
     val accent = rememberAlbumAccent(cover, MaterialTheme.colorScheme.primary)
     val albumColors = rememberAlbumColors(cover, MaterialTheme.colorScheme.primary)
+    // v1.19.38：封面主色（Palette swatch）—— 歌词字色按它推导，
+    // 这样不同专辑的歌词颜色不同（对齐 SaltPlayer）。
+    val albumPalette = rememberAlbumPalette(cover, MaterialTheme.colorScheme.primary)
 
     // 点击歌词行要反算回播放器的时间轴：加上全局偏移与歌词自带偏移
     val timeOffset = settings.globalOffsetMs + (state.lyric?.offsetMs ?: 0L)
@@ -239,13 +245,52 @@ fun HomeScreen(
     // 注意：悬浮窗歌词色是独立的 overlayTextColor，不受这里影响。
     // 背景色由 FluidBackdrop 每帧上报（叠蒙层后的实际明暗）。
     var backdropColor by remember { mutableStateOf(0) }
-    val themeLyricColor = remember(backdropColor, playerTheme, settings.inAppTextColor) {
-        val bg = if (backdropColor != 0) backdropColor else playerTheme.lyricColor
-        ContrastColor.foregroundFor(bg, playerTheme.lyricColor)
+
+    // v1.19.38：歌词字色 = **封面主色**推导出来的（保留封面色调，
+    // 明度调到与背景对比度达标）。
+    //
+    // 这才是 Salt 的做法（反编译：m83 = Palette.Swatch，
+    // m83.Ϳ() 为 swatch 色算两档文字色）。按「背景明暗」取色只用亮度、
+    // 不用色调，结果所有歌的字色几乎一样 —— 用户明确指出过这一点。
+    //
+    // ⚠️ 这里的依赖**故意不含 backdropColor**：字色按「封面主色 + 该歌的
+    // 典型背景明暗」算一次就定下来。
+    //
+    // 若跟着实时背景（每 500ms 变一次）走，字色会不停跳动 —— 用户要的是
+    // 「不同歌曲颜色不同」，不是「同一首歌颜色乱闪」。
+    // 背景明暗的变化由 `playerTheme`（浅/深）决定往哪个方向调，
+    // 具体背景只作为**对比度校验的参考**，取一个稳定的代表值。
+    val themeLyricColor = remember(
+        playerTheme, settings.inAppTextColor, albumPalette.swatchColor,
+    ) {
+        if (albumPalette.swatchColor != 0) {
+            AlbumTextColor.textColorFor(
+                swatch = albumPalette.swatchColor,
+                // 参考背景：浅色主题用「提亮后的亮底」，深色主题用「压暗后的暗底」。
+                background = if (playerTheme.isDarkTheme) {
+                    0xFF141210.toInt()
+                } else {
+                    0xFFF2EFEA.toInt()
+                },
+                preferDark = !playerTheme.isDarkTheme,
+            )
+        } else {
+            // 取不到主色（封面还没到）→ 退回按背景明暗取色。
+            val bg = if (backdropColor != 0) backdropColor else playerTheme.lyricColor
+            ContrastColor.foregroundFor(bg, playerTheme.lyricColor)
+        }
     }
-    val lyricColor = Color(
-        if (settings.inAppTextColor != 0) settings.inAppTextColor else themeLyricColor
-    )
+    // 封面主色是异步算出来的（Palette 要遍历像素），
+    // 直接切会闪一下 —— 平滑过渡 350ms。
+    val lyricColor = if (settings.inAppTextColor != 0) {
+        Color(settings.inAppTextColor)
+    } else {
+        animateColorAsState(
+            Color(themeLyricColor),
+            tween(350),
+            label = "lyricColorFromArtwork",
+        ).value
+    }
     val lyricDim = lyricColor.copy(alpha = 0.45f)
 
     // v1.19.32：歌词页上的玻璃片底色（按钮、权限卡片等半透明块）。

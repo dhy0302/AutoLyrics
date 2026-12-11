@@ -49,6 +49,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import org.eu.dinghongyu.autolyrics.data.FlowingMeshPresets
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.media.TrackCover
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlin.math.ceil
@@ -228,6 +229,23 @@ fun rememberAlbumCover(
     LaunchedEffect(fetchKey, uri) {
         loaded = null
         loadedKey = null
+
+        // v1.19.38：**两条来源都没拿到封面时**，主动让元数据缓存失效并重拉。
+        //
+        // 场景：播放器切歌分几步发 metadata，封面最后才到；
+        // 而缓存会把「无封面」那份结果钉住 ⇒ 封面一直空白。
+        // 用户实测「切到后台再进来才能拿到」（切后台会 metaCache.clear()）。
+        //
+        // 这里在后台重试几次，覆盖「封面迟到」的情况；
+        // 拿到封面后本协程自然结束（下面的循环会 return）。
+        if (bitmap == null && uri.isNullOrBlank()) {
+            repeat(COVER_ARTWORK_RETRY_COUNT) {
+                delay(COVER_ARTWORK_RETRY_DELAY_MS)
+                if (bitmap != null) return@LaunchedEffect
+                PlaybackMonitor.refreshArtwork()
+            }
+        }
+
         if (uri.isNullOrBlank()) return@LaunchedEffect
 
         // ---- 阶段一：取到第一张图为止 ----
@@ -440,6 +458,16 @@ private const val COVER_WATCH_INTERVAL_MS = 2_000L
 private const val COVER_WATCH_FIRST_INTERVAL_MS = 400L
 
 /**
+ * v1.19.38：两条来源都没封面时，主动重拉元数据的次数与间隔。
+ *
+ * 播放器切歌分几步发 metadata，封面最后才到；缓存会把「无封面」那份
+ * 结果钉住。这里在几秒内主动重试几次，覆盖「封面迟到」的情况，
+ * 不必用户切后台（切后台会 `metaCache.clear()`，那才拿得到）。
+ */
+private const val COVER_ARTWORK_RETRY_COUNT = 4
+private const val COVER_ARTWORK_RETRY_DELAY_MS = 1_200L
+
+/**
  * 封面主色（单个代表色），供歌词高亮与进度条使用。
  *
  * 与 [rememberAlbumColors] 共用同一份 Palette 结果 —— 见 [rememberAlbumPalette]。
@@ -459,9 +487,16 @@ data class AlbumColors(
 )
 
 /** 一次性从封面取到的全部颜色信息。 */
-private data class AlbumPalette(
+data class AlbumPalette(
     val accent: Color,
     val colors: AlbumColors,
+    /**
+     * v1.19.38：封面的**主色**（Palette 的 dominant swatch）。
+     *
+     * 歌词字色按它推导 —— 对齐 SaltPlayer「根据专辑图片算歌词颜色」的做法：
+     * 不同专辑的主色不同 ⇒ 不同歌曲的歌词颜色不同。
+     */
+    val swatchColor: Int = 0,
 )
 
 /**
@@ -479,7 +514,7 @@ private data class AlbumPalette(
  * 渲染一帧，下一帧 Palette 算完才恢复，肉眼看就是整页"一闪一闪"。
  */
 @Composable
-private fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette {
+fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette {
     var result by remember { mutableStateOf(AlbumPalette(fallback, AlbumColors(fallback, fallback, fallback))) }
 
     LaunchedEffect(cover) {
@@ -505,6 +540,12 @@ private fun rememberAlbumPalette(cover: Bitmap?, fallback: Color): AlbumPalette 
                 AlbumPalette(
                     accent = accentSwatch?.rgb?.let { Color(it) } ?: fallback,
                     colors = AlbumColors(p, s, shiftHue(p, 40f)),
+                    // v1.19.38：歌词字色的基准 —— 用 dominant（没有则退回 vibrant）。
+                    // dominant 是封面的「代表色」，最贴近用户对这张专辑的印象。
+                    swatchColor = (palette.dominantSwatch?.rgb
+                        ?: primarySwatch?.rgb
+                        ?: accentSwatch?.rgb)
+                        ?: 0,
                 )
             }.getOrNull()
         }

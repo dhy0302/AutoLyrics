@@ -11,6 +11,58 @@
 
 ---
 
+## v1.19.38 · build116
+
+### 修：切歌后拿不到封面（要切后台才恢复）
+
+用户反馈「经常切换下一首歌时获取不到封面，一定要切到后台再重新进才能获取到」。
+
+**根因**：播放器切歌普遍**分几步发 metadata**（先歌名/歌手，隔一拍再补封面）。
+缓存的判据只有「指纹相同 + 当前 metadata 带封面键」，一旦播放器补的那一步
+**仍没带封面**，那份「无封面」的结果就被永久钉死 —— 没有第三次机会。
+
+而「切后台再进来」能拿到，是因为 `MediaSessionWatcher.start()` 里的
+`metaCache.clear()` 强制重解析了一次。
+
+**改动**：
+
+- `media/MediaSessionWatcher.kt`：
+  - 缓存条目记下解析时刻；**缓存里无封面且距上次解析超过 1.5 秒**时
+    也重解析（时间节流，不是每 tick 都做 —— 那会每次反序列化 4MB 位图）；
+  - 新增 `invalidateArtworkCache()`：只清「无封面」的条目（定向失效，
+    不误伤其它会话的文本缓存）。
+- `media/PlaybackMonitor.kt`：新增 `refreshArtwork()` = 定向失效 + 立刻重拉。
+- `ui/components/AlbumBackdrop.kt`：两条来源都没拿到封面时，主动重试
+  4 次（每次间隔 1.2 秒）—— 覆盖「封面迟到」的情况，不必用户切后台。
+
+### 改：歌词颜色按「专辑主色」算（不同歌曲不同颜色）
+
+用户反馈「Salt 白天模式下不同歌曲歌词颜色也是不同的，他是根据专辑图片之类
+的算出来的，而现在你给我的是所有都相同」。
+
+**反编译确认**：`androidx.media3.m83` 就是 **AndroidX Palette 的 Swatch**
+（`toString()` 输出 `Swatch [RGB: #…] [HSL: …] [Population: …]
+[Title Text: #…] [Body Text: #…]`，与 Palette.Swatch 标准格式一致），
+`m83.Ϳ()` 为该 swatch 色算出两档文字色。上一版误判它只是 Swatch。
+
+而 v1.19.37 的实现按**背景明暗**取色 —— 只用亮度不用色调，浅色流光主题下
+背景一直被白蒙层提亮，结果所有歌的字色几乎一样。
+
+**改动**：
+
+- 新增 `util/AlbumTextColor.kt`：取封面的 **Palette 主色**，在它的
+  **色相/饱和度**下二分明度，使与背景的 WCAG 对比度达标 ⇒
+  **字色带封面色调，且深浅自适应**。
+  实测：暖红专辑 → `#A53223`、明黄 → `#60550F`、蓝 → `#3357B1`、紫 → `#733BB7`，
+  对比度均 ≥5.5。
+- `ui/components/AlbumBackdrop.kt`：`rememberAlbumPalette` 顺带返回
+  `swatchColor`（dominant swatch），整页仍只跑一次 Palette。
+- `ui/screen/HomeScreen.kt`：歌词色改由 `AlbumTextColor` 推导；
+  切歌时用 `animateColorAsState`（350ms）平滑过渡，避免闪一下。
+
+字色**按歌确定、不随流光实时跳动**（用户要的是「不同歌曲不同」，
+不是「同一首歌乱闪」）。
+
 ## v1.19.37 · build115
 
 ### 歌词字色改成真正「随背景连续变化」（不再是固定色）

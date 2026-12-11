@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.37-build115`。
+每个版本一个独立 Release，tag 形如 `v1.19.38-build116`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.37-build115-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.37-build115-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.38-build116-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.38-build116-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 115 / versionName 1.19.37
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 116 / versionName 1.19.38
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3453,3 +3453,30 @@ lambda 用 WCAG 对比度**二分**求 alpha。
 - `ui/screen/SettingsPages.kt`：色轮初值用当前实际生效的字色。
 
 实测：所有背景对比度 ≥ 5.5，字色连续变化。
+
+
+## v1.19.38 build116：修封面迟到 + 字色按专辑主色
+
+### 封面拿不到（要切后台才恢复）
+
+播放器切歌**分几步发 metadata**（先文本、后封面）。缓存判据只有
+「指纹相同 + 当前带封面键」，播放器补的那一步若仍无封面，
+「无封面」的结果就被永久钉死 —— 而「切后台」能拿到是因为
+`metaCache.clear()`。
+
+修法：
+- 缓存条目记解析时刻，**无封面且超过 1.5 秒**就重解析（时间节流）；
+- `invalidateArtworkCache()` 定向清「无封面」条目；
+- `PlaybackMonitor.refreshArtwork()` 暴露给 UI；
+- UI 侧两条来源都没封面时主动重试 4 次 × 1.2 秒。
+
+### 字色按专辑主色
+
+反编译确认 `m83` = **Palette.Swatch**（toString 是 Swatch 标准格式），
+`m83.Ϳ()` 为 swatch 算两档文字色 —— 上一版误判它只是 Swatch。
+
+v1.19.37 按背景明暗取色 ⇒ 只用亮度不用色调 ⇒ 所有歌字色一样。
+
+新 `util/AlbumTextColor.kt`：取 Palette 主色，保留色相/饱和度，
+二分明度直到 WCAG 对比度达标。实测暖红→`#A53223`、蓝→`#3357B1`、
+紫→`#733BB7`，对比度均 ≥5.5。

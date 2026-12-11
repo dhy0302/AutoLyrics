@@ -244,6 +244,21 @@ object PlaybackMonitor {
         update()
     }
 
+    /**
+     * v1.19.38：主动让「无封面」的元数据缓存失效，并立刻重新拉一次。
+     *
+     * UI 侧发现「歌已经切过来了，但封面一直没到」时调用它。
+     *
+     * 背景：播放器切歌普遍分几步发 metadata，封面最后才到。
+     * 缓存会把「无封面」那份结果钉住，导致封面一直空白 ——
+     * 用户实测「切到后台再进来才能拿到」（那会 `metaCache.clear()`）。
+     * 这里提供一条轻量的主动重试路径，不必真的切后台。
+     */
+    fun refreshArtwork() {
+        MediaSessionWatcher.invalidateArtworkCache()
+        update()
+    }
+
     fun update(mode: PrecisionMode = SettingsStore.current().precisionMode) {
         val snapshot = MediaSessionWatcher.best()
         if (snapshot != null) {

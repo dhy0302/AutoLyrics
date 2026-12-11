@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.37-build115` (version name +
+Every release has its own tag, formatted as `v1.19.38-build116` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.37-build115-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.38-build116-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
@@ -232,11 +232,13 @@ desktop floating-window toolbar. The preview shows a decimal readout like
 `RGB 130, 83, 195` (not hex &mdash; that string of digits is neither readable
 nor adjustable for most people).
 
-The in-app lyric colour is picked **automatically from the background** by
-default: it varies **continuously** with the brightness of the flowing-light
-backdrop (not a simple black/white switch), and always meets the WCAG contrast
-requirement — matching SaltPlayer, which derives the foreground alpha by
-bisecting on contrast. You can still pin it to a fixed colour in settings.
+The in-app lyric colour is picked **automatically from the album artwork** by
+default: the dominant colour is extracted with Palette, its **hue and
+saturation are kept**, and only its lightness is tuned until the WCAG contrast
+against the background is met — so **different albums get different lyric
+colours** (warm artwork → warm text, cool artwork → cool text) while the
+lightness still adapts to the backdrop. This matches SaltPlayer. You can still
+pin it to a fixed colour in settings.
 
 The lyrics-page theme follows the global day/night switch by default (the sun
 and moon in the top-right corner of Settings): light flow in daytime, dark

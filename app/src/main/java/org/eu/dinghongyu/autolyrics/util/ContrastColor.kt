@@ -224,6 +224,17 @@ object ContrastColor {
         return contrastOf(r, g, b, bgR, bgG, bgB)
     }
 
+    /**
+     * WCAG 对比度（公开给 [AlbumTextColor] 用）。
+     *
+     * @param fg 前景色分量 [r, g, b]
+     * @param bg 背景色分量 [r, g, b]
+     */
+    fun contrastOf(fg: IntArray, bg: IntArray): Float = contrastOf(
+        fg[0].toFloat(), fg[1].toFloat(), fg[2].toFloat(),
+        bg[0].toFloat(), bg[1].toFloat(), bg[2].toFloat(),
+    )
+
     private fun contrastOf(
         fr: Float, fg: Float, fb: Float,
         br: Float, bg: Float, bb: Float,
