@@ -441,10 +441,12 @@ private const val COVER_ACQUIRE_WINDOW_MS = 60_000L
  * 取到图不代表取对了 —— 可能只是占位图。播放器补上真图时
  * `albumArt` 会变成另一张图，在窗口内持续比对即可发现。
  *
- * 20 秒的依据：实测音乐 App 在切歌后一两秒就把专辑图写好了，
- * 20 秒是很宽裕的余量。到点就停，不长期占后台。
+ * v1.19.43：20 秒 → 60 秒。实测依据原本是「音乐 App 切歌后一两秒就写好
+ * 专辑图」，但 Spotify 在慢网下（封面要跨 CDN 拉）会明显更久 ——
+ * 用户实测 20 秒不够，占位图一直挂着。60 秒 = 最多 30 次带图请求，
+ * 单次 320px，代价仍可忽略。
  */
-private const val COVER_WATCH_WINDOW_MS = 20_000L
+private const val COVER_WATCH_WINDOW_MS = 60_000L
 
 /** v1.18.1：观察窗口内的比对间隔。 */
 private const val COVER_WATCH_INTERVAL_MS = 2_000L

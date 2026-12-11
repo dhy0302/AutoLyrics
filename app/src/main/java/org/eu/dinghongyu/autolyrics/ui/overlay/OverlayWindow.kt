@@ -153,6 +153,16 @@ class OverlayWindow(private val context: Context) {
         params.x += dx.toInt()
         params.y += dy.toInt()
         clampWithinScreen()
+        // v1.19.43：必须**无条件**提交布局。
+        //
+        // v1.19.10 曾把这里的 updateLayout() 换成 clampWithinScreen()，
+        // 而后者只在 y 越界被夹时才提交 —— 于是正常拖动（y 不越界）时
+        // params 改了却从不 updateViewLayout，窗口纹丝不动（用户报
+        // 「很难拖动」）；横向位移一直暗中累积，直到某次布局变化
+        // （如 A+/A− 改字号 → 窗口高度变 → onLayoutChange）才一次性
+        // 应用累积的 x，全宽窗口整体横移 —— 表现为「点放大缩小后
+        // 悬浮窗突然靠到屏幕左侧边框」。
+        updateLayout()
     }
 
     fun currentY(): Int = params.y
@@ -186,18 +196,29 @@ class OverlayWindow(private val context: Context) {
     /**
      * 把窗口夹在屏幕内。横竖屏切换后视图高度会变，若沿用旧 y，
      * 窗口底部（工具栏/取色盘）就跑到屏幕外，用户看不到也点不到。
+     *
+     * v1.19.43：横向也夹 —— 窗口是 MATCH_PARENT 宽（= 屏宽），
+     * 任意非零 x 都会让整条横移；不夹的话累积的 x 能把它完全推出屏幕
+     * （FLAG_LAYOUT_NO_LIMITS 不阻止越界）。仍允许左右拖，但至少留
+     * [MIN_VISIBLE_PX] 在屏内，防止整条跑没影。
      */
     private fun clampWithinScreen() {
         val v = view ?: return
         val viewHeight = v.height
         if (viewHeight <= 0) return
         val maxY = (screenHeightPx() - viewHeight).coerceAtLeast(0)
-        val clamped = params.y.coerceIn(0, maxY)
-        if (clamped != params.y) {
-            params.y = clamped
+        val clampedY = params.y.coerceIn(0, maxY)
+        val screenW = screenWidthPx()
+        val clampedX = params.x.coerceIn(-(screenW - MIN_VISIBLE_PX), screenW - MIN_VISIBLE_PX)
+        if (clampedY != params.y || clampedX != params.x) {
+            params.y = clampedY
+            params.x = clampedX
             updateLayout()
         }
     }
+
+    /** 横向拖动时窗口至少留在屏幕内的像素数。 */
+    private val MIN_VISIBLE_PX = 200
 
     private fun screenHeightPx(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -207,6 +228,16 @@ class OverlayWindow(private val context: Context) {
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.getRealSize(point)
             point.y
+        }
+
+    private fun screenWidthPx(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.bounds.width()
+        } else {
+            val point = Point()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealSize(point)
+            point.x
         }
 
     private fun updateLayout() {

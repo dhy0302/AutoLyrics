@@ -104,8 +104,8 @@ fun DisplayPage() {
         //
         // 因此字段与持久化项（inapp）一并删除，不再读写。
         HintText(
-            "关闭后 App 仍会监听播放信息并在通知栏显示当前歌曲，" +
-                "只是不在桌面上浮动歌词。"
+            "关闭后桌面不再浮动歌词；" +
+                "通知栏仍会显示当前歌曲名（不含歌词）。"
         )
     }
 }
@@ -147,7 +147,7 @@ fun LyricPageSettings() {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "默认跟随全局白天/夜间切换；歌词颜色按背景明暗自动取，保证看得清",
+                    "默认跟随全局白天/夜间切换；歌词颜色按背景自动求解（Salt 同款半透明字色）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
@@ -266,13 +266,13 @@ fun LyricPageSettings() {
             SwitchRow(
                 "流动背景",
                 s.fluidBackground,
-                subtitle = "封面主色驱动的动态色域（Android 13+ 用着色器，更流畅）；关闭则为静态磨砂封面",
+                subtitle = "以封面驱动的 Salt 式流光（三层旋转 + 模糊合成）；关闭则为静态磨砂封面",
             ) { v -> SettingsStore.update { it.copy(fluidBackground = v) } }
             SettingDivider()
             SwitchRow(
                 "暂停时冻结背景动画",
                 s.freezeBackdropOnPause,
-                subtitle = "只听歌不看屏时停止背景运算，可省下 GPU 与电量",
+                subtitle = "暂停约 2 秒后停止背景运算以省电；切歌间隙不会误冻",
             ) { v -> SettingsStore.update { it.copy(freezeBackdropOnPause = v) } }
         }
 

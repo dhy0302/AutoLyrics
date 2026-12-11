@@ -52,7 +52,7 @@ import android.content.Context
 enum class SettingsPage(val title: String, val summary: String, @DrawableRes val icon: Int) {
     DISPLAY(
         "显示方式",
-        "悬浮窗 / 通知栏 / 歌词页",
+        "悬浮窗 / 歌词页",
         R.drawable.ic_cat_display,
     ),
     LYRIC_PAGE(

@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.42-build120`。
+每个版本一个独立 Release，tag 形如 `v1.19.43-build121`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.42-build120-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.42-build120-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.43-build121-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.43-build121-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 120 / versionName 1.19.42
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 121 / versionName 1.19.43
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3578,3 +3578,47 @@ state.track == null` —— 暂停时曲目还在（`track != null`），条件�
 `LaunchedEffect` + `pausedLongEnough`）。不直接用 `!playing` 是因为
 外部播放器切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让背景在正常
 播放中反复卡住；真暂停 2 秒后画面停下，间隙不受影响。
+
+
+## v1.19.43 build121：悬浮窗拖动回归 + 封面占位图卡死 + 手动搜索布局 + 文本更新
+
+### ① 悬浮窗拖不动 / 字号缩放后跳到屏幕左侧（v1.19.10 回归）
+
+v1.19.10 把 `moveBy` 里的 `updateLayout()` 换成了 `clampWithinScreen()`，
+后者**只在 y 越界被夹时**才提交布局。后果有两个：
+
+1. 正常拖动（y 不越界）→ params 改了却从不 `updateViewLayout` → 窗口不动；
+2. 横向位移暗中累积，直到某次布局变化（A+/A− 改字号 → onLayoutChange）
+   才一次性应用累积的 x —— 全宽窗口整体横移，「突然靠左侧屏幕边框」。
+
+修法：`moveBy` 无条件提交布局；`clampWithinScreen` 同时夹 x
+（窗口至少留 200px 在屏内，`FLAG_LAYOUT_NO_LIMITS` 不阻止越界）。
+
+### ② 封面占位图卡死（Spotify 实测）
+
+v1.19.38 的重试只认 `albumArt == null`，但播放器切歌时先发的**占位图**
+是一次成功的 getBitmap（非空），把重试条件堵死；真图后到时曲目指纹
+（纯文本字段）不变，缓存照旧命中 —— 占位图被永久钉住，只能切后台
+（`metaCache.clear()`）。
+
+修法（引擎层，`MediaSessionWatcher`）：
+
+- `MetaInfo` 新增 `artKey`（6×6 网格采样内容指纹，**不猜图像内容**，
+  v1.18.0 的教训）；
+- 带封面的缓存条目在 30 秒观察窗内每 3 秒重解析一次
+  （`ART_RECHECK_*`，锚点 `MetaCacheEntry.firstParsedAt`）：
+  内容变了采用新图，没变则复用旧 `MetaInfo`——下游 applySession
+  靠「引用相同」防抖，零扰动；
+- URI 路径观察窗 `COVER_WATCH_WINDOW_MS` 20s → 60s（Spotify 慢网）。
+
+### ③ 手动搜索页候选区被挤压
+
+「上次自动取词过程」块随源数量撑高（5 源 ≈ 6 行），把 `weight(1f)` 的
+候选 LazyColumn 挤到只剩一两行。改为默认折叠、点标题展开、展开限高
+180dp + 内部滚动。
+
+### ④ 文本更新（用户确认全改）
+
+设置目录显示方式摘要（去「通知栏」）、流动背景副标题（去着色器说法）、
+暂停冻结副标题（对齐 2 秒行为）、显示方式页提示（通知不含歌词）、
+歌词页主题副标题（Salt 同款半透明字色）。

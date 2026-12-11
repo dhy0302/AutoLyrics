@@ -144,6 +144,22 @@ object MediaSessionWatcher {
      */
     private const val ARTWORK_RETRY_INTERVAL_MS = 1_500L
 
+    /**
+     * v1.19.43：缓存条目**已经带封面**时的限时重观察参数。
+     *
+     * 为什么需要：v1.19.38 的重试只认 `albumArt == null`，但播放器（Spotify
+     * 实测）切歌时往往先发一张**占位图**——那是一次成功的 getBitmap，
+     * 非空，把重试条件彻底堵死；之后真图就绪时指纹（纯文本字段）又不变，
+     * 缓存照旧命中，占位图就被永久钉住 —— 用户报「除非切后台重进」
+     * （那会 `metaCache.clear()` 强制重解析一次，才看到真图）。
+     *
+     * 现在带封面的条目在 [ART_RECHECK_WINDOW_MS] 内每
+     * [ART_RECHECK_INTERVAL_MS] 重解析一次，用 [MetaInfo.artKey] 比内容：
+     * 真的换了就采用新图，没换就复用旧对象（不产生任何下游发射）。
+     */
+    private const val ART_RECHECK_INTERVAL_MS = 3_000L
+    private const val ART_RECHECK_WINDOW_MS = 30_000L
+
     private val controllers = LinkedHashMap<String, MediaController>()
     private val callbacks = HashMap<String, MediaController.Callback>()
 
@@ -222,6 +238,16 @@ object MediaSessionWatcher {
         val track: TrackInfo,
         val albumArt: Bitmap?,
         val albumArtUri: String?,
+        /**
+         * v1.19.43：封面**内容指纹**（[bitmapKey]，无封面时为 0）。
+         *
+         * 用途：带封面的缓存条目做「限时重观察」时，判断封面是不是真的换了
+         * （播放器先发占位图、真图后到的场景，两次都是非空 Bitmap，
+         * 只有内容指纹能区分）。内容没换就复用旧 [MetaInfo]，
+         * 让 [PlaybackMonitor.applySession] 的「引用相同不发射」防抖照常生效，
+         * 避免观察期内每 3 秒误发一次「封面变了」。
+         */
+        val artKey: Long = 0L,
     )
 
     /**
@@ -246,6 +272,15 @@ object MediaSessionWatcher {
          * `metaCache.clear()` 强制重解析了一次。
          */
         val parsedAt: Long = SystemClock.elapsedRealtime(),
+        /**
+         * v1.19.43：这条曲目**第一次**解析出（或换到）当前这版封面的时刻。
+         *
+         * 「带封面的限时重观察」以它为锚：观察窗最多 [ART_RECHECK_WINDOW_MS]，
+         * 到点就收摊，不会对一首放了半小时的歌永远做 3 秒一次的封面重解析。
+         * 封面内容没变时保持原锚（`info === cached.info` 的复用路径），
+         * 封面换了就重新起算。
+         */
+        val firstParsedAt: Long = parsedAt,
     )
 
     /**
@@ -722,27 +757,58 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
         // 加了时间节流后：缓存无封面时，最多每 1.5 秒重解析一次，
         // 封面一到就自动补上。代价可控（1.5 秒才一次 getBitmap，
         // 不是每 tick 都做 —— 那会每次反序列化 4MB 位图）。
+        val now = SystemClock.elapsedRealtime()
         val artworkStale = cached != null &&
             cached.info.albumArt == null &&
-            SystemClock.elapsedRealtime() - cached.parsedAt >= ARTWORK_RETRY_INTERVAL_MS
+            now - cached.parsedAt >= ARTWORK_RETRY_INTERVAL_MS
+        // v1.19.43：缓存**已经带封面**也不能高枕无忧 —— 占位图非空，
+        // 真图后到时指纹不变。限时重观察：锚点见 MetaCacheEntry.firstParsedAt。
+        val artworkRecheckDue = cached != null &&
+            cached.info.albumArt != null &&
+            now - cached.parsedAt >= ART_RECHECK_INTERVAL_MS &&
+            now - cached.firstParsedAt <= ART_RECHECK_WINDOW_MS
         val reusable = cached != null &&
             cached.fingerprint == fingerprint &&
             !(cached.info.albumArt == null && hasArtKey) &&
-            !artworkStale
+            !artworkStale &&
+            !artworkRecheckDue
         if (reusable) {
             info = cached.info
         } else {
             // 封面：优先直接给 Bitmap 的字段，其次退化为 URI（交给 Coil 加载）
             val art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            val down = art?.let { AlbumArt.downsample(it) }
             info = MetaInfo(
                 track = TrackInfo(title, artist.orEmpty(), album.orEmpty(), duration, packageName),
                 // downsample 在锁外做。它要把 1000×1000 缩到 320px，
                 // 是本函数里最耗 CPU 的一段，绝不能占着锁。
-                albumArt = art?.let { AlbumArt.downsample(it) },
+                albumArt = down,
                 albumArtUri = artUri,
+                artKey = down?.let(::bitmapKey) ?: 0L,
             )
-            synchronized(lock) { metaCache[key] = MetaCacheEntry(fingerprint, info) }
+            // v1.19.43：重观察触发的重解析里，若封面内容其实没变（还是同一张图，
+            // 只是又 getBitmap 了一次），复用旧 MetaInfo —— 下游 applySession
+            // 靠「引用相同」防抖，新实例会被误当成「封面变了」多发射一次。
+            if (cached != null &&
+                cached.info.albumArt != null &&
+                info.artKey != 0L &&
+                info.artKey == cached.info.artKey
+            ) {
+                info = cached.info
+            }
+            synchronized(lock) {
+                metaCache[key] = MetaCacheEntry(
+                    fingerprint,
+                    info,
+                    firstParsedAt = if (cached != null && info === cached.info) {
+                        cached.firstParsedAt
+                    } else {
+                        // 封面缺席后首次到位 / 封面内容换了 → 观察窗重新起算
+                        now
+                    },
+                )
+            }
         }
 
         // playbackState 同样是 Binder，留在锁外
@@ -784,4 +850,31 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
     /** 会话 key：包名 + token 实例标识（Token 本身没有可比较的公开 id）。 */
     private fun keyOf(controller: MediaController): String =
         "${controller.packageName}#${System.identityHashCode(controller.sessionToken)}"
+
+    /**
+     * v1.19.43：封面内容指纹 —— 固定 6×6 网格采样像素 RGB 拼哈希。
+     *
+     * 同一张图必然算出同值，不同图几乎不可能撞上。只用于「封面换过没有」
+     * 的比对，**不用于识别占位图**（v1.18.0 的教训：不要猜图像内容，
+     * 黑胶类真实封面会被「低饱和=占位图」这类判据误杀）。
+     *
+     * 调用前提：传入的是已 downsample 的软件位图（320px，36 次 getPixel
+     * 开销可忽略）。硬件位图 getPixel 会抛异常 → runCatching 兜底返回 0，
+     * 0 值不参与「同一张图」判定（见 toSnapshot 的复用条件）。
+     */
+    private fun bitmapKey(bmp: Bitmap): Long = runCatching {
+        val w = bmp.width
+        val h = bmp.height
+        var hash = 1125899906842597L
+        for (iy in 0..5) {
+            for (ix in 0..5) {
+                val px = bmp.getPixel(
+                    (ix + 1) * w / 7,
+                    (iy + 1) * h / 7,
+                )
+                hash = hash * 31L + px
+            }
+        }
+        hash
+    }.getOrDefault(0L)
 }

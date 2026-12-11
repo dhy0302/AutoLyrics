@@ -27,10 +27,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -254,24 +257,50 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        Text("上次自动取词过程", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
-        Spacer(Modifier.height(4.dp))
-        Column(
-            Modifier
+        // v1.19.43：这块占位随源数量增长（5 个源 ≈ 6 行），把上面 weight(1f)
+        // 的候选列表挤得只剩一两行 —— 用户报「手动选择那里根本不方便上下滚动，
+        // 看也看不见」。改为默认折叠，点标题展开；展开后限高 + 内部滚动，
+        // 无论多少行都不再挤压候选区。
+        var attemptsExpanded by remember { mutableStateOf(false) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small)
-                .padding(8.dp)
+                .clickable { attemptsExpanded = !attemptsExpanded }
+                .padding(top = 4.dp, bottom = 4.dp),
         ) {
-            if (state.attempts.isEmpty()) {
-                Text("—", fontSize = 11.sp)
-            } else {
-                state.attempts.forEach { attempt ->
-                    Text(
-                        text = "${if (attempt.ok) "✓" else "✗"} ${attempt.displayName}：${attempt.note}",
-                        fontSize = 11.sp,
-                        color = if (attempt.ok) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Text(
+                "上次自动取词过程" + if (attemptsExpanded) "" else "（点开查看）",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (attemptsExpanded) "收起 ▲" else "展开 ▼",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (attemptsExpanded) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .verticalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small)
+                    .padding(8.dp)
+            ) {
+                if (state.attempts.isEmpty()) {
+                    Text("—", fontSize = 11.sp)
+                } else {
+                    state.attempts.forEach { attempt ->
+                        Text(
+                            text = "${if (attempt.ok) "✓" else "✗"} ${attempt.displayName}：${attempt.note}",
+                            fontSize = 11.sp,
+                            color = if (attempt.ok) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
