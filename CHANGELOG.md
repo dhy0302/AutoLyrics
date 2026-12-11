@@ -3318,6 +3318,35 @@ No functional impact; readability only.
 
 ## v1.19.1 · build79
 
+### Fix: artwork sometimes stayed blank forever / 修复封面有时一直空白
+
+**English**
+
+The image-retry ladder gave up after five steps (about 10 seconds) and never tried
+again — so if the music app reported artwork slightly late, or those requests hit
+network jitter, the artwork stayed blank permanently. Your observation that
+"backgrounding and returning" or "switching away and back" fixed it matches exactly:
+that retriggers a fetch. Now, after the fast ladder is exhausted, it keeps trying
+every 3 seconds within a total window widened to 60 seconds.
+
+### Fix: source buttons clipped on the Lyric sources page / 修复源按钮被裁掉
+
+**English**
+
+Five sources in a single `Row` overflowed horizontally and the tail was clipped —
+it looked like "only three or four". Now it wraps, so every source is fully visible.
+
+### Change: default lyric source order / 变更默认顺序
+
+**English**
+
+Now **QQ Music → NetEase → Kugou → Kuwo → Lrclib (overseas fallback)**. Existing
+users are reordered only when their order happens to equal one of the historical
+defaults; any manually customised order is preserved.
+
+
+**中文**
+
 ### 修复：封面有时一直空白
 
 取图重试原本走完 5 档（约 10 秒）就放弃，之后不再尝试 ——
@@ -3337,6 +3366,41 @@ No functional impact; readability only.
 自己手动调过的顺序保留。
 
 ## v1.19.0 · build78
+
+### Fix: About page icon rendered as a black block / 修复图标黑块
+
+**English**
+
+The page header used `Icon`, which tints the painter with the current content colour
+(`onSurface`, i.e. black) by default, so a colour PNG became a solid black block.
+Rendering with `Image` restores the original colours.
+
+### Update: open-source licences / 更新开源许可
+
+**English**
+
+- added **Lyrico-Plugins**: the protocol reference for Kuwo's encrypted channel and
+  QQ QRC decryption (this project is a Kotlin rewrite and copies no code from it);
+- OkHttp's description now mentions Kuwo and QQ Music (it previously listed only
+  three sources);
+- the licence page has 20 projects, in sync with the README acknowledgements.
+
+### Confirmed: Kuwo word-level lyrics work / 确认酷我支持逐字
+
+**English**
+
+Measured: Kuwo's encrypted channel returns `[kuwo:111]` plus `<p1,p2>` tags, and
+converting by the octal ratio yields word timings, matching the v1.18.19
+implementation.
+
+### Docs
+
+**English**
+
+README / BUILD / CHANGELOG fully reconciled to the current version (1.19.0 / build
+78).
+
+**中文**
 
 ### 修复：关于页图标显示成黑块
 
@@ -5089,6 +5153,73 @@ logo 平均饱和度只有 0.048、93.8% 像素低饱和，**会被误判成占�
 
 ## v1.18.0 · build57
 
+### Fixes / 修复
+
+**English**
+
+**With NetEase selected as the lyric source: no lyrics, not even "no lyrics
+available", and refetching does nothing**
+
+The most serious one — the UI looked frozen.
+
+Root cause: "fetch failed" was treated as "there really are no lyrics".
+
+NetEase's three API domains all need cookies and are frequently rate-limited. On
+failure the code returned null, and the layer above recorded every null as "this song
+has no lyrics", **writing a 3-day negative cache** — so tapping Refetch afterwards hit
+the cache immediately and displayed nothing.
+
+In the same code path, "threw an exception" was correctly reported as a failure; only
+the "returned null" route was missed. All three lyric sources had the problem, fixed
+together.
+
+The fetch stage now distinguishes "really nothing" from "could not fetch", just as the
+search stage does: a failed fetch writes no negative cache and retries with backoff
+(3 s → 10 s → 30 s → 60 s → 120 s). No need to tap Refetch; it fixes itself.
+
+**Album art showed the default image after a track change until the next track**
+
+The player's artwork URL points into the music app's own image store. At the instant
+of a track change the music app may not have written the album art yet, so we read
+null and never retried — even though the music app finished loading it later.
+
+Failed fetches now retry three times (0.5 s / 2 s / 5 s), stopping on success. In the
+vast majority of cases the artwork appears within a second of the track change.
+
+### Optimisation: NetEase and Kugou search simplified Chinese only / 只发简体
+
+**English**
+
+Chinese entries on these two platforms are themselves simplified (maintained
+centrally by the platform, with no traditional variants), so searching traditional
+always misses — an extra request that only lengthens the wait.
+
+The overseas fallback's catalogue does contain traditional entries, so it is
+**unchanged**.
+
+A related issue was also fixed: artist aliases used to follow the title's
+traditional/simplified conversion, so domestic sources generated combinations like
+"traditional title + alias" that could never be sent. Only combinations that will
+actually be sent are generated now.
+
+### Technical detail
+
+**English**
+
+The fetch interface changed from `RawLyric?` to `FetchOutcome`, mirroring
+`SearchOutcome` from the search stage. Such a change must be done in all four places
+at once (result type, interface declaration, three source implementations, two call
+sites); missing one fails to compile.
+
+Verification: both versions of `searchVariants` were reproduced in Python and run over
+the same inputs, comparing variant lists and asserting "overseas fallback behaviour is
+completely unchanged". The first implementation was rejected by the assertion
+(domestic sources still included traditional alias variants) — something invisible
+when reading the code.
+
+
+**中文**
+
 ### 修复
 
 - **选了网易云歌词源，既没歌词也没「暂无歌词」，点重取也一样**
@@ -5731,6 +5862,31 @@ come up empty does it report "no matching lyrics".
 
 ## v1.13.7 · build49
 
+### Fix: song info block no longer hugs the status bar / 歌曲信息块不再贴状态栏
+
+**English**
+
+The song title / artist block at the top of the in-app player moved down by 12 dp, no
+longer sitting right under the status bar.
+
+This was fallout from v1.12.9 removing the 38 dp top bar: with the bar gone, the info
+block moved up to about 39 dp, leaving only the status-bar safe area above it — i.e.
+standing against the status bar.
+
+### Notes
+
+**English**
+
+- the top padding is added at the start of the whole page `Column` rather than to the
+  info block itself, because the permission card and refetch hint appear above it and
+  would otherwise not shift;
+- the position of the highlighted lyric line is **unaffected**: it aligns to
+  "7/16 of the window height", independent of where the viewport top is, so however far
+  the viewport moves down, the highlight stays put on screen.
+
+
+**中文**
+
 ### 修复
 
 - **歌曲信息块不再贴着状态栏**
@@ -5806,6 +5962,47 @@ come up empty does it report "no matching lyrics".
   关掉 App 再打开会沿用上次的结果，这次是把那个 300 毫秒的窗口也补上。
 
 ## v1.13.0 · build46
+
+### Adjustment: colour wheel shows RGB instead of hex, with manual input / 色轮改为 RGB 读数
+
+**English**
+
+The preview swatch used to show `0xDC8253C3` (ARGB hex). That string is meant for
+machines: it neither tells you whether this is the colour you want nor lets you nudge
+it.
+
+It now reads `RGB 130, 83, 195` — three decimal components a normal user can relate to.
+
+Three input fields (R / G / B) were also added for direct entry:
+
+| Location | RGB readout | Manual input |
+| --- | --- | --- |
+| Settings → Lyrics page → Lyric colour | yes | yes |
+| Settings → Overlay → Text colour | yes | yes |
+| Colour wheel inside the desktop overlay | yes | no, see below |
+
+The overlay's colour wheel is readout-only with no input fields: the overlay is a
+`FLAG_NOT_FOCUSABLE` window (it does not steal focus or block the app behind it), so it
+cannot receive keyboard input and an input field could never raise the keyboard. Use
+Settings → Overlay → Text colour to type values.
+
+Input rules: digits only, at most three, clamped to 255 above that; applied only when
+all three are valid, otherwise the colour stays as it is (so editing only R does not
+treat G as 0 and make the colour jump). Typing RGB never changes opacity — that is
+controlled independently by the checkerboard slider.
+
+- **overlay colour wheel and settings page stay in sync**
+
+  Both already read and wrote the same setting, but the panel's internal state did not
+  update when the value changed externally, so: tapping a preset swatch in settings
+  changed the colour while the wheel and readout stayed on the old value, and tapping
+  "OK" then **reverted** the colour.
+
+  The panel now resets wholesale when the external value changes, so all three
+  displays agree.
+
+
+**中文**
 
 ### 调整
 
