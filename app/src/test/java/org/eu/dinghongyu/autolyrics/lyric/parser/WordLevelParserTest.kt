@@ -224,7 +224,10 @@ class WordLevelParserTest {
 
     @Test
     fun `translation is merged into word level lines`() {
-        val trans = "[1000,2000]<0,1000,0>你好<1000,1000,0>世界"
+        // ⚠️ 译文参数走的是 **LRC 解析**（LyricParser.buildTranslationIndex），
+        // 不是 KRC。我第一次写成 KRC 格式的译文，导致索引为空、
+        // hasTranslation=false —— 是测试写错了，不是实现错了。
+        val trans = "[00:01.00]你好世界"
         val lyric = KrcParser.parse("[1000,2000]<0,1000,0>Hello<1000,1000,0>World", trans)
         assertTrue(lyric.hasTranslation)
         assertEquals("你好世界", lyric.lines[0].translation)
@@ -232,9 +235,15 @@ class WordLevelParserTest {
 
     @Test
     fun `instrumental detection`() {
-        assertEquals(true, LyricParser.isInstrumental(emptyList()))
+        assertTrue(LyricParser.isInstrumental(emptyList()))
+        // 纯音乐标记只在**普通 LRC** 里出现（源给的是一行文本）。
+        // 这里必须用 LyricParser 而不是 KrcParser —— KRC 格式解析不出
+        // 普通文本行，lines 会是空的（我第一次就写错了解析器）。
         val single = LyricParser.parse("[0:00.00]纯音乐，请欣赏")
         assertTrue(single.instrumental)
+        // 两行以上的正常歌词不应被误判为纯音乐
+        val normal = LyricParser.parse("[0:00.00]第一句\n[0:05.00]第二句")
+        assertFalse(normal.instrumental)
     }
 
     @Test
