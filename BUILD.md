@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.44-build122`。
+每个版本一个独立 Release，tag 形如 `v1.19.45-build123`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.44-build122-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.44-build122-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.45-build123-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.45-build123-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 122 / versionName 1.19.44
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 123 / versionName 1.19.45
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3650,3 +3650,26 @@ v1.19.38 的重试只认 `albumArt == null`，但播放器切歌时先发的**�
 
 副作用说明：以纯黑/全透明开场时面板初始色变为白/不透明 —— 仅
 点「确定」才落盘。
+
+
+## v1.19.45 build123：封面重比对 0.5 秒 + 换过一次就停；其余源译文排查
+
+### ① 封面重比对策略（用户拍板）
+
+- `ART_RECHECK_INTERVAL_MS` 3s → **500ms**（播放中 tick 50/100/200ms
+  一档，门控精度足够）；
+- `MetaCacheEntry` 新增 `artChanged`：同一首歌（fingerprint 相同）
+  封面内容指纹**换过一次**（两张非空图指纹不同）→ 置位，
+  `artworkRecheckDue` 随之短路 —— 观察窗 30s 名存实亡，但语义保留
+  （万一未来要支持「换回占位图再观察」）；
+- `artChanged` 只在 fingerprint 相同时才有机会置位：换歌 →
+  条目重建 → 标记复位，**切歌取新封面完全不受影响**；
+  内容没变（info === cached.info）沿用旧标记，null→art 的
+  「首次到位」不算「换过」。
+
+### ② 其余源译文排查（无问题）
+
+- 网易云：`tv=-1` 取 tlyric，无则 romalrc 音译兜底，正确传递；
+- 酷狗：KRC `[language:<base64>]` type=1 译文提取，正确传递；
+- 酷我：`<0,0>` 译文行收集成 LRC 译文，正确传递；
+- Lrclib：接口只有 synced/plain，**不提供译文**，非 bug。

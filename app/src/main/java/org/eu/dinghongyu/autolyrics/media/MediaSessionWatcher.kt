@@ -153,11 +153,16 @@ object MediaSessionWatcher {
      * 缓存照旧命中，占位图就被永久钉住 —— 用户报「除非切后台重进」
      * （那会 `metaCache.clear()` 强制重解析一次，才看到真图）。
      *
-     * 现在带封面的条目在 [ART_RECHECK_WINDOW_MS] 内每
+     * 带封面的条目在 [ART_RECHECK_WINDOW_MS] 内每
      * [ART_RECHECK_INTERVAL_MS] 重解析一次，用 [MetaInfo.artKey] 比内容：
      * 真的换了就采用新图，没换就复用旧对象（不产生任何下游发射）。
+     *
+     * v1.19.45（用户拍板）：间隔 3s → **0.5s**（占位图换真图要尽快跟上）；
+     * 且同一首歌**换过一次封面后就此收摊**（[MetaCacheEntry.artChanged]）——
+     * 真图到位后基本不会再变，继续反复 getBitmap/downsample 是白烧 CPU。
+     * 换歌时条目整体重建，标记自然复位，切歌取新封面不受影响。
      */
-    private const val ART_RECHECK_INTERVAL_MS = 3_000L
+    private const val ART_RECHECK_INTERVAL_MS = 500L
     private const val ART_RECHECK_WINDOW_MS = 30_000L
 
     private val controllers = LinkedHashMap<String, MediaController>()
@@ -245,7 +250,10 @@ object MediaSessionWatcher {
          * （播放器先发占位图、真图后到的场景，两次都是非空 Bitmap，
          * 只有内容指纹能区分）。内容没换就复用旧 [MetaInfo]，
          * 让 [PlaybackMonitor.applySession] 的「引用相同不发射」防抖照常生效，
-         * 避免观察期内每 3 秒误发一次「封面变了」。
+         * 避免观察期内每次重解析都误发一次「封面变了」。
+         *
+         * v1.19.45：观察间隔 3s → 0.5s（用户拍板）；同一首歌换过一次封面
+         * 后不再重观察（[MetaCacheEntry.artChanged]）。
          */
         val artKey: Long = 0L,
     )
@@ -276,11 +284,20 @@ object MediaSessionWatcher {
          * v1.19.43：这条曲目**第一次**解析出（或换到）当前这版封面的时刻。
          *
          * 「带封面的限时重观察」以它为锚：观察窗最多 [ART_RECHECK_WINDOW_MS]，
-         * 到点就收摊，不会对一首放了半小时的歌永远做 3 秒一次的封面重解析。
+         * 到点就收摊，不会对一首放了半小时的歌永远做封面重解析。
          * 封面内容没变时保持原锚（`info === cached.info` 的复用路径），
          * 封面换了就重新起算。
          */
         val firstParsedAt: Long = parsedAt,
+        /**
+         * v1.19.45：同一首歌的封面内容**已经换过一次**（典型：占位图 → 真图）。
+         *
+         * 用户拍板的省电策略：换过一次就不再重观察 —— 真图到位后基本
+         * 不会再变，继续 0.5 秒一次的 getBitmap/downsample 是白烧 CPU。
+         * 换歌时本条目整体重建（fingerprint 不同 → 新实例），此标记
+         * 自然复位，切歌取新封面不受影响。
+         */
+        val artChanged: Boolean = false,
     )
 
     /**
@@ -763,8 +780,10 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
             now - cached.parsedAt >= ARTWORK_RETRY_INTERVAL_MS
         // v1.19.43：缓存**已经带封面**也不能高枕无忧 —— 占位图非空，
         // 真图后到时指纹不变。限时重观察：锚点见 MetaCacheEntry.firstParsedAt。
+        // v1.19.45：换过一次封面（artChanged）就不再重观察 —— 省电。
         val artworkRecheckDue = cached != null &&
             cached.info.albumArt != null &&
+            !cached.artChanged &&
             now - cached.parsedAt >= ART_RECHECK_INTERVAL_MS &&
             now - cached.firstParsedAt <= ART_RECHECK_WINDOW_MS
         val reusable = cached != null &&
@@ -801,14 +820,30 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
             }
             info = parsed
             synchronized(lock) {
+                // v1.19.45：artChanged 只对**同一首歌**有意义（fingerprint 相同）。
+                // 换歌时 fingerprint 必然不同 → 新条目、标记复位，切歌照常取新封面。
                 metaCache[key] = MetaCacheEntry(
                     fingerprint,
                     info,
-                    firstParsedAt = if (cached != null && info === cached.info) {
+                    firstParsedAt = if (cached != null && cached.fingerprint == fingerprint && info === cached.info) {
                         cached.firstParsedAt
                     } else {
-                        // 封面缺席后首次到位 / 封面内容换了 → 观察窗重新起算
+                        // 封面缺席后首次到位 / 封面内容换了 / 换了新歌 → 重新起算
                         now
+                    },
+                    artChanged = if (cached != null && cached.fingerprint == fingerprint) {
+                        if (info === cached.info) {
+                            // 内容没变：沿用旧标记（可能已经换过一次、观察已停）
+                            cached.artChanged
+                        } else {
+                            // 内容真换了（两张非空图指纹不同）→ 记下「换过一次」，
+                            // 本轮采用新图，之后不再重观察
+                            cached.info.albumArt != null &&
+                                info.artKey != 0L &&
+                                info.artKey != cached.info.artKey
+                        }
+                    } else {
+                        false
                     },
                 )
             }
