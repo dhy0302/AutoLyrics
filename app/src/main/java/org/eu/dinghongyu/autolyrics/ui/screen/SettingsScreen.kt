@@ -337,6 +337,19 @@ private fun summaryOf(
         }
     }.joinToString(" · ")
 
+    // v1.19.63：音乐触感的摘要给「当前捕获状态」，这是用户最想一眼确认的。
+    SettingsPage.HAPTICS -> when {
+        !s.hapticsEnabled -> tr("已关闭", "Off", "已關閉")
+        else -> {
+            val intensity = when (s.hapticsIntensity) {
+                0 -> tr("轻柔", "Light", "輕柔")
+                2 -> tr("强烈", "Strong", "強烈")
+                else -> tr("适中", "Medium", "適中")
+            }
+            intensity
+        }
+    }
+
     // 副标题直接给版本号：这一页最想被用户确认的就是「我装的是哪一版」，
     // 挂在目录页上比点进去再看更省事（v1.11.0 移除液态玻璃时就是这么用的）。
     SettingsPage.ABOUT -> resolveAppVersionName(ctx)
