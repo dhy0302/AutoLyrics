@@ -235,10 +235,12 @@ class WordLevelParserTest {
 
     @Test
     fun `instrumental detection`() {
-        assertTrue(LyricParser.isInstrumental(emptyList()))
+        // 空列表 = 没有歌词，**不是**纯音乐。isInstrumental 要求
+        // 「行数 ≤ 1 且文本含纯音乐」两个条件同时成立，
+        // 空列表取不到文本 → false。这个语义是对的：
+        // 把「没取到歌词」判成纯音乐会让 UI 显示「请欣赏」而不是「未找到」。
+        assertFalse(LyricParser.isInstrumental(emptyList()))
         // 纯音乐标记只在**普通 LRC** 里出现（源给的是一行文本）。
-        // 这里必须用 LyricParser 而不是 KrcParser —— KRC 格式解析不出
-        // 普通文本行，lines 会是空的（我第一次就写错了解析器）。
         val single = LyricParser.parse("[0:00.00]纯音乐，请欣赏")
         assertTrue(single.instrumental)
         // 两行以上的正常歌词不应被误判为纯音乐
