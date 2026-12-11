@@ -6155,6 +6155,47 @@ depends on how many lines the left column has.
 
 ## v1.12.9 · build44
 
+
+### Adjustment: lyrics page header trimmed / 歌词页顶部精简
+
+**English**
+
+With the 38 dp top bar gone, the content below moved up:
+
+- the centred "Now playing" was decoration with no action — removed (it only
+  repeated information already on screen and occupied a full row);
+- the slider settings entry in the top-right duplicated the "Settings" button in
+  the bottom-right — removed. Lyrics page settings remain reachable at Settings →
+  Lyrics page.
+
+**"Refetch" stays where it was; the song info block moved up to align with it**
+
+"Refetch" was not removed — it is the only recovery path when fetching fails. It was
+already at the right end of the top bar, and with the bar gone the row below moved up,
+so its screen position barely changed (about 43 dp → 40 dp).
+
+What actually moved is the **song info block**: cover, title, artist and lyric source
+all rose, with the title going from about 99 dp to about 39 dp, landing on the same
+horizontal line as "Refetch".
+
+The right side still holds two stacked buttons: "Refetch" above, minimal-mode toggle
+below, matching the original layout where the settings entry sat directly above ⋮.
+
+**The highlighted line moved from the vertical centre to about 7/16**
+
+The highlight used to align to the vertical midpoint (8/16), which measured as too
+low — song info and "previous line" sit above while only "next line" sits below, so
+the visual weight is naturally top-heavy and centring made the line feel pushed into
+the lower half.
+
+It now sits at 7/16 from the top (about 43.8 %), leaving 7 parts above and 9 below.
+**Applies to both normal and minimal mode.**
+
+The height freed by moving the info block up went to the lyrics area, showing about
+one and a half more lines than before.
+
+**中文**
+
 ### 调整
 
 - **歌词页顶部精简：去掉「正在播放」与右上角设置入口**
@@ -6352,6 +6393,49 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.6 · build40
 
+
+### Fix: lyrics disappeared after a track change with the screen off / 熄屏切歌后歌词消失
+
+**English**
+
+With the phone locked or the app backgrounded, changing tracks left the lyrics page
+showing "No lyrics found; check the Lyric sources page" after waking, with the overlay
+blank too — yet tapping "Refetch" always worked.
+
+The cause: **network failure was mistaken for "this song has no lyrics"**. With the
+screen off Android restricts networking, so every fetch failed, and the old version
+wrote those failures into the negative cache (3-day validity), locking the song out
+after a single outage.
+
+It now distinguishes "not found" from "could not fetch":
+- results that failed due to network or API errors are **no longer cached** and are
+  retried later;
+- returning to the foreground with the current song still in "not fetched" state
+  triggers one automatic retry, so "Refetch" is no longer needed;
+- existing caches are invalidated once after upgrading, so songs already locked out
+  can recover.
+
+### Adjustment
+
+**English**
+
+- **the overlay's "lock and transparent" reverted to "lock"**: the previous release
+  coupled locking with transparency; locking now only makes the overlay ignore taps,
+  while transparency remains an independent settings switch;
+- **Settings → Display: the "in-app lyrics page" switch removed**: the in-app lyrics
+  page is the app's main screen and is always on. That switch was not wired to any
+  logic (turning it off still showed the page) and could mislead users into thinking
+  lyrics could be turned off. The description below now says "the two are independent".
+
+### Internal
+
+**English**
+
+The lyric cache file gained a format version number, used to invalidate caches written
+by older versions in one shot.
+
+**中文**
+
 ### 修复
 
 - **熄屏/后台切歌后，歌词消失且重取才能恢复**
@@ -6387,6 +6471,17 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.5 · build39
 
+
+### Adjustment: three lines of small print removed from the About page / 关于页去掉三处小字
+
+**English**
+
+Removed: the Issues hint under the QQ group, the "auto-scroll · word-by-word lyrics ·
+desktop overlay" tagline under the app name, and the "report bugs or suggest features"
+line under the contact email.
+
+**中文**
+
 ### 调整
 
 - 关于页去掉三处小字：QQ 群下方关于 Issues 的提示、
@@ -6394,6 +6489,36 @@ page is what changed, with version number and commit moved below for lookups.
   联系邮箱下方的「报bug 或提功能建议……」。
 
 ## v1.12.0 · build38
+
+
+### Optimisation: dragging the global-offset slider no longer stutters / 拖动校准滑块不再卡顿
+
+**English**
+
+That slider is stepped (about 60 steps), so dragging from one end to the other fires
+about 60 callbacks, and every settings change re-serialises all 30 preferences to disk
+and recomputes the whole lyrics page.
+
+It now takes effect **in memory immediately with a 300 ms write debounce** — lyrics
+still follow the drag in real time (calibration is a visual, real-time task) without
+hammering the disk. A final write happens when the user fully exits the app, so
+settings are not lost.
+
+**The traditional/simplified conversion table now loads in the background**, so cold
+start no longer waits 30–80 ms for it. The fetch entry waits for the table to be ready
+before working, avoiding the "table still loading → traditional title unconverted →
+search misses" class of problem that is extremely hard to reproduce.
+
+### Internal
+
+**English**
+
+- the bracket regex used by title normalisation is hoisted to a top-level singleton
+  instead of being recompiled on every call;
+- HTML entity restoration went from eight full-string copies to a single pass,
+  verified equivalent to the old implementation with 20 000 random cases.
+
+**中文**
 
 ### 优化
 
@@ -6415,6 +6540,39 @@ page is what changed, with version number and commit moved below for lookups.
   （已用两万个随机用例验证与旧实现完全等价）。
 
 ## v1.12.0 · build37
+
+
+### Fix: word highlighting ignored per-character timing and lit the whole line at once / 逐字高亮整行一瞬间亮完
+
+**English**
+
+- **word highlighting ignored individual character timings and lit the whole line
+  instantly**: build36 switched to incremental advancement to fix "highlight stuck",
+  but the baseline was **only updated in the exception branch** — so each frame
+  accumulated the total time since the clock started, growing quadratically and
+  crossing a full second of lyrics in about 0.17 s. The baseline is now updated every
+  frame, so the delta really is "since the previous frame".
+- **pausing cleared all highlighting, and resuming made the line light up entirely**:
+  the clock returned a constant `0` while paused, so the current line received `pos=0`
+  and hit the "not sung yet" dim fast path; on resume the clock was rebuilt and progress
+  reset to the real position, jumping the whole line to fully lit. The clock is now
+  **suspended** on pause with progress frozen, resuming from where it was.
+- **highlight progress is periodically recalibrated against the real playback
+  position** (every 16 frames, corrected only when the deviation exceeds 80 ms).
+  Previously it was pure accumulation, so audio-clock drift, playback speed changes or
+  seeks left an error that only grew; dragging the progress bar backwards made the
+  highlight run past the line end and light the whole line.
+
+### Internal
+
+**English**
+
+The word clock's `positionMs` parameter became an on-demand reader (`() -> Long`), so
+calibration can read the real position inside the coroutine without putting it in a
+state key — putting it in the key would restart the clock 10–20 times per second and
+freeze the word animation.
+
+**中文**
 
 ### 修复
 
@@ -6441,6 +6599,22 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.0 · build36
 
+
+### Fix: word-level highlighting stalled mid-line on long lines / 逐字高亮中途卡住
+
+**English**
+
+The clock's advance cap was written as "at most 1500 ms from the start", which means
+**a lyric line could be highlighted for at most 1.5 seconds** and then stopped. The cap
+was meant to guard against progress jumping after the screen went off or the app was
+backgrounded, but its baseline was constant within a line and never actually took
+effect — until the previous release made the baseline fixed and exposed it.
+
+It now advances by frame deltas, discarding a delta only when a single frame gap is
+abnormally large (>400 ms, i.e. 20+ dropped frames).
+
+**中文**
+
 ### 修复
 
 - **逐字高亮在长句中途卡住不动**
@@ -6454,6 +6628,38 @@ page is what changed, with version number and commit moved below for lookups.
 ---
 
 ## v1.12.0 · build35
+
+
+### Performance
+
+**English**
+
+- **the lyrics page recomposed 10–20 times per second**: playback position was a state
+  flow collected at the page top, while its only consumer (the word animation clock)
+  used it once as a baseline. It is now read on demand rather than subscribed
+  reactively, so the position value no longer enters the recomposition tree. Word
+  highlighting advances every frame on an independent clock, matching the refresh rate
+  (60–120 steps) and removing the stepped, stuttering feel caused by the polling
+  interval.
+- **three bitmap recycling paths could crash**: when the source image is small enough,
+  cover scaling returns the original object, so the cache and the playback monitor may
+  hold **the same instance**; recycling it then crashes in canvas drawing if a UI
+  recomposition is even one frame late. All of them now merely drop the reference and
+  let the GC handle it.
+- **cross-process calls on the main thread**: the per-second snapshot query read session
+  metadata across processes; it is now a zero-call existence check. Media session
+  callback registration moved off the main thread, so callbacks do not crowd it out.
+  Shared state gained proper concurrency guards, with locks covering memory structures
+  only and never spanning a cross-process call.
+- **rapid track changes could block for up to 10 seconds**: network requests were not
+  cancellable, so an old request kept running after a track change and the new song
+  waited for it. They are now cancellable async requests that propagate cancellation
+  (previously the cancellation exception was silently swallowed as "not found", making
+  the work pointless). Cache locking went from process-wide to per-song, and a race on
+  the cache-hit path was fixed. Results of stale lyric requests are discarded by
+  sequence number instead of overwriting the new song.
+
+**中文**
 
 ### 性能
 
@@ -6483,6 +6689,17 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.0 · build33
 
+
+### Fix: current line sat too low on the lyrics page / 当前行偏下
+
+**English**
+
+The current playback line was not aligned to the screen centre. After re-checking, the
+centre is now aligned using the measured line height, with measurement taken after the
+padding is applied so it does not come out 20 dp short.
+
+**中文**
+
 ### 修复
 
 - **歌词页当前行偏下**
@@ -6493,6 +6710,16 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.0 · build32
 
+
+### Adjustment: word-erase feather width changed from 1 dp to 0 dp (hard edge) / 羽化带宽改为 0dp
+
+**English**
+
+Feathering produced a greyish transition ring at the boundary, which looked like an
+outline under the light theme.
+
+**中文**
+
 ### 调整
 
 - 逐字擦除的羽化带宽度由 1dp 改为 **0dp**（硬边界）。
@@ -6501,6 +6728,15 @@ page is what changed, with version number and commit moved below for lookups.
 ---
 
 ## v1.12.0 · build30
+
+
+### Fix: word feathering extended beyond the text, especially in the overlay / 羽化超出文字范围
+
+**English**
+
+The feather width is now a fixed 1 dp instead of a percentage of the line width.
+
+**中文**
 
 ### 修复
 
@@ -6511,6 +6747,16 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.12.0 · build29
 
+
+### Fix: merged the v1.11.5 changes — word highlight misalignment fixed; default theme is now light / 合入 v1.11.5
+
+**English**
+
+Merged v1.11.5: fixes word-level highlight misalignment; default theme changed to
+light.
+
+**中文**
+
 ### 修复
 
 - 合入 v1.11.5 改动：修复逐字高亮错位；默认主题改为白天。
@@ -6519,11 +6765,27 @@ page is what changed, with version number and commit moved below for lookups.
 
 ## v1.11.5 · build27
 
+
+**English**
+
+- the workflow now publishes a full release instead of a pre-release;
+- every build produces its own Release and keeps history, so any older build can be
+  retrieved when diagnosing a problem.
+
+**中文**
+
 - 工作流改为发布正式版（不再是预发布）。
 - 每次构建生成独立 Release 并保留历史版本，便于回溯任意旧构建排查问题。
 
 ---
 
 ## v1.11.2 · build25
+
+
+**English**
+
+Initial public release.
+
+**中文**
 
 - 初始公开发布版本。
