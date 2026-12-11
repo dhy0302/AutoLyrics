@@ -29,6 +29,55 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.59 · build137
+
+### New: tap the value to type an exact number / 新增：点数值可手输
+
+**English**
+
+The four sliders on the Advanced page now show a tappable value. Tap it, type a
+number, confirm — the slider jumps to that position. Previously the only way to
+pick a value was dragging, which on a 0–5000 range cannot land on an exact number
+such as 1200.
+
+- the value is underlined while tappable, so it reads as editable;
+- input accepts digits and a decimal point only, and is clamped to the slider's
+  range on commit;
+- invalid input is silently discarded (the value stays as it was) — a dialog for
+  a mistyped digit would be more disruptive than no response;
+- a confirm button sits next to the field because some IMEs do not fire the
+  "done" action when the keyboard is dismissed.
+
+Dragging still snaps to the slider's step (5 days / 100 files / 10 MB), while
+typed input accepts any integer in range — typing 1200 files is a legitimate need
+that a 100-step slider cannot express.
+
+**中文**
+
+高级页的四个滑条现在都会显示一个可点的数值。点它、输入数字、确认，滑条自动
+跳到对应位置。此前只能拖动，在 0–5000 这种量程上根本停不到 1200 这样的准确值。
+
+- 可点时数值下方有下划线，暗示「这里能改」；
+- 输入只接受数字与小数点，提交时夹到滑条量程内；
+- 非法输入静默丢弃（保持原值）——为输错一个数字弹对话框比没反应更烦；
+- 输入框旁有「确定」按钮，因为部分输入法在收起键盘时不触发「完成」。
+
+拖动仍然吸附到刻度（5 天 / 100 个 / 10 MB），手输则接受量程内任意整数——
+「设成 1200 个文件」是真实需求，100 步一档的滑条表达不出来。
+
+### Docs: more changelog back-translation / 文档：继续回译
+
+**English**
+
+Back-translated v1.19.35 through v1.19.43, bringing the English coverage to 21 of
+104 historical sections. The rest follow the same format.
+
+**中文**
+
+已完成 v1.19.35 至 v1.19.43 的回译，历史段英文覆盖达到 21/104。其余按同格式继续。
+
+---
+
 ## v1.19.58 · build136
 
 ### New: "Advanced" settings page with user-defined cache rules / 新增：高级页与可自定义缓存规则
@@ -1055,6 +1104,55 @@ confirming commits, and cancelling writes nothing.
 
 ## v1.19.43 · build121
 
+### Fix: overlay could not be dragged, and jumped to the left edge after resizing / 修复拖不动与跳左
+
+**English**
+
+- Root cause was a v1.19.10 regression: dragging updated the window coordinates
+  but only committed layout when the bounds were clamped, so normal dragging did
+  nothing visible. The horizontal offset silently accumulated, and the next
+  layout change — pressing A+/A− to change text size — applied it all at once,
+  sliding the full-width window to the left screen edge.
+- Dragging now applies immediately, and horizontal bounds are clamped so at least
+  200 px of the window stays on screen.
+
+### Fix: cover stuck on the placeholder after a track change (players with slow artwork such as Spotify) / 修复封面卡在占位图
+
+**English**
+
+- Root cause: on track change these players first emit a *placeholder* image —
+  which is a successful, non-null read — so the retry logic, which only looked
+  for "no artwork at all", was blocked. When the real artwork arrived the track
+  fingerprint was unchanged, the cache still hit, and the placeholder was pinned
+  permanently; only backgrounding and reopening fixed it.
+- Now, for 30 seconds after artwork arrives, the content fingerprint is compared
+  every 3 seconds: real artwork is swapped in automatically, and unchanged
+  content causes no disruption. The URI-observation window was also extended from
+  20 s to 60 s.
+
+### Fix: candidate list squeezed on the manual lyric search page / 修复候选区被挤压
+
+**English**
+
+"Last automatic fetch" at the bottom is now collapsed by default and expands on
+tapping the title, with a capped height and its own scrolling, so the candidate
+list regains its full scrollable space.
+
+### Copy updates / 文本更新
+
+**English**
+
+- The *Display* summary no longer mentions the removed notification-bar lyrics;
+- the "Flowing background" subtitle no longer mentions a colour extractor (the
+  implementation is Salt-style CPU synthesis);
+- "Freeze background while paused" now matches the actual behaviour (freezes
+  about 2 s after pausing);
+- the Display page hint states the notification contains no lyrics;
+- the "Lyrics page theme" subtitle explains the text-colour mechanism
+  (Salt-style translucent text).
+
+**中文**
+
 ### 修复：桌面悬浮窗拖不动、字号缩放后跳到屏幕左边
 
 - 根因是 v1.19.10 的回归：拖动时改了窗口坐标却只在「越界被夹」时才提交布局，
@@ -1086,6 +1184,30 @@ confirming commits, and cancelling writes nothing.
 
 ## v1.19.42 · build120
 
+### Fix: "Freeze background while paused" switch did nothing / 修复冻结开关失效
+
+**English**
+
+Reported from real use: switch on, playback paused, background still animating.
+
+**Root cause**: since v1.8.2 the freeze condition read
+`freezeBackdropOnPause && !playing && state.track == null`. While paused the
+track is still there (`track != null`, the title is still on screen), so the
+condition could never hold and the switch was inert.
+
+**Fix**: freeze only after `!playing` has lasted **2 seconds**
+(`PAUSE_FREEZE_DELAY_MS`). Freezing on `!playing` alone would be wrong: external
+players (Spotify and friends) briefly stop reporting STATE_PLAYING between
+tracks, so the background would stutter during normal playback. Freezing after a
+genuine 2-second pause works, while track gaps (far shorter than 2 s) are
+unaffected.
+
+- `ui/screen/HomeScreen.kt`: freeze decision is now delay-confirmed
+  (`LaunchedEffect` + `pausedLongEnough`), with the dead `state.track == null`
+  condition removed.
+
+**中文**
+
 ### 修复：「暂停时冻结背景动画」开关失效
 
 用户实测：开关开着、暂停播放，背景照样在动。
@@ -1109,6 +1231,32 @@ MediaSession 在切歌间隙会短暂不报 STATE_PLAYING，直接冻结会让�
 
 ## v1.19.41 · build119
 
+### Lyric text colour now structurally identical to Salt: truly translucent text over the flowing light / 歌词字色与 Salt 同构
+
+**English**
+
+v1.19.40 already matched Salt for base colour and alpha solving, but one
+structural difference remained: we **pre-composited** the translucent colour with
+the background and returned a fixed opaque colour, so the text was a flat, static
+block. Salt draws **genuinely translucent text** straight onto the flowing light,
+so every pixel shows the background directly beneath it — that is where the
+"text has colour, different per song, and the surface moves with the flow" look
+comes from. This release closes that last gap:
+
+- `util/AlbumTextColor.kt`: added `translucentTextColorFor` (keeps alpha; binary
+  search on a white base → black fallback → opaque fallback colour when neither
+  works). `textColorFor` (the opaque composited version) stays for solid UI;
+- `ui/screen/HomeScreen.kt`: lyric body and lyrics-page text now use the
+  **translucent** colour drawn directly over the flowing background; solid
+  controls such as player-bar buttons keep the pre-composited opaque version
+  (`themeLyricColorSolid`) so stacked transparency cannot make them unreadable
+  (the v1.19.36 lesson);
+- reference point unchanged: the background colour being solved against is the
+  live visible average after the theme scrim (reported twice per second), with a
+  WCAG contrast target of 5.5 (Salt's own level).
+
+**中文**
+
 ### 歌词字色与 Salt 完全同构：真·半透明字直接画在流光上
 
 v1.19.40 已把基准色与 alpha 求解做到与 Salt 一致，但仍有一个结构性差异：
@@ -1129,6 +1277,50 @@ v1.19.40 已把基准色与 alpha 求解做到与 Salt 一致，但仍有一个�
 ---
 
 ## v1.19.40 · build118
+
+### Lyric colour: faithful reproduction of SaltPlayer's "translucent white/black over the cover" / 严格复刻 Salt 字色
+
+**English**
+
+User feedback: "I remember my Salt has coloured text in light mode, and it
+differs per song." The observation was right — **v1.19.39's conclusion that it is
+plain black-or-white was wrong**.
+
+**Full decompilation evidence chain** (SaltPlayer 12.9.0):
+
+1. the lyrics entry receives the cover bitmap:
+   `k81.Ԯ(ʝ, fa0, float, boolean, Song, Bitmap cover, long, qa0, fa0, tb0, int)`;
+2. cover → AndroidX Palette: `v7_14 = new …(p29)` — the class holds a Bitmap, its
+   `Ϳ()` returns `Bitmap.getConfig()`, `Ԩ(...)` reads pixels internally, exactly
+   matching `androidx.palette.graphics.Palette`;
+3. colour is bound to the cover (`f25.Ԩ`, the scrolling lyrics view):
+   `remember(Palette, cover)`;
+4. text colour = translucent colour with a dynamic alpha: `m83.Ϳ()` (a variant of
+   Material Color Utilities' `TextColorUtil`) binary-searches the minimum alpha
+   on a **white** base, falling back to black when white fails;
+   `ʝ.Ԩ(default, range)` = `default.copy(alpha = dynamic)`;
+5. the dominant colour is chosen with Material Color Utilities' swatch selection
+   (`l92.ԩ` compares population and saturation).
+
+**⭐ Key point: Salt's text has colour and differs per song because the text is
+translucent** — translucent white over a colourful cover picks up the cover's
+tint after compositing.
+
+**Changes** (`util/AlbumTextColor.kt` rewritten):
+
+- base colour is **always pure white** (not `#282828`, and not black/white by
+  theme);
+- binary-search the minimum alpha that meets the WCAG contrast target against the
+  background; if white cannot, fall back to black (Salt's own fallback);
+- return an **opaque** colour after compositing with the background — visually
+  equivalent to Salt's translucent version, but safe to use as a solid UI colour
+  (the v1.19.36 pitfall).
+
+Measured (light flowing background, 9 cover hues): text hue differs from cover
+hue by **0.0°–1.6°**, every song gets its own colour, and contrast is ≥5.5
+throughout.
+
+**中文**
 
 ### 歌词颜色：严格复刻 SaltPlayer 的「半透明白/黑压在封面上」
 
@@ -1212,6 +1404,69 @@ yg2 c = cu4.ׯ(gray, k);
 
 ## v1.19.38 · build116
 
+### Fix: no artwork after a track change (only recovered by backgrounding) / 修切歌拿不到封面
+
+**English**
+
+User report: "switching to the next track often gets no artwork; I have to go to
+the background and come back for it to load."
+
+**Root cause**: players generally publish metadata **in several steps** (title
+and artist first, artwork one beat later). The cache decided on "same fingerprint
+plus the current metadata carries an artwork key", so when the follow-up step
+**still had no artwork**, the "no artwork" result was pinned permanently — there
+was no third chance.
+
+Backgrounding and returning worked because `metaCache.clear()` inside
+`MediaSessionWatcher.start()` forced a re-parse.
+
+**Changes**:
+
+- `media/MediaSessionWatcher.kt`: cache entries record when they were parsed;
+  **a cached entry without artwork is re-parsed once 1.5 s have passed** (time
+  throttled, not every tick — that would deserialise a 4 MB bitmap each time);
+  added `invalidateArtworkCache()` which clears only the no-artwork entries
+  (targeted, so other sessions' text caches are untouched);
+- `media/PlaybackMonitor.kt`: added `refreshArtwork()` = targeted invalidation
+  plus an immediate re-fetch;
+- `ui/components/AlbumBackdrop.kt`: when both sources fail to provide artwork,
+  retry four times 1.2 s apart, covering "artwork is late" without the user
+  having to background the app.
+
+### Change: lyric colour derived from the album's dominant colour (differs per song) / 改按专辑主色算
+
+**English**
+
+User report: "in light mode Salt gives each song a different lyric colour, worked
+out from the album art; yours is the same for everything."
+
+**Confirmed by decompilation**: `androidx.media3.m83` is **AndroidX Palette's
+Swatch** (`toString()` prints `Swatch [RGB: #…] [HSL: …] [Population: …]
+[Title Text: #…] [Body Text: #…]`, matching Palette.Swatch exactly), and
+`m83.Ϳ()` computes two text colours from that swatch. The previous version
+mistook it for a plain Swatch.
+
+v1.19.37 instead picked colours by **background lightness** — brightness only, no
+hue — and under the light flowing theme the background is constantly brightened
+by a white scrim, so every song ended up nearly the same colour.
+
+**Changes**:
+
+- new `util/AlbumTextColor.kt`: take the cover's **dominant Palette colour** and
+  binary-search lightness in its **hue/saturation** until WCAG contrast against
+  the background is met, so **the text carries the cover's tint and adapts in
+  lightness**. Measured: warm red album → `#A53223`, bright yellow → `#60550F`,
+  blue → `#3357B1`, purple → `#733BB7`, all with contrast ≥5.5;
+- `ui/components/AlbumBackdrop.kt`: `rememberAlbumPalette` also returns
+  `swatchColor`, still running Palette only once per page;
+- `ui/screen/HomeScreen.kt`: lyric colour comes from `AlbumTextColor`, animated
+  with `animateColorAsState` (350 ms) on track change so it does not flash.
+
+The colour is **fixed per song and does not jitter with the flowing light** —
+the user wanted "different per song", not "flickering within one song".
+
+**中文**
+
 ### 修：切歌后拿不到封面（要切后台才恢复）
 
 用户反馈「经常切换下一首歌时获取不到封面，一定要切到后台再重新进才能获取到」。
@@ -1264,6 +1519,54 @@ yg2 c = cu4.ׯ(gray, k);
 
 ## v1.19.37 · build115
 
+### Lyric colour now truly varies continuously with the background / 字色随背景连续变化
+
+**English**
+
+User report: "the lyric colour is still fixed, not solved from the artwork like
+Salt."
+
+**Decompiling SaltPlayer 12.9.0 revealed the exact mechanism**: the play page's
+text colour is
+
+```
+le0.ޓ(baseColor, colorLambda) = baseColor.copy(alpha = lambda())
+```
+
+where the lambda binary-searches alpha against the WCAG contrast target. The key
+point: **it has no shortcut for "contrast is already sufficient, just use the
+base colour" — it always binary-searches.**
+
+This project had that shortcut, hence:
+
+| Light theme (base = dark grey #282828) | before | after (Salt's way) |
+| --- | --- | --- |
+| background (250,245,240) | `#282828` | `#646362` |
+| background (230,220,210) | `#282828` | `#565452` |
+| background (200,190,180) | `#282828` | `#434140` |
+| background (170,160,150) | `#282828` | `#2B2B2B` |
+
+The first four rows were identical — the direct cause of "the colour is fixed".
+
+**Changes**:
+
+- `util/ContrastColor.kt`: removed both shortcuts ("contrast is enough, return
+  the base colour") from `foregroundFor` and `solveMinAlpha`, so everything goes
+  through binary-searching alpha. It still returns a **composited opaque** colour,
+  visually equivalent to Salt's translucent one but safe as a solid UI colour (so
+  the v1.19.36 pitfall cannot recur);
+- `ui/components/FlowingLightFrames.kt`: sampling now only covers **the band
+  where lyrics sit** (25 %–75 % of the height) instead of the whole image
+  average — the flowing light is a gradient, so the global average can differ
+  noticeably from the actual brightness behind the text;
+- `ui/screen/SettingsPages.kt`: the colour wheel now starts from the currently
+  effective text colour instead of the theme's fixed base.
+
+Measured with a probe: contrast ≥5.5 on every background, colour varies
+continuously, and word-level highlight is clearly distinct from the sung part.
+
+**中文**
+
 ### 歌词字色改成真正「随背景连续变化」（不再是固定色）
 
 用户反馈「歌词字体颜色还是固定的，不像 Salt 那样是取色算出来的」。
@@ -1305,6 +1608,49 @@ le0.ޓ(基准色, 取色lambda) = 基准色.copy(alpha = lambda())
 
 ## v1.19.36 · build114
 
+### Fix: colour picking zeroed the alpha, making the title and buttons invisible and word highlighting dark / 修复 alpha 被清零
+
+**English**
+
+User report: "word-by-word lyrics no longer light up, the song title is gone, and
+the previous/next buttons are gone too."
+
+**Root cause was one line** (in the colour picking added by v1.19.34):
+
+```kotlin
+// prefer the base colour; if it already contrasts enough, return it opaque
+if (contrast(baseColor, background) >= ratio) {
+    return baseColor and 0x00FFFFFF      // comment says opaque; alpha is zeroed
+}
+```
+
+`and 0x00FFFFFF` **zeroes the alpha**, returning a fully transparent colour — and
+this was the **most common branch** (the base colour usually contrasts enough).
+
+Three symptoms follow:
+
+| Symptom | Mechanism |
+| --- | --- |
+| **Title missing** | the title uses `lyricColor` = the picked colour → alpha 0 → transparent |
+| **Prev/next buttons missing** | button tint = `onTextColor.copy(alpha = 0.3f)` → the base is transparent, so 0.3 of it is still transparent; the middle button uses an opaque `accent` and stayed visible |
+| **Word highlight dark** | `LyricText(highlightColor = picked /* transparent */, dimColor = copy(0.45))` made the highlight fainter than the sung part — exactly backwards |
+
+The lyric lines themselves looked fine because the whole line used
+`color.copy(alpha = if (isActive) 1f else 0.45f)`, and `copy` overwrote the alpha,
+bypassing the bug.
+
+**Fix**: `foregroundFor` now **returns an opaque colour** (translucent foreground
+composited over the background). Visually identical, but safe as a solid UI colour
+and safe to derive 0.45 / 0.3 secondary alphas from.
+
+Also fixed a performance problem: the background colour was reported **every
+frame** (24 fps), recomposing the whole page 24 times a second (flowing
+background, lyric list and player bar all re-run), which made the word animation
+drop frames. It is now throttled to **twice per second** — colour picking only
+needs to track the slow brightness drift.
+
+**中文**
+
 ### 修复：歌词颜色取色把 alpha 清零，导致歌名/按键不可见、逐字不亮
 
 用户反馈「逐字歌词不会亮了、歌曲名字也没有了、上一首和下一首的按键也没有了」。
@@ -1341,6 +1687,52 @@ if (contrast(baseColor, background) >= ratio) {
 现限流到 **2 次/秒** —— 取色只需跟上背景明暗的缓慢变化。
 
 ## v1.19.35 · build113
+
+### Cover fetching reworked so artwork updates promptly on track change / 优化封面获取
+
+**English**
+
+User report: "switching to the next track the album art does not arrive in time
+and never updates." This pass went through the whole artwork path and found three
+real defects:
+
+**① Artwork had no ownership, so the UI could not tell which track it belonged to**
+
+Artwork was a single global StateFlow, and on a track change the old and new
+metadata arrived out of order: the new track's artwork had not been reported yet
+while the old one was still in the flow, and the UI only received a bare Bitmap
+with no way to attribute it. Added `TrackCover` (artwork plus the owning track
+key), where the ownership comes from the **same** MediaMetadata as the artwork, so
+mismatches cannot happen; a mismatch is dropped rather than showing the wrong
+cover.
+
+**② The image-loading key was wrong — the actual cause of "never updates"**
+
+`remember(uri)` / `LaunchedEffect(uri)` keyed on the URI. But **many players reuse
+the same art URI between tracks** (same album, or a constant placeholder URI): the
+URI does not change, so remember never resets, the loading coroutine never
+restarts, and the artwork stays on the previous track. Now keyed on the **track**,
+which always changes.
+
+**③ A MediaSession bitmap blocked the URI path entirely**
+
+The old `bitmap ?: loaded` meant that as soon as MediaSession supplied any bitmap
+(including a placeholder drawn by the music app), the URI path was never used and
+the placeholder stayed forever. Both sources now participate, with a content
+fingerprint deciding which is newer.
+
+Three UX refinements:
+
+- the old artwork is **kept** on track change instead of flashing blank, pairing
+  with the background's 500 ms crossfade;
+- the first comparison in the observation window is **moved up to 400 ms**
+  (previously a fixed 2 s), so placeholder → real artwork no longer lags by 2 s;
+- ownership is based on `PlaybackMonitor.track` (the same source as the artwork
+  data) rather than the lyric engine's track, which only updates after lyrics are
+  matched and therefore lags a beat.
+
+
+**中文**
 
 ### 优化封面获取：切歌时封面及时更新
 

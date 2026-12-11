@@ -50,6 +50,21 @@ import org.eu.dinghongyu.autolyrics.data.UiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.pressScale
 import org.eu.dinghongyu.autolyrics.ui.theme.staggerIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.KeyboardType
+import org.eu.dinghongyu.autolyrics.i18n.tr
 
 /**
  * 设置页共用的小组件。
@@ -292,8 +307,44 @@ fun SliderRow(
      * （M3E / Miuix）的滑条实现已经在这里，复制一份必然日后分叉。
      */
     subtitle: String? = null,
+    /**
+     * v1.19.59：值可点开手动输入。
+     *
+     * 给出 [editableValue] 时，右侧数值变成可点区域，点开变成输入框；
+     * 提交后回调 [onValueChange]，滑条随之跳到对应位置。
+     *
+     * 为什么不直接用 [valueLabel] 反解析：它已经被加了单位后缀
+     * （「30 天」「20 MB」「无限」），反解析要处理单位、全角数字、
+     * 「无限」这种非数字文本，容易出错。单独传一个纯数字和单位更可靠。
+     *
+     * 为 null（默认）时行为与之前完全一致 —— 其他页面的滑条不受影响。
+     */
+    editableValue: Float? = null,
+    /** 输入框右侧显示的单位（如 "天" / "MB"）。 */
+    valueUnit: String = "",
+    /** 允许输入的范围（通常与 [valueRange] 一致）。 */
+    editableRange: ClosedFloatingPointRange<Float>? = null,
     onValueChange: (Float) -> Unit,
 ) {
+    // 编辑态：null 表示未在编辑
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // 把输入框里的文本提交成数值。非法输入直接放弃（保持原值），
+    // 不弹错误提示——滑条旁边输入一个数字，输错时「没有反应」
+    // 比弹一个对话框更少打扰。
+    fun commit() {
+        val v = draft.trim().toFloatOrNull()
+        if (v != null) {
+            val r = editableRange ?: valueRange
+            onValueChange(v.coerceIn(r.start, r.endInclusive))
+        }
+        editing = false
+        keyboard?.hide()
+    }
+
     Column(
         modifier
             .fillMaxWidth()
@@ -306,12 +357,72 @@ fun SliderRow(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = valueLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            if (editableValue != null && editing) {
+                // 输入框：宽度收窄，不把标题挤走
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it.filter { c -> c.isDigit() || c == '.' } },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.End,
+                    ),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardActions = KeyboardActions(onDone = { commit() }),
+                    modifier = Modifier
+                        .width(72.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { if (!it.isFocused && editing) commit() }
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                            RoundedCornerShape(6.dp),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    text = valueUnit,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+                // 键盘收起后「完成」不一定触发 onDone（部分输入法不发），
+                // 所以点输入框外的任意处也要提交：这里用一个确定按钮兜底。
+                Text(
+                    text = tr("确定", "OK"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .clickable { commit() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            } else {
+                Text(
+                    text = valueLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    // 可编辑时给出点击反馈：下划线暗示「这里能改」
+                    textDecoration = if (editableValue != null) TextDecoration.Underline else null,
+                    modifier = if (editableValue != null) {
+                        Modifier
+                            .clickable {
+                                draft = editableValue.toInt().toString()
+                                editing = true
+                                focusRequester.requestFocus()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+        }
+        // 进入编辑态后请求焦点（放在 composition 之后，否则会报
+        // "FocusRequester is not initialized"）
+        LaunchedEffect(editing) {
+            if (editing) focusRequester.requestFocus()
         }
         subtitle?.let {
             Spacer(Modifier.height(2.dp))

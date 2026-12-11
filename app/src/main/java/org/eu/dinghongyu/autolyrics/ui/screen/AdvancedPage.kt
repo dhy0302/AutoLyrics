@@ -82,6 +82,10 @@ fun AdvancedPage() {
                 valueRange = 0f..365f,
                 // 0 是最左端；之后按 5 天跳一档，避免 365 个刻度拉不动
                 steps = 72,
+                // v1.19.59：数值可点开手输，滑条自动跳到对应位置
+                editableValue = s.cacheTtlDays.toFloat(),
+                valueUnit = tr("天", "days"),
+                editableRange = 0f..365f,
                 subtitle = tr(
                     "已经取到的歌词保存多久。到期后会重新联网获取。拉到最左为无限（推荐）：歌词不会因为时间变旧，过期只会白费流量。",
                     "How long fetched lyrics are kept. After expiry they are re-downloaded. Leftmost means unlimited (recommended): lyrics do not get stale, so expiring only wastes data.",
@@ -89,7 +93,8 @@ fun AdvancedPage() {
             ) { v ->
                 // 滑条是连续值，取整到 5 的倍数（steps=72 已经保证了，
                 // 这里再兜一次防止浮点误差落到 4/6 这种值上）
-                val days = (Math.round(v / 5f) * 5).coerceIn(0, 365)
+                // 手输时允许任意整数（不强制 5 的倍数），拖滑条时才吸附到刻度
+                val days = v.toInt().coerceIn(0, 365)
                 SettingsStore.update { it.copy(cacheTtlDays = days) }
             }
             SettingDivider()
@@ -103,12 +108,15 @@ fun AdvancedPage() {
                 value = s.cacheNegativeTtlDays.coerceIn(0, 90).toFloat(),
                 valueRange = 0f..90f,
                 steps = 17,
+                editableValue = s.cacheNegativeTtlDays.toFloat(),
+                valueUnit = tr("天", "days"),
+                editableRange = 0f..90f,
                 subtitle = tr(
                     "确认「这首歌没有歌词」的记录保存多久。设太长会让新上架的歌词迟迟发现不了，设太短会反复查同一首不存在的歌。默认 3 天。",
                     "How long a confirmed \"this song has no lyrics\" result is remembered. Too long delays newly added lyrics; too short re-queries the same missing song repeatedly. Default 3 days.",
                 ),
             ) { v ->
-                val days = (Math.round(v / 5f) * 5).coerceIn(0, 90)
+                val days = v.toInt().coerceIn(0, 90)
                 SettingsStore.update { it.copy(cacheNegativeTtlDays = days) }
             }
         }
@@ -132,12 +140,15 @@ fun AdvancedPage() {
                 value = s.cacheMaxFiles.coerceIn(0, 5000).toFloat(),
                 valueRange = 0f..5000f,
                 steps = 49,
+                editableValue = s.cacheMaxFiles.toFloat(),
+                valueUnit = tr("个", "files"),
+                editableRange = 0f..5000f,
                 subtitle = tr(
                     "最多保留多少个缓存文件。超出后按「最久未使用」删除最旧的。",
                     "Maximum number of cached files. Beyond this, the least recently used ones are deleted first.",
                 ),
             ) { v ->
-                val n = (Math.round(v / 100f) * 100).coerceIn(0, 5000)
+                val n = v.toInt().coerceIn(0, 5000)
                 SettingsStore.update { it.copy(cacheMaxFiles = n) }
             }
             SettingDivider()
@@ -151,12 +162,15 @@ fun AdvancedPage() {
                 value = s.cacheMaxMegabytes.coerceIn(0, 500).toFloat(),
                 valueRange = 0f..500f,
                 steps = 49,
+                editableValue = s.cacheMaxMegabytes.toFloat(),
+                valueUnit = "MB",
+                editableRange = 0f..500f,
                 subtitle = tr(
                     "缓存目录最多占多少空间。与文件数上限是两道独立的闸门，任一项超了都会触发清理。",
                     "Maximum size of the cache directory. This and the file count are independent limits; exceeding either triggers cleanup.",
                 ),
             ) { v ->
-                val mb = (Math.round(v / 10f) * 10).coerceIn(0, 500)
+                val mb = v.toInt().coerceIn(0, 500)
                 SettingsStore.update { it.copy(cacheMaxMegabytes = mb) }
             }
         }
