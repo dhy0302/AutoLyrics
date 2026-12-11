@@ -51,12 +51,30 @@ object ContrastColor {
     const val LYRIC_RATIO = 5.5f
 
     /**
-     * 按背景色取一个有足够对比度的前景色。
+     * 按背景色取一个有足够对比度的**不透明**前景色。
      *
      * @param background 背景色（ARGB，必须不透明）
      * @param baseColor 首选基准色（不透明）。达不到要求时自动改用其反色。
      * @param ratio 需要的对比度（WCAG）
-     * @return 带 alpha 的前景色（ARGB）
+     * @return 不透明的前景色（ARGB，alpha 恒为 0xFF）
+     *
+     * ## v1.19.36：为什么返回**不透明**色（回归修复）
+     *
+     * 上一版返回的是「带 alpha 的前景色」（如 `#FFFFFF@161`）—— 那是 Salt
+     * 的原始语义：半透明白字压在背景上，靠合成后的观感达到对比度。
+     *
+     * 但本项目把这个色直接当作 **Compose 的 UI 颜色**用了，于是出事了：
+     *
+     * - 歌名、播放条按钮用的是 `onTextColor.copy(alpha = 0.3f)` →
+     *   0.63 × 0.3 ≈ 19% 不透明度，**在浅色背景上几乎看不见**
+     *   （用户反馈：歌曲名字没了、上一首/下一首按键没了）。
+     * - 逐字歌词的「已唱 / 未唱」两档颜色差别被吃掉：当前行 0.63 vs
+     *   非当前行 0.45，**看起来没有逐字染色**。
+     *
+     * 修法：既然取色的目的就是「得到一个看起来对的颜色」，
+     * 那就直接把半透明前景与背景**合成成不透明色**再返回 ——
+     * 观感与半透明版完全一致，但可以被安全地当作实心 UI 颜色使用，
+     * 也能正常派生出 0.45 / 0.3 这样的次级透明度。
      */
     fun foregroundFor(
         background: Int,
@@ -68,20 +86,36 @@ object ContrastColor {
             (background shr 8) and 0xFF,
             background and 0xFF,
         )
-        // 首选基准色；若它本身与背景的对比度就够，则返回不透明的基准色。
+        // 首选基准色；若它本身与背景的对比度就够，则直接用它。
+        //
+        // ⚠️ 这里**必须显式补上 alpha**。旧写法是 `baseColor and 0x00FFFFFF`，
+        // 注释写着「返回不透明的基准色」，实际却把 alpha 清成了 0 ——
+        // 返回的是**完全透明**的颜色。
+        //
+        // 而这是**最常见的分支**（基准色与背景对比度本来就够），于是：
+        //   - 歌名（lyricColor）完全透明 → 看不见
+        //   - 上一首/下一首按钮：tint = onTextColor.copy(alpha = 0.3f)
+        //     ⇒ 仍是透明的 30% → 看不见（中间那个用 accent，所以看得见）
+        //   - 逐字歌词：highlightColor 透明、dimColor 0.45
+        //     ⇒ **高亮部分反而比已唱部分更淡**，看起来就是「逐字不亮」
+        //
+        // Kotlin 里 `and` 与 `or` 同为中缀函数且优先级相同（从左到右结合），
+        // 写成 `baseColor and 0x00FFFFFF or 0xFF000000.toInt()` 虽然结果正确，
+        // 但极易被后人改错 —— 这里拆成两步写清楚。
         if (contrast(baseColor, bg) >= ratio) {
-            return baseColor and 0x00FFFFFF
+            val rgb = baseColor and 0x00FFFFFF
+            return 0xFF000000.toInt() or rgb
         }
         // 否则：二分找最小 alpha，使「基准色带该 alpha」与背景的对比度达标。
         val alpha = solveMinAlpha(baseColor, bg, ratio)
         if (alpha >= 0) {
-            return (alpha shl 24) or (baseColor and 0x00FFFFFF)
+            return compositeOver(baseColor, alpha, bg)
         }
         // 基准色怎么都不行 → 换反色再来一遍。
         val inverted = inverse(baseColor)
         val alpha2 = solveMinAlpha(inverted, bg, ratio)
         if (alpha2 >= 0) {
-            return (alpha2 shl 24) or (inverted and 0x00FFFFFF)
+            return compositeOver(inverted, alpha2, bg)
         }
         // 兜底：纯黑或纯白里挑对比度高的那个。
         return if (contrast(0xFF000000.toInt(), bg) >= contrast(0xFFFFFFFF.toInt(), bg)) {
@@ -89,6 +123,21 @@ object ContrastColor {
         } else {
             0xFFFFFFFF.toInt()
         }
+    }
+
+    /**
+     * 把半透明前景与背景合成，返回**不透明**颜色。
+     *
+     * @param fg 前景色（RGB 部分有效）
+     * @param alpha 前景不透明度（0..255）
+     * @param bg 背景色分量 [r, g, b]
+     */
+    private fun compositeOver(fg: Int, alpha: Int, bg: IntArray): Int {
+        val a = alpha / 255f
+        val r = (((fg shr 16) and 0xFF) * a + bg[0] * (1 - a)).toInt().coerceIn(0, 255)
+        val g = (((fg shr 8) and 0xFF) * a + bg[1] * (1 - a)).toInt().coerceIn(0, 255)
+        val b = ((fg and 0xFF) * a + bg[2] * (1 - a)).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     /**

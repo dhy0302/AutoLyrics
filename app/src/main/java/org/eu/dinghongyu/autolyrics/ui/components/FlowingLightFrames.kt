@@ -200,9 +200,20 @@ internal class FlowingLightFrames(
     /** 内部：循环每帧检查这个标志并启动计时。 */
     private var fadeRequested = false
 
+    /** v1.19.36：上一次上报背景色的时刻（限流用）。 */
+    private var lastBackgroundReportAt = 0L
+
     companion object {
         /** 交叉淡化时长（毫秒）—— Salt 的 AlphaAnimation duration=500。 */
         const val FADE_DURATION_MS = 500f
+
+        /**
+         * v1.19.36：背景色上报的最小间隔（毫秒）。
+         *
+         * 合成是 24fps，但取色只需 2fps —— 背景明暗变化很慢，
+         * 而每帧上报会让整页每秒重组 24 次。
+         */
+        const val BACKGROUND_REPORT_INTERVAL_MS = 500L
     }
 
     private suspend fun render(elapsedMs: Long) {
@@ -251,7 +262,20 @@ internal class FlowingLightFrames(
         // 备份上一帧，供换封面时做交叉淡化的「旧画面」。
         lastFrame = current
         current = out.asImageBitmap()
-        backgroundColor = avg
+
+        // v1.19.36：背景色**降频**上报。
+        //
+        // 取色只需要「背景大致是明是暗」，不需要逐帧精确。之前每帧上报，
+        // 会让 HomeScreen 每秒重组 24 次（流光背景 + 歌词列表 + 播放条
+        // 全被拖着重算），逐字动画也跟着掉帧。
+        //
+        // 这里限流到约 2 次/秒：取色结果依旧跟得上背景变化（背景明暗是
+        // 缓慢变化的），但重组压力降到原来的 1/12。
+        val now = System.currentTimeMillis()
+        if (now - lastBackgroundReportAt >= BACKGROUND_REPORT_INTERVAL_MS) {
+            lastBackgroundReportAt = now
+            backgroundColor = avg
+        }
     }
 
     /**

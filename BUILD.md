@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.35-build113`。
+每个版本一个独立 Release，tag 形如 `v1.19.36-build114`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.35-build113-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.35-build113-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.36-build114-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.36-build114-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 113 / versionName 1.19.35
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 114 / versionName 1.19.36
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3380,3 +3380,48 @@ URI 那条路，占位图永远显示不出来。改为两条来源都参与，�
 - `ui/components/AlbumBackdrop.kt`：重写 `rememberAlbumCover`（归属校验 +
   曲目 key + 双来源合并 + 保留旧封面 + 首查提前）。
 - `ui/screen/HomeScreen.kt`：改用带归属的封面流。
+
+
+## v1.19.36 build114：修复取色把 alpha 清零（回归）
+
+### 症状
+
+用户反馈「逐字歌词不会亮了、歌曲名字也没有了、上一首和下一首的按键也没有了」。
+
+### 根因：一行代码
+
+v1.19.34 引入的「按背景取色」里有：
+
+```kotlin
+// 首选基准色；若它本身与背景的对比度就够，则返回不透明的基准色。
+if (contrast(baseColor, background) >= ratio) {
+    return baseColor and 0x00FFFFFF      // ← alpha 被清成 0
+}
+```
+
+`and 0x00FFFFFF` 把 alpha 清零，返回**完全透明**的颜色。而这偏偏是最常见的分支。
+
+| 症状 | 机制 |
+| --- | --- |
+| 歌名不见了 | `lyricColor` = 取色结果 → alpha 0 |
+| 上一首/下一首不见了 | tint = `onTextColor.copy(alpha = 0.3f)` → 底色透明，改 alpha 也还是透明；中间那枚用 `accent` 所以看得见 |
+| 逐字不亮 | `LyricText(highlight = 透明, dim = copy(0.45))` → 高亮比已唱更淡，正好反了 |
+
+歌词行本身正常，是因为整行 Text 用 `color.copy(alpha = 1f/0.45f)` 覆盖了 alpha。
+
+### 修法
+
+`foregroundFor` 返回**不透明色**（半透明前景与背景合成后的结果）。观感一致，
+但可安全当作实心 UI 色使用，也能正常派生次级透明度。
+
+### 顺带修的性能问题
+
+背景色原先**每帧**（24fps）上报 → 整页每秒重组 24 次 → 逐字动画掉帧。
+现限流到 **2 次/秒**（`BACKGROUND_REPORT_INTERVAL_MS = 500`）。
+
+### 教训
+
+- **注释写「不透明」不等于代码不透明** —— `and 0x00FFFFFF` 是清 alpha 的经典陷阱。
+- `and` / `or` 在 Kotlin 里同为中缀函数且优先级相同，从左到右结合，
+  写 `x and 0x00FFFFFF or 0xFF000000` 极易被后人改错；应拆成两步。
+- **返回半透明色给 UI 用之前，先问「调用方会不会再乘一次 alpha」**。
