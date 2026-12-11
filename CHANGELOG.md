@@ -4775,6 +4775,49 @@ v1.18.4 的面板只观测第一级，于是「第一级正常、第二级已停
 
 ## v1.18.4 · build61
 
+### Fix: notification lyrics still frozen after switching apps (second attempt) / 第二次修这个问题
+
+**English**
+
+The previous release (1.18.2) concluded "the app is frozen by the system" and added
+a background service, but that did not fix it. This time the real cause was found.
+
+The background service does keep the app from being frozen, but **it cannot keep a
+coroutine from being killed**.
+
+Playback progress comes from querying the music app's state **10–20 times per
+second**, and that query crosses process boundaries. If the music app's process is
+reclaimed by the system, the query throws. That loop **had no exception handling**,
+so a throw ended the loop — and it ended **silently**: no crash, no error, just no
+more progress updates from that moment on.
+
+So the symptom was **identical** to "the app is frozen": lyrics stuck on one line,
+not even changing with the track. That coincidence misled the previous release.
+
+Two changes:
+
+1. **the loop now handles exceptions**; a single failed query is no longer fatal and
+   the next round continues;
+2. **a background self-check was added**: if the playback-query loop really stops, it
+   is detected and restarted automatically — no user action, no app restart.
+
+### New: "background pipeline health" panel on the Lyric sources page
+
+**English**
+
+After reproducing the problem, this page shows directly:
+
+- whether playback polling is "running" or "stopped";
+- whether the foreground service is alive;
+- whether session capture is connected;
+- how many automatic restarts have happened;
+- what the most recent exception was.
+
+The panel refreshes every second. Next time something stops updating, one glance
+shows which part to suspect instead of guessing.
+
+**中文**
+
 ### 修复
 
 **切到别的 App 后通知栏歌词还是不动（第二次修这个问题）**
@@ -4816,6 +4859,45 @@ v1.18.4 的面板只观测第一级，于是「第一级正常、第二级已停
 
 ## v1.18.3 · build60
 
+### New: tapping the notification opens the lyrics page / 点通知栏直接进歌词页
+
+**English**
+
+Tapping the notification used to do nothing. Now it opens the app **straight on the
+lyrics page** — even if you were on the "Settings → Lyrics page" sub-page, it
+returns to the lyrics page first. Opening it also forces a fresh lyric fetch, so you
+never stare at an empty page.
+
+### New: a "lock desktop lyrics" button in the notification / 新增锁定按钮
+
+**English**
+
+The notification now has three buttons:
+
+- enable / disable desktop lyrics;
+- transparent / opaque lyric background;
+- **lock / unlock desktop lyrics** (new).
+
+Once locked, the overlay becomes click-through (cannot be tapped or dragged), and
+**this notification button is the only way to unlock**.
+
+### Fix: disabling notification lyrics should not remove the whole notification / 修复通知整个消失
+
+**English**
+
+"Hide lyrics" had been implemented as "remove the entire notification" — leaving
+just a bare "notification lyrics off", with song name, artist and all three buttons
+gone.
+
+Now: with notification lyrics off, **the notification stays**, showing
+"song - artist" instead of lyrics, with all three buttons still working.
+
+In other words the switch controls only "show lyrics or not"; the notification and
+the desktop-lyrics remote stay. Same when paused: the notification is not collapsed,
+it shows the song and artist.
+
+**中文**
+
 ### 新增
 
 **点通知栏直接进入歌词页**
@@ -4853,6 +4935,33 @@ v1.18.4 的面板只观测第一级，于是「第一级正常、第二级已停
 
 ## v1.18.2 · build59
 
+### Fix: notification lyrics stopped updating after switching apps / 切到别的 App 后不更新
+
+**English**
+
+Notification lyrics used to freeze on the line shown when leaving the app,
+permanently, unaffected by track changes — while opening the app to the lyrics page
+worked fine.
+
+The cause: the app had **no background keep-alive at all**. Once backgrounded, the
+process could be frozen at any moment, stopping every background coroutine:
+progress, lyric line index and notification refresh all ceased.
+
+A background service now keeps the app running, so notification lyrics scroll with
+the song while you use other apps, and switch tracks immediately.
+
+Also note: if you had turned notification lyrics off manually, it becomes a
+persistent "AutoLyrics running" notification (held by the background service, as
+Android requires). Re-enable "notification lyrics" in settings and it returns to
+showing lyrics.
+
+- the background service and the lyric notification **share one** notification, so
+  there is no extra one;
+- with notification lyrics off, that notification shows "notification lyrics off"
+  rather than disappearing (the service needs it to stay in the background).
+
+**中文**
+
 ### 修复
 
 **切到别的App 之后，通知栏歌词不再更新**
@@ -4878,6 +4987,57 @@ v1.18.4 的面板只观测第一级，于是「第一级正常、第二级已停
 ---
 
 ## v1.18.1 · build58
+
+### Fix: album art stayed on the "record icon" placeholder until the next track / 修复封面卡占位图
+
+**English**
+
+v1.18.0 claimed this was fixed; it was not — that release's diagnosis was wrong.
+
+It assumed "image fetch failed → got null" and added backoff retries. In reality
+**an image was read successfully** — it was just the music app's own placeholder
+(a grey record icon). The code judged "got it", stopped, and none of the three
+retries ever ran.
+
+The placeholder gets replaced by real art once it is ready. Now, after obtaining an
+image, the app keeps observing for **20 seconds**, asking the music app every 2
+seconds; if the cover for the same song changes, the new one is used. Measured: real
+artwork appears about 2 seconds after a track change.
+
+Three problems that v1.18.0 introduced were also fixed:
+
+1. **retries only actually covered 2.5 seconds**, not the 7.5 seconds the comment
+   claimed — the final wait was skipped by a `break`;
+2. **the placeholder was cached**: v1.18.0 stated "Coil does not cache failures so
+   nothing to do", but a placeholder is a **successful** load and Coil caches it
+   normally. Observation must bypass the cache to see the real artwork;
+3. **the empty cover at the moment of a track change was swallowed as jitter**: the
+   second-level debounce compared against the **previous** track's artwork state, so
+   at the switch instant it blocked the new track's empty cover and the fetch logic
+   never even received a URL.
+
+### Technical detail
+
+**No image recognition** is used to decide "is this a placeholder", because it proved
+infeasible in practice: that placeholder has average saturation 0.000 and is 100 %
+greyscale, which looks trivially detectable — but the project's own logo has average
+saturation 0.048 with 93.8 % low-saturation pixels and **would be misclassified**,
+while the placeholder's edge energy is actually higher than real artwork, contrary to
+intuition. Vinyl-style real covers would be killed by such a predicate.
+
+So the approach is "observe whether the cover changed" — relying only on the fact
+"the cover for the same song changed", never guessing image content, which is safe
+for any artwork (including solid colour, monochrome or tiny images).
+
+Image comparison also avoids `Bitmap.equals()`: on Android that compares pixel by
+pixel, 100 000 pixels for a 320 px image. It uses 5×5 sampling plus an FNV hash — 25
+`getPixel` calls.
+
+### Also
+
+README and BUILD.md were brought up to date — both had been a dozen versions behind.
+
+**中文**
 
 ### 修复
 
