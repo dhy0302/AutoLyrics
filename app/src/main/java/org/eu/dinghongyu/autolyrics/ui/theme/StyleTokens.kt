@@ -62,6 +62,15 @@ object StyleTokens {
     /** Emil 的统一 tween。 */
     fun emilTween(durationMs: Int) = tween<Float>(durationMillis = durationMs, easing = EmilEasing)
 
+    /**
+     * Emil tween 的 IntOffset 版（slideInHorizontally 要 FiniteAnimationSpec<IntOffset>）。
+     * 曲线/时长与 [emilTween] 一致，保证位移与透明度同频。
+     */
+    fun emilTweenOffset(durationMs: Int) = tween<IntOffset>(
+        durationMillis = durationMs,
+        easing = EmilEasing,
+    )
+
     /** Glass 的弹簧：dampingRatio 0.75（轻微回弹）/ 中等刚度。 */
     fun glassSpring() = spring<Float>(
         dampingRatio = 0.75f,

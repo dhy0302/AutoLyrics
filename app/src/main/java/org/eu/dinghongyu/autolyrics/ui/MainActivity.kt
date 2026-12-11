@@ -33,6 +33,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.CompositionLocalProvider
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import org.eu.dinghongyu.autolyrics.data.UiStyle
@@ -407,12 +408,12 @@ private fun MainScaffold(
 
                     UiStyle.EMIL -> (
                         slideInHorizontally(
-                            tokens.emilTween(tokens.PAGE_ENTER_MS)
+                            tokens.emilTweenOffset(tokens.PAGE_ENTER_MS)
                         ) { it } +
                             fadeIn(tokens.emilTween(tokens.PAGE_ENTER_MS))
                         ) togetherWith (
                         slideOutHorizontally(
-                            tokens.emilTween(tokens.PAGE_EXIT_MS)
+                            tokens.emilTweenOffset(tokens.PAGE_EXIT_MS)
                         ) { it } +
                             fadeOut(tokens.emilTween(tokens.PAGE_EXIT_MS))
                         )
@@ -503,8 +504,8 @@ private fun SettingsShell(
 private fun ShellBody(
     title: String?,
     onBack: () -> Unit,
-    content: @Composable (Modifier) -> Unit,
     glass: Boolean,
+    content: @Composable (Modifier) -> Unit,
 ) {
     val baseModifier = if (glass) {
         Modifier.fillMaxSize().statusBarsPadding()
