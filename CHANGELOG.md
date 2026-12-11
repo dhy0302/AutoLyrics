@@ -5145,6 +5145,48 @@ logo 平均饱和度只有 0.048、93.8% 像素低饱和，**会被误判成占�
 
 ## v1.17.0 · build56
 
+### New: keep the screen on while on the lyrics page (switch, off by default) / 歌词页保持屏幕常亮
+
+**English**
+
+Settings → Lyrics page → Appearance → Keep screen on.
+
+When enabled, the screen does not sleep while you stay on the lyrics page, and it
+restores the system setting when you leave. It uses the window-level
+`FLAG_KEEP_SCREEN_ON` and **does not change the system screen timeout**, so other
+apps are unaffected.
+
+Off by default — keeping the screen on drains battery, and only people using it as a
+desk lyric sheet need it.
+
+### Fix: pausing made the flowing background "jump" / 修复暂停后背景瞬移
+
+**English**
+
+With the flowing background on, pausing should freeze the animation in place, but
+resuming made the whole background **teleport** to another appearance. The longer
+the pause, the bigger the jump.
+
+The time source was wrong. The background animation's time came from
+`rememberInfiniteTransition`, which **is completely unaffected by the freeze
+switch** and kept running while paused. Freezing was implemented as `time × 0`, so:
+
+- at the pause instant the image jumped back to the animation's starting point
+  (already wrong — pausing should keep the current appearance);
+- time kept accumulating during the pause;
+- on resume the switch returned to 1 and time jumped to "after the pause duration"
+  ⇒ teleport.
+
+Now the project maintains its own timeline: accumulating per frame while running,
+stopping completely when frozen, so the image stays put and continues from where it
+stopped. Measured: the jump drops from "pause duration" (possibly tens of minutes) to
+under one frame (0.1 s).
+
+Also: while frozen the frame callback is not even registered — previously it merely
+skipped drawing while the frame loop kept spinning.
+
+**中文**
+
 ### 新增
 
 - **歌词页保持屏幕常亮**（开关，默认关）
@@ -5183,6 +5225,32 @@ logo 平均饱和度只有 0.048、93.8% 像素低饱和，**会被误判成占�
 
 ## v1.16.0 · build55
 
+### Fix: album art stayed blank after a track change / 修复切歌后封面空白
+
+**English**
+
+Manual previous/next and automatic track changes alike, on every player, until the
+next change happened to recover it.
+
+A regression introduced by the v1.13.10 performance work.
+
+That release changed the metadata cache predicate from "compare the metadata
+instance" to "compare a content fingerprint", built from title / artist / album /
+duration / artwork URL — **but not the artwork itself**. Players generally publish
+metadata in two steps: text first (without artwork), artwork one beat later. The text
+fields are identical between the two, so the fingerprints match, the cache returned
+the "no artwork" result, and the blank was pinned until the next track.
+
+Playing the first track from a cold start was unaffected because the player supplied
+artwork all at once.
+
+The hit predicate now has one exception: when the cache holds no artwork but the
+current metadata does carry an artwork key, reuse is skipped and the metadata is
+re-parsed. Detecting the key uses `containsKey`, an O(1) query that does not
+deserialise the bitmap, so the hit rate is essentially unaffected.
+
+**中文**
+
 ### 修复
 
 - **切歌后专辑封面一直空白**
@@ -5207,6 +5275,37 @@ logo 平均饱和度只有 0.048、93.8% 像素低饱和，**会被误判成占�
 ---
 
 ## v1.15.0 · build54
+
+### New: artist aliases, so lyrics are found when platforms spell names differently / 新增歌手别名
+
+**English**
+
+The same artist is spelled differently in different platforms' metadata, so
+searching by the broadcast name misses — whether it works depends on which platform
+happens to match, pure luck:
+
+| Artist | NetEase | Kugou |
+|---|---|---|
+| 周兴哲 | 周兴哲 | **Eric周兴哲** |
+| 福禄寿 | 福禄寿 | **福禄寿FloruitShow** |
+
+A new Settings → Artist aliases page lets you add "broadcast name → names used
+elsewhere", with multiple aliases per artist (one per platform). A conservative
+built-in table ships too (two entries, both empirically confirmed missing).
+
+Two important boundaries:
+
+1. **aliases only widen the search; they never affect candidate selection.** Scoring
+   always compares the original broadcast name against candidate artist names, so a
+   wrong alias merely wastes a few requests and **cannot pick the wrong song** —
+   wrong lyrics are far worse than no lyrics.
+2. **songs without aliases cost exactly the same as before.** Variants are only
+   generated when the alias table actually matches; request counts for ordinary
+   songs are unchanged.
+
+Editing an alias refetches immediately, without waiting for the next track change.
+
+**中文**
 
 ### 新增
 
@@ -5237,6 +5336,43 @@ logo 平均饱和度只有 0.048、93.8% 像素低饱和，**会被误判成占�
 ---
 
 ## v1.14.1 · build53
+
+### Fix: the overlay's word-by-word lyrics looked janky / 修复悬浮窗逐字卡卡
+
+**English**
+
+The overlay's word-erase progress read `LyricEngine.lyricPositionSample()` directly,
+and that value follows playback polling, whose frequency is capped by the precision
+setting (200 ms power-saving / 100 ms standard / 50 ms precise). So a one-second
+character advanced in only **ten steps** at standard, five at power-saving, and the
+steps were **uneven** (the poll period is out of phase with the character timeline) —
+visible as "a character lights to thirty percent then suddenly stops".
+
+The in-app page never had this problem because it uses `rememberKaraokeClock`, which
+advances with `withFrameNanos` and uses the low-frequency position only for periodic
+calibration. The overlay had skipped the clock to save one `collectAsState`, and
+therefore skipped per-frame advancement too.
+
+It now uses the same clock, so advancement matches the in-app page (60–120 fps) and
+the low-frequency value returns to its proper role of calibration only. The clock
+runs only when "overlay visible + current line + word-by-word on + playing", suspends
+on pause, and non-current lines take a solid-colour fast path.
+
+### Fix: About page update copy / 关于页更新提示文案
+
+**English**
+
+"Detected an **already available** new version" → "A new version is available".
+
+### Other
+
+**English**
+
+Corrected a comment about when `LyricText` reads the progress value: it reads during
+**composition**, not during drawing. The old comment would have led readers to
+misjudge the optimisation.
+
+**中文**
 
 ### 修复
 
