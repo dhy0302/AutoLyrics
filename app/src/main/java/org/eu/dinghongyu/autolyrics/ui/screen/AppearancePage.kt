@@ -31,7 +31,9 @@ import org.eu.dinghongyu.autolyrics.util.SettingsStore
  * v1.19.52：「外观」页 —— 把所有「长什么样」的设置收进一处。
  *
  * 用户 2026-12-11 指定收纳清单：界面风格 / 强调色（Monet 动态取色）/
- * 预测性返回手势 / 显示方式（悬浮窗总开关）/ 歌词页 / 桌面悬浮窗。
+ * 预测性返回手势 / 显示方式（悬浮窗总开关）/ 歌词页 / 桌面悬浮窗；
+ * v1.19.53 又补了明暗切换与 OLED 纯黑（一级页标题行的太阳/月亮按钮
+ * 保留原位，两处写同一个设置）。
  *
  * 结构是「快调 + 导航」两层：
  *  - 界面风格、强调色、预测性返回、悬浮窗总开关直接放在本页（都是一步到位的项）；
@@ -46,6 +48,32 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
     val s by SettingsStore.settings.collectAsState()
 
     Column {
+        // ---- 明暗 ----
+        // v1.19.53：外观页内补一个白天/黑夜切换（用户要求）。
+        // 一级页标题行的太阳/月亮按钮保留原位，两处写同一个设置；
+        // 切换走 SettingsStore.toggleDarkMode()，与那个按钮共用同一条
+        // 「darkModeTouched」标记链路，语义完全一致。
+        GroupHeader("明暗")
+        SettingCard {
+            SwitchRow(
+                label = "夜间模式",
+                subtitle = "墨黑底 + 象牙白字；也可用一级页右上角的太阳/月亮切换",
+                checked = s.darkMode,
+                onCheckedChange = { SettingsStore.toggleDarkMode() },
+            )
+            // OLED 纯黑只在夜间有意义，白天模式下隐藏而不是禁用——
+            // 显示一个「拨了没反应」的开关只会让人困惑。
+            if (s.darkMode) {
+                SettingDivider()
+                SwitchRow(
+                    label = "OLED 纯黑",
+                    subtitle = "夜间背景用纯黑替代深灰；OLED 屏幕上黑色像素不发光，更省电",
+                    checked = s.oledBlack,
+                    onCheckedChange = { v -> SettingsStore.update { st -> st.copy(oledBlack = v) } },
+                )
+            }
+        }
+
         // ---- 界面风格 ----
         GroupHeader("界面风格")
         SettingCard {
@@ -120,6 +148,15 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
         // ---- 详细设置导航 ----
         GroupHeader("详细设置")
         SettingCard {
+            // v1.19.53：歌词居中显示——放这里而不是歌词页里，是因为它属于
+            // 「一眼可见的排版偏好」，用户在外观页就能改完看到效果。
+            // 若以后排版类开关变多，可整组搬进歌词页。
+            SwitchRow(
+                label = "歌词居中显示",
+                subtitle = "每行歌词水平居中；默认居左（与 Salt / Apple Music 一致）",
+                checked = s.lyricCentered,
+            ) { v -> SettingsStore.update { st -> st.copy(lyricCentered = v) } }
+            SettingDivider()
             NavigationRow(
                 title = "歌词页",
                 subtitle = "主题、字色、字号、译文、背景",

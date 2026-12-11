@@ -781,6 +781,15 @@ onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
 val listState = rememberLazyListState()
+    // v1.19.53：歌词对齐方式在这里读一次，传给每一行。
+    // 不在 item 里订阅：那会让每行各建一个 snapshot 观察者（几十份冗余订阅），
+    // 而且设置变化时逐行触发重组。在这里读一次，整列表只订阅一份，
+    // 变化时由父层重组统一下发，代价最小。
+    val lyricTextAlign = if (SettingsStore.settings.collectAsState().value.lyricCentered) {
+        TextAlign.Center
+    } else {
+        TextAlign.Start
+    }
     val dragging by listState.interactionSource.collectIsDraggedAsState()
     var suppressUntil by remember { mutableLongStateOf(0L) }
     var wasDragging by remember { mutableStateOf(false) }
@@ -1145,6 +1154,8 @@ BoxWithConstraints(
                 highlightColor = highlight,
                 dimColor = dim,
                 fontSize = fontSize,
+                // v1.19.53：歌词居中开关（设置 → 外观 → 歌词居中显示）
+                textAlign = lyricTextAlign,
                 onSeek = { onSeekTo(line.timeMs) },
                 // v1.12.1：把当前行的真实高度报上去，供滚动对齐用。
                 // 只有当前行需要测量——非当前行永远不是对齐目标。
@@ -1193,10 +1204,16 @@ private fun AppleLyricLine(
     positionMs: () -> Long,
     playing: Boolean,
     wordByWord: Boolean,
-showTranslation: Boolean,
-highlightColor: Color,
-dimColor: Color,
-fontSize: TextUnit,
+    showTranslation: Boolean,
+    highlightColor: Color,
+    dimColor: Color,
+    fontSize: TextUnit,
+    /**
+     * v1.19.53：歌词行对齐。默认居左（`TextAlign.Start`，Salt 与 Apple Music
+     * 的歌词都是左对齐的阅读型排版）；打开「歌词居中显示」后传 Center。
+     * 参数放末尾且带默认值，不影响既有调用点。
+     */
+    textAlign: TextAlign = TextAlign.Start,
     onSeek: () -> Unit,
     /**
      * v1.12.1：把本行的真实高度（像素）报给父级。
@@ -1288,7 +1305,7 @@ Column(
             fontSize = lineFontSize,
             fontWeight = FontWeight.Bold,
             lineHeight = lineHeight,
-            textAlign = TextAlign.Start,
+            textAlign = textAlign,
         )
     } else {
         Text(
@@ -1297,7 +1314,7 @@ Column(
             fontWeight = FontWeight.Bold,
             color = baseColor.copy(alpha = if (isActive) 1f else 0.45f),
             lineHeight = lineHeight,
-            textAlign = TextAlign.Start,
+            textAlign = textAlign,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1309,7 +1326,7 @@ Column(
             fontSize = 13.sp,
             lineHeight = 17.sp,
             color = baseColor.copy(alpha = 0.72f),
-            textAlign = TextAlign.Start,
+            textAlign = textAlign,
             modifier = Modifier.fillMaxWidth(),
         )
     }

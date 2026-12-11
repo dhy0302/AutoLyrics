@@ -146,10 +146,8 @@ fun SwitchRow(
             .pressScale(pressSource)
             .clickable(
                 interactionSource = pressSource,
-                // Emil 原则：按压反馈用 scale 表达，ripple 会和缩放打架；
-                // SALT 保留默认 indication 不动现状。
-                indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
-                    androidx.compose.foundation.LocalIndication.current else null,
+                // 按压反馈用 scale 表达，ripple 会和缩放打架（所有风格统一）。
+                indication = null,
             ) { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 13.dp),
     ) {
@@ -219,10 +217,9 @@ fun NavigationRow(
     modifier: Modifier = Modifier,
     staggerIndex: Int = -1,
 ) {
-    // v1.19.48：staggerIndex ≥ 0 时启用错峰入场（Emil/Glass 风格下生效）。
+    // staggerIndex ≥ 0 时启用错峰入场（M3E / MIUIX 风格下生效）。
     val staggerMod = if (staggerIndex >= 0) Modifier.staggerIn(staggerIndex) else Modifier
     val pressSource = remember { MutableInteractionSource() }
-    val style = LocalUiStyle.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -231,8 +228,7 @@ fun NavigationRow(
             .pressScale(pressSource)
             .clickable(
                 interactionSource = pressSource,
-                indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
-                    androidx.compose.foundation.LocalIndication.current else null,
+                indication = null,
                 onClick = onClick,
             )
             .padding(horizontal = 16.dp, vertical = 15.dp),
@@ -341,7 +337,6 @@ fun OptionGroup(
         options.forEach { (label, value) ->
             val active = value == selected
             val pressSource = remember { MutableInteractionSource() }
-            val style = LocalUiStyle.current
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -349,8 +344,7 @@ fun OptionGroup(
                     .pressScale(pressSource)
                     .clickable(
                         interactionSource = pressSource,
-                        indication = if (style == org.eu.dinghongyu.autolyrics.data.UiStyle.SALT)
-                            androidx.compose.foundation.LocalIndication.current else null,
+                        indication = null,
                     ) { onSelect(value) }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {

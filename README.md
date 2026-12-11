@@ -34,9 +34,9 @@
 
 ### 版本与历史
 
-每个版本对应一个独立 Release，tag 形如 `v1.19.52-build130`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+每个版本对应一个独立 Release，tag 形如 `v1.19.53-build131`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
 
-APK 文件名格式：`AutoLyrics-1.19.52-build130-{提交短SHA}-release.apk`
+APK 文件名格式：`AutoLyrics-1.19.53-build131-{提交短SHA}-release.apk`
 （版本名 - 构建号 - 提交短 SHA - 签名类型）
 
 > 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
@@ -423,14 +423,14 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 | compileSdk / targetSdk | 37.1 / 34 |
 | minSdk | 26 |
 | JDK | 21 |
-| 组件库 | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 |
+| 组件库 | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 · [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.3 |
 | 网络 | OkHttp 4.12 + kotlinx-coroutines |
 | 封面加载 | Coil 2.6 |
 | 主色提取 | androidx.palette |
 
 > **盐选 UI 版本锁定 2.0.10**：3.0.0-beta01 要求 Compose 1.12 + AGP 9.1 + compileSdk 37，还会拖来 `AndroidHiddenApiBypass`（隐藏 API，上架 Google Play 会被拒）等一大堆新依赖。2.0.10 的 aar-metadata 是 `minCompileSdk=1 / minAGP=1.0.0`，零门槛。
 >
-> v1.19.47 起构建链已升到 Compose 1.12 + AGP 9.4.1 + compileSdk 37.1（为引入 Glasmio），SaltUI 仍锁定 2.0.10——其声明依赖 Compose 1.7.0-alpha03，Gradle 会统一解析到 1.12.1，API 兼容性由 CI 验证。
+> v1.19.47 起构建链已升到 Compose 1.12 + AGP 9.4.1 + compileSdk 37.1，SaltUI 仍锁定 2.0.10——其声明依赖 Compose 1.7.0-alpha03，Gradle 会统一解析到 1.12.1，API 兼容性由 CI 验证（v1.19.48 曾为引入 Glasmio 升级构建链，Glasmio 因体积失控已在 v1.19.50 删除，构建链保留）。
 >
 > 另注：README 里写的 `io.github.moriafly:salt-ui` 只是 KMP 元数据入口，直接写会 404，真实 Android 产物是 `salt-ui-android`，两个都要声明。
 
@@ -481,7 +481,7 @@ CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 21 + Gradle 9.6.0
 | [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi) | GPL-3.0 | 第三方网关接口契约参考 |
 | [Replica0110/Lyrico-Plugins](https://github.com/Replica0110/Lyrico-Plugins) | 上游未声明 | 酷我加密通道与 QQ QRC 解密的**协议**参考（本项目为 Kotlin 重写，未复制代码） |
 | [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC) | GPL-3.0 | 酷我协议与 `[kuwo:xxx]` 逐字换算的原始说明；其 `tripledes.py` 是 QQ QRC 解密的同族实现 |
-| [MetrolistGroup/Metrolist](https://github.com/MetrolistGroup/Metrolist) | GPL-3.0 | 流动背景的参考：模糊封面多层错位采样 + 暗色蒙层（本项目为 Android-only AGSL 独立实现） |
+| [MetrolistGroup/Metrolist](https://github.com/MetrolistGroup/Metrolist) | GPL-3.0 | 流动背景的形态参考：模糊封面多层错位采样 + 暗色蒙层（本项目为 CPU 逐帧合成的 Salt 管线复刻） |
 
 上述参考仅用于**理解协议与格式**。所有解析器（`KrcParser` / `YrcParser` / `QrcParser` / `LyricParser`）
 以及酷我 XOR 通道、QQ 3DES 解密均为本项目独立实现的 Kotlin 重写，未复制上述项目的源代码。
@@ -490,7 +490,7 @@ CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 21 + Gradle 9.6.0
 > 「歌词解析流程参考了以下开源项目」分组里。GPL-3.0 §5(d) 要求
 > 保留版权标注与声明，只写在源码注释里对最终用户不构成署名。
 
-组件库：[moriafly/salt-ui](https://github.com/moriafly/salt-ui)（Apache-2.0） · 封面：[Coil](https://github.com/coil-kt/coil)（Apache-2.0）
+组件库：[moriafly/salt-ui](https://github.com/moriafly/salt-ui)（Apache-2.0） · [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0） · 封面：[Coil](https://github.com/coil-kt/coil)（Apache-2.0）
 
 ---
 

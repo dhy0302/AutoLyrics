@@ -337,6 +337,9 @@ fun AutoLyricsTheme(
     dynamic: Boolean = false,
     // v1.19.52：自定义强调色（ARGB，0 = 内置钢蓝）。仅在未启用动态取色时生效。
     accent: Int = 0,
+    // v1.19.53：OLED 纯黑模式。仅夜间生效：背景组全部压到纯黑，
+    // 分组卡片微抬升一档以保持层级可辨。
+    oled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     SaltTheme(
@@ -359,10 +362,27 @@ fun AutoLyricsTheme(
         }
         // v1.19.52：自定义强调色 → 覆盖 primary（开关选中态、标题、色轮描边等）。
         // 只染 primary 一处：secondary/tertiary 继续跟随主题，避免整版配色失控。
-        val m3Scheme = if (accent != 0 && !(dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)) {
+        val accentScheme = if (accent != 0 && !(dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)) {
             baseScheme.copy(primary = Color(accent))
         } else {
             baseScheme
+        }
+        // v1.19.53：OLED 纯黑。最后一步套上去，动态取色/自定义强调色的
+        // primary 不受影响，只压暗背景组。层级关系保持与常规夜间一致：
+        // background < surfaceContainer < High < Highest（相邻一档微抬升）。
+        val m3Scheme = if (dark && oled) {
+            accentScheme.copy(
+                background = Color.Black,
+                surface = Color.Black,
+                surfaceContainerLowest = Color.Black,
+                surfaceContainerLow = Color.Black,
+                surfaceContainer = Color(0xFF0A0A0A),
+                surfaceContainerHigh = Color(0xFF131313),
+                surfaceContainerHighest = Color(0xFF1C1C1C),
+                surfaceVariant = Color(0xFF111111),
+            )
+        } else {
+            accentScheme
         }
         MaterialTheme(
             colorScheme = m3Scheme,

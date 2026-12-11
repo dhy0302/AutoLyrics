@@ -256,12 +256,29 @@ data class Settings(
     val darkMode: Boolean = false,
 
     /**
-     * v1.19.48：App 内界面风格。v1.19.51 起三选一（Salt 经典 / Miuix / M3 Expressive）。
+     * App 内界面风格。v1.19.53 起二选一（Material 3 Expressive / Miuix），
+     * 默认 M3E（Salt 经典已删除——它与 M3E 太像）。
      *
      * 只作用于设置页、歌词源页等 App 内界面；歌词页与桌面悬浮窗不受影响
      * （见 [UiStyle] 的说明）。
      */
-    val uiStyle: UiStyle = UiStyle.SALT,
+    val uiStyle: UiStyle = UiStyle.M3E,
+
+    /**
+     * v1.19.53：OLED 纯黑模式。夜间（darkMode = true）时把 App 内界面的
+     * 背景从深灰换成纯黑（#000000），OLED 屏幕上黑色像素不发光，更省电。
+     * 白天模式不受影响；歌词页与桌面悬浮窗不受影响。
+     */
+    val oledBlack: Boolean = false,
+
+    /**
+     * v1.19.53：歌词居中显示。`false`（默认）= 居左，与 Salt / Apple Music
+     * 的阅读型排版一致；`true` = 每行水平居中（长句折行时两行都居中）。
+     *
+     * 只影响 App 内歌词页；桌面悬浮窗是压在别的 App 上的小窗，
+     * 居中会让它看起来像弹窗而不是字幕条，故不变。
+     */
+    val lyricCentered: Boolean = false,
 
     /**
      * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
@@ -559,6 +576,8 @@ object SettingsStore {
                 dynamicColor = jo.optBoolean("dynamicColor", true),
                 predictiveBack = jo.optBoolean("predictiveBack", true),
                 accentColor = jo.optInt("accentColor", 0),
+                oledBlack = jo.optBoolean("oledBlack", false),
+                lyricCentered = jo.optBoolean("lyricCentered", false),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -617,6 +636,8 @@ object SettingsStore {
         jo.put("dynamicColor", s.dynamicColor)
         jo.put("predictiveBack", s.predictiveBack)
         jo.put("accentColor", s.accentColor)
+        jo.put("oledBlack", s.oledBlack)
+        jo.put("lyricCentered", s.lyricCentered)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

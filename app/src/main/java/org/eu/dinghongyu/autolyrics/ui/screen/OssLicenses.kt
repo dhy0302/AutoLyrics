@@ -27,18 +27,18 @@ package org.eu.dinghongyu.autolyrics.ui.screen
  *  1. **它自己就是一个要署名的开源库**，加了它这份清单里还得再列自己一行，
  *     有点讽刺。
  *  2. 它要求 Gradle 插件在构建期生成 JSON 资源，会和本项目已有的
- *     AGP 8 + Kotlin 2.0 + Compose 1.7.5 这套版本组合产生额外的兼容风险——
+ *     AGP 9 + Kotlin 2.4 + Compose 1.12 这套版本组合产生额外的兼容风险——
  *     为了一个纯展示页面去动构建链路，不划算。
  *
  * ## 版本号的来源
  *
  * **直接依赖**的版本号逐条抄自 `app/build.gradle.kts` 的 `dependencies`，
- * 带 BOM 解析结果的另在条目里注明。**传递依赖**的版本号取自
- * `./gradlew :app:dependencies` 的实际输出，不是凭记忆写的。
+ * 带 BOM 解析结果的另在条目里注明。**传递依赖**的版本取自依赖声明方
+ * 的 POM（例如 activity-compose 1.13.0 要求 core-ktx ≥ 1.18.0）——
+ * Gradle 冲突消解取最高版本，所以这里写的是实际生效的下限。
  *
- * ⚠️ 两类都只覆盖「用户能感知到、且有独立项目主页」的库，不是完整的依赖树
- * （完整树有 290 余项，绝大多数是 AndroidX / Compose 的内部模块）。
- * 升级依赖时记得同步这里。
+ * ⚠️ 两类都只覆盖「用户能感知到、且有独立项目主页」的库，不是完整的依赖树。
+ * 升级依赖时记得同步这里（v1.19.53 随构建链升级全面刷新过一次）。
  */
 
 /** 一个开源库条目。 */
@@ -86,23 +86,33 @@ private val OSS_LIBS: List<OssLib> = listOf(
         version = "2.0.10",
         license = "Apache License 2.0",
         url = "https://github.com/Moriafly/SaltUI",
-        usage = "整套界面设计语言，设置页与歌词页的视觉规范来自它",
+        usage = "应用主题容器（SaltTheme）与歌词页组件的设计语言来源；" +
+            "流光背景的合成管线也是对 SaltPlayer 的逆向复刻",
+    ),
+    OssLib(
+        name = "Miuix",
+        artifact = "top.yukonga.miuix.kmp:miuix-ui-android",
+        version = "0.9.3",
+        license = "Apache License 2.0",
+        url = "https://github.com/compose-miuix-ui/miuix",
+        usage = "「Miuix 风格」界面风格的卡片、开关与主题配色（MIUI/HyperOS 观感）",
     ),
     OssLib(
         name = "Jetpack Compose",
         artifact = "androidx.compose.ui:ui / ui-tooling-preview",
-        version = "1.7.5",
+        version = "1.12.1",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/compose",
-        usage = "全部界面基于它构建，版本由 Compose BOM 2024.10.01 统一管理",
+        usage = "全部界面基于它构建，版本由 Compose BOM 2026.09.00 统一管理",
     ),
     OssLib(
         name = "Compose Material 3",
         artifact = "androidx.compose.material3:material3",
-        version = "1.3.1",
+        version = "1.4.0",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/compose/designsystems/material3",
-        usage = "设置页与歌词页的 Material 3 主题、控件与对话框实现",
+        usage = "设置页与歌词页的 Material 3 主题、控件与对话框实现；" +
+            "「Material 3 Expressive」风格的动效参数取自其 expressive 规范",
     ),
     OssLib(
         name = "Compose Multiplatform",
@@ -115,15 +125,15 @@ private val OSS_LIBS: List<OssLib> = listOf(
     OssLib(
         name = "AndroidX Core KTX",
         artifact = "androidx.core:core-ktx",
-        version = "1.13.1",
+        version = "1.18.0",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/core",
-        usage = "Kotlin 扩展函数与向后兼容的系统 API",
+        usage = "Kotlin 扩展函数与向后兼容的系统 API（版本随 activity-compose 1.13.0 的要求提升）",
     ),
     OssLib(
         name = "AndroidX Lifecycle",
         artifact = "androidx.lifecycle:lifecycle-runtime-ktx / -compose",
-        version = "2.8.7",
+        version = "2.9.4",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/lifecycle",
         usage = "生命周期感知的状态与协程作用域，界面状态按生命周期启停订阅",
@@ -131,10 +141,10 @@ private val OSS_LIBS: List<OssLib> = listOf(
     OssLib(
         name = "AndroidX Activity Compose",
         artifact = "androidx.activity:activity-compose",
-        version = "1.9.2",
+        version = "1.13.0",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/activity",
-        usage = "Activity 与 Compose 的桥接，承载「关于」等各个子页",
+        usage = "Activity 与 Compose 的桥接；预测性返回手势的进度回调也由它提供",
     ),
     OssLib(
         name = "AndroidX SavedState",
@@ -169,25 +179,17 @@ private val OSS_LIBS: List<OssLib> = listOf(
         usage = "专辑封面的异步加载与磁盘缓存",
     ),
     OssLib(
-        name = "Accompanist Drawable Painter",
-        artifact = "accompanist-drawablepainter",
-        version = "0.32.0",
-        license = "Apache License 2.0",
-        url = "https://github.com/google/accompanist",
-        usage = "把 SVG 矢量图转成 Painter 绘制（随 SaltUI 依赖链引入）",
-    ),
-    OssLib(
         name = "Material Components for Android",
         artifact = "material",
         version = "1.10.0",
         license = "Apache License 2.0",
         url = "https://github.com/material-components/material-components-android",
-        usage = "Material3 主题与部分控件的基础实现（随依赖链引入）",
+        usage = "Material3 主题与部分控件的基础实现（随 SaltUI 依赖链引入）",
     ),
     OssLib(
         name = "Kotlin Coroutines",
         artifact = "kotlinx-coroutines-android / -core",
-        version = "1.8.1",
+        version = "1.9.0",
         license = "Apache License 2.0",
         url = "https://github.com/Kotlin/kotlinx.coroutines",
         usage = "歌词抓取、播放状态轮询、逐字动画时钟的异步调度",
@@ -195,7 +197,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
     OssLib(
         name = "Kotlin Standard Library",
         artifact = "kotlin-stdlib",
-        version = "2.0.21",
+        version = "2.4.21",
         license = "Apache License 2.0",
         url = "https://github.com/JetBrains/kotlin",
         usage = "语言运行时",

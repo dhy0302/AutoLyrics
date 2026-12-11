@@ -19,15 +19,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -64,6 +65,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 dark = settings.darkMode,
                 dynamic = settings.dynamicColor,
                 accent = settings.accentColor,
+                oled = settings.oledBlack,
             ) {
                 // v1.19.48：界面风格贯穿全树。组件深处直接读 LocalUiStyle，
                 // 不必层层传参；风格切换即改设置，下一帧整树重组生效。
@@ -324,21 +328,76 @@ private fun MainScaffold(
      * 系统返回键：先退二级页 → 再退覆盖页 → 最后才交给系统（退出 App）。
      * 没有这一层的话，用户在设置二级页按返回会被直接踢出应用。
      */
-    BackHandler(enabled = nav.hasOverlay) { nav.back() }
-
     // v1.19.51：预测性返回手势开关（Android 13+）。
     //
-    // 开（predictiveBack=true）：本回调禁用。覆盖页打开时由上面的 BackHandler
-    //   接住（关闭页面）；覆盖页全关时没有任何回调接住返回 —— 系统侧的
-    //   enableOnBackInvokedCallback 生效，播放「预览回桌面」的预测动画。
+    // 开（predictiveBack=true）：本回调禁用。覆盖页打开时由下面的预测回调
+    //   接住（跟手动画 + 关闭页面）；覆盖页全关时没有任何回调接住返回 ——
+    //   系统侧的 enableOnBackInvokedCallback 生效，播放「预览回桌面」的预测动画。
     //
     // 关（predictiveBack=false）：本回调启用。OnBackPressedDispatcher 的规则是
-    //   **后注册者优先生效**，所以它必须注册在覆盖页 BackHandler **之前**：
+    //   **后注册者优先生效**，所以它必须注册在覆盖页预测回调 **之前**：
     //   覆盖页开着时仍由覆盖页先接住（关闭页面），只有到达根层级才轮到它
     //   finish——有回调接住返回事件，系统就不播放预测动画，观感即旧版的
     //   「按返回立即退出」。
     val predictiveBack = SettingsStore.settings.collectAsState().value.predictiveBack
     BackHandler(enabled = !predictiveBack) { onFinishActivity() }
+
+    // ---- v1.19.53：覆盖页的「App 内预测性返回」（官方文档对齐）----
+    //
+    // 官方文档（developer.android.google.cn/guide/navigation/custom-back/
+    // predictive-back-gesture）：App 内的预测性返回 = 用 OnBackPressedCallback 的
+    // handleOnBackStarted / handleOnBackProgressed / handleOnBackCancelled
+    // 三段回调拿到**手势进度**，让页面内容跟着手指走——
+    // v1.19.51 只做了 manifest opt-in，页面在返回时仍是瞬间关闭，
+    // 这不是官方定义的预测性返回。
+    //
+    // 进度驱动的变换用官方示例的公式：页面按手势起始边缘的方向平移
+    // translationX = ±width × progress（从左边缘滑入 → 页面向左退，
+    // 从右边缘 → 向右退）。用 graphicsLayer 的 lambda 读进度状态：
+    // 只重绘图层不重组，跟手不卡。
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backEdgeSign by remember { mutableFloatStateOf(-1f) }
+    DisposableEffect(backDispatcher, nav.hasOverlay, predictiveBack) {
+        val callback = object : OnBackPressedCallback(nav.hasOverlay) {
+            override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                // 开关关闭 = 彻底旧版行为：不跟踪进度，返回瞬间完成。
+                if (!predictiveBack) return
+                // ⚠️ 属性名是 swipeEdge（不是 touchEdge），且是 Int 而非枚举。
+                // 官方文档的示例代码用的是 BackEvent.touchEdge 的 object 形式，
+                // 而 androidx 的兼容层 BackEventCompat 把两者拆开：
+                // 边缘叫 swipeEdge，值仍是 BackEventCompat.EDGE_LEFT / EDGE_RIGHT。
+                backEdgeSign = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) 1f else -1f
+                backProgress = 0f
+            }
+
+            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                if (!predictiveBack) return
+                backProgress = backEvent.progress
+            }
+
+            override fun handleOnBackCancelled() {
+                // 手势取消（没滑过阈值）：页面弹回原位。
+                backProgress = 0f
+            }
+
+            override fun handleOnBackPressed() {
+                // 手势提交：复位进度，交给 AnimatedContent 的弹簧退出动画。
+                backProgress = 0f
+                nav.back()
+            }
+        }
+        backDispatcher?.addCallback(callback)
+        onDispose { callback.remove() }
+    }
+
+    /** 预测性返回进度驱动的变换层（挂在覆盖页内容上，见上面的说明）。 */
+    val predictiveBackLayer = Modifier.graphicsLayer {
+        if (backProgress > 0f) {
+            translationX = backEdgeSign * size.width * backProgress
+            alpha = 1f - 0.25f * backProgress
+        }
+    }
 
     // ---- v1.8.3：把「歌词页是否在前台」同步给悬浮窗控制器 ----
     //
@@ -403,9 +462,10 @@ private fun MainScaffold(
 
         // v1.19.48：覆盖层切换从裸 if 硬切改为 AnimatedContent 风格化转场。
         //
-        //  - SALT：EnterTransition.None——与旧版行为完全一致（瞬间替换）；
-        //  - MIUIX：弹簧推入——新页从右 1/4 处弹入（视差），旧页向右 1/3 弹出。
-        //    （v1.19.50：EMIL/GLASS 分支已随 Glasmio 移除。）
+        //  - M3E（默认）：官方 expressive 弹簧推入——新页从右 1/4 处弹入（视差），
+        //    旧页向右 1/3 弹出；
+        //  - MIUIX：同款弹簧推入（MIUI 动效语言同为弹簧）。
+        //    （v1.19.50：EMIL/GLASS 分支随 Glasmio 移除；v1.19.53：SALT 移除。）
         //
         // 用 sealed target 而不是直接拿 (overlay, subPage) 当 state：
         // AnimatedContent 靠 equals 判断目标变化，sealed 单例最稳；
@@ -423,12 +483,8 @@ private fun MainScaffold(
             transitionSpec = {
                 val tokens = StyleTokens
                 when (uiStyle) {
-                    UiStyle.SALT ->
-                        EnterTransition.None togetherWith
-                            ExitTransition.None
-
-                    // v1.19.51：M3 Expressive——官方 expressive 空间弹簧（0.8/380，
-                    // ExpressiveMotionTokens 的精确数值），比 MIUIX 更「弹」一档。
+                    // v1.19.53：M3 Expressive（默认）——官方 expressive 空间弹簧
+                    //（0.8/380，ExpressiveMotionTokens 的精确数值）。
                     UiStyle.M3E -> (
                         slideInHorizontally(
                             tokens.m3eSpringOffset()
@@ -458,27 +514,35 @@ private fun MainScaffold(
             label = "shellTransition",
         ) { t ->
             when (t) {
-                is ShellTarget.Sub -> SettingsShell(
-                    title = t.page.title,
-                    onBack = { nav.back() },
-                ) { pad ->
-                    SettingsSubPageContent(
-                        page = t.page,
-                        permTick = permTick,
-                        modifier = pad,
-                        // v1.19.52：外观页内导航到歌词页/悬浮窗需要一级页同款跳转
-                        onOpenPage = { nav.openSettings(it) },
-                    )
+                // v1.19.53：三个覆盖页内容都挂预测性返回进度层——
+                // 返回手势进行中页面跟手平移，None（歌词页）不动。
+                is ShellTarget.Sub -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
+                    SettingsShell(
+                        title = t.page.title,
+                        onBack = { nav.back() },
+                    ) { pad ->
+                        SettingsSubPageContent(
+                            page = t.page,
+                            permTick = permTick,
+                            modifier = pad,
+                            // v1.19.52：外观页内导航到歌词页/悬浮窗需要一级页同款跳转
+                            onOpenPage = { nav.openSettings(it) },
+                        )
+                    }
                 }
 
-                ShellTarget.SettingsHome -> SettingsShell(
-                    title = null,
-                    onBack = { nav.back() },
-                ) { pad ->
-                    SettingsScreen(permTick = permTick, onOpenPage = { nav.openSettings(it) }, modifier = pad)
+                ShellTarget.SettingsHome -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
+                    SettingsShell(
+                        title = null,
+                        onBack = { nav.back() },
+                    ) { pad ->
+                        SettingsScreen(permTick = permTick, onOpenPage = { nav.openSettings(it) }, modifier = pad)
+                    }
                 }
 
-                ShellTarget.Sources -> SourcesShell(onBack = { nav.back() })
+                ShellTarget.Sources -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
+                    SourcesShell(onBack = { nav.back() })
+                }
 
                 ShellTarget.None -> Box(Modifier.fillMaxSize())
             }
@@ -511,27 +575,33 @@ private fun SettingsShell(
     content: @Composable (Modifier) -> Unit,
 ) {
     when (LocalUiStyle.current) {
-        // v1.19.51：M3E 不包壳——material3 1.4.0 stable 把 MaterialExpressiveTheme/
-        // MotionScheme 收回了 internal（alpha 里才公开），CI 实测确认。
-        // M3E 的 expressive 观感全部来自我们自实现的部分：
-        // StyleTokens.m3eSpring（官方 0.8/380 弹簧）驱动的转场/按压缩放/
-        // 错峰入场 + SettingCard 的 20dp 大圆角 + M3 组件默认动效。
-        // 这几样才是用户看得见的差异，MaterialExpressiveTheme 只影响
-        // material3 组件内部动画，砍掉不影响观感。
-        UiStyle.M3E, UiStyle.MIUIX -> {
-            if (LocalUiStyle.current == UiStyle.MIUIX) {
-                val settings by SettingsStore.settings.collectAsState()
-                MiuixTheme(
-                    colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
-                ) {
-                    ShellBody(title = title, onBack = onBack, content = content)
-                }
-            } else {
+        // MIUIX：整壳包进 MiuixTheme——提供 miuix Card/Switch 的官方配色与底色。
+        // MiuixTheme 不包 MaterialTheme，壳内 M3 文字颜色仍跟随项目的白天/夜间主题。
+        // v1.19.53：OLED 纯黑——夜间 + oledBlack 时 miuix 的背景/表面换纯黑。
+        UiStyle.MIUIX -> {
+            val settings by SettingsStore.settings.collectAsState()
+            MiuixTheme(
+                colors = if (settings.darkMode) {
+                    if (settings.oledBlack) {
+                        darkColorScheme(background = Color.Black, surface = Color.Black)
+                    } else {
+                        darkColorScheme()
+                    }
+                } else {
+                    lightColorScheme()
+                },
+            ) {
                 ShellBody(title = title, onBack = onBack, content = content)
             }
         }
 
-        else -> ShellBody(title = title, onBack = onBack, content = content)
+        // M3E（默认）：不包额外主题——material3 1.4.0 stable 把
+        // MaterialExpressiveTheme/MotionScheme 收回了 internal（alpha 里才公开，
+        // CI 实测确认）。expressive 观感全部来自自实现的部分：
+        // StyleTokens.m3eSpring（官方 0.8/380 弹簧）驱动的转场/按压缩放/
+        // 错峰入场 + SettingCard 的 20dp 大圆角 + M3 组件默认动效。
+        // OLED 纯黑由 AutoLyricsTheme 的 surface/background 直接给出。
+        UiStyle.M3E -> ShellBody(title = title, onBack = onBack, content = content)
     }
 }
 
@@ -572,9 +642,9 @@ private fun ShellBody(
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
     when (LocalUiStyle.current) {
-        // v1.19.51：M3E 与 SALT 同壳（见 SettingsShell 的说明——
-        // MaterialExpressiveTheme 在 material3 1.4.0 stable 是 internal）。
-        UiStyle.M3E, UiStyle.SALT -> Column(
+        // v1.19.51：M3E（默认）——expressive 观感来自自实现的部分
+        // （弹簧转场/按压/错峰 + 20dp 大圆角卡片），壳层与 SALT 同构。
+        UiStyle.M3E -> Column(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
@@ -587,7 +657,15 @@ private fun SourcesShell(onBack: () -> Unit) {
         UiStyle.MIUIX -> {
             val settings by SettingsStore.settings.collectAsState()
             MiuixTheme(
-                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+                colors = if (settings.darkMode) {
+                    if (settings.oledBlack) {
+                        darkColorScheme(background = Color.Black, surface = Color.Black)
+                    } else {
+                        darkColorScheme()
+                    }
+                } else {
+                    lightColorScheme()
+                },
             ) {
                 Column(
                     Modifier

@@ -27,30 +27,28 @@ import org.eu.dinghongyu.autolyrics.data.UiStyle
 /**
  * 当前界面风格。MainActivity 在根部提供；组件里直接读，
  * 不用层层传参——风格的受益方正是最深处的那些小控件。
+ * v1.19.53：SALT 已删除，默认 M3E。
  */
-val LocalUiStyle = staticCompositionLocalOf { UiStyle.SALT }
+val LocalUiStyle = staticCompositionLocalOf { UiStyle.M3E }
 
 /**
- * v1.19.50：按压缩放反馈（MIUIX 风格）。
+ * 按压缩放反馈。
  *
  * 与 [androidx.compose.foundation.clickable] 共享同一个
  * [MutableInteractionSource]——把按下状态收集出来驱动 scale，
  * 而不是像 ripple 那样另画一层。
  *
- *  - SALT：原样返回（不动行，保持现状零变化）；
- *  - MIUIX：iOS/MIUI 弹簧（dampingRatio 0.75），带一点回弹吸附感；
- *  - M3E：官方 expressive 弹簧（0.8/380），M3E 的 bouncy 动效语言。
+ *  - M3E：官方 expressive 弹簧（0.8/380），bouncy 动效语言；
+ *  - MIUIX：iOS/MIUI 弹簧（dampingRatio 0.75），回弹吸附感。
  *
  * 注意放在 `.clickable` **之前**：graphicsLayer 缩放的是含背景的整块行。
  */
 @Composable
 fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
-    val style = LocalUiStyle.current
-    if (style == UiStyle.SALT) return this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) StyleTokens.PRESS_SCALE else 1f,
-        animationSpec = if (style == UiStyle.M3E) StyleTokens.m3eSpring() else StyleTokens.styleSpring(),
+        animationSpec = if (LocalUiStyle.current == UiStyle.M3E) StyleTokens.m3eSpring() else StyleTokens.styleSpring(),
         label = "pressScale",
     )
     return graphicsLayer {
@@ -60,11 +58,10 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
 }
 
 /**
- * v1.19.50：列表行错峰入场（MIUIX 风格）。
+ * 列表行错峰入场。
  *
  * 挂在进入页面时希望「依次浮现」的行上：初始 alpha 0 / 下移 16dp，
  * 按 index 依次延迟（30ms 起，每项 +45ms，封顶 280ms）后弹起。
- * SALT 原样返回。
  *
  * 只对常驻组合的行使用（设置一级页的目录行就是）；
  * LazyColumn 的可回收 item 滚回视口会重放动画，若不希望那样
@@ -72,8 +69,6 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
  */
 @Composable
 fun Modifier.staggerIn(index: Int): Modifier {
-    val style = LocalUiStyle.current
-    if (style == UiStyle.SALT) return this
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val delayMs = minOf(

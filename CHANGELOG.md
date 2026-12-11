@@ -11,6 +11,71 @@
 
 ---
 
+## v1.19.53 · build131
+
+### 删除 Salt 经典风格，默认改为 Material 3 Expressive
+
+Salt 经典与 M3E 观感高度重合，保留两套只是让选择变复杂。界面风格回到**二选一**：
+
+- **Material 3 Expressive**（默认）：可调数值弹簧转场 + 20dp 大圆角卡片；
+- **Miuix 风格**：MIUI/HyperOS 观感。
+
+曾选过 Salt 的用户升级后自动落到 M3E（观感连续，两者本就一脉）。
+
+### 新增：OLED 纯黑模式
+
+外观页「明暗」分组新增开关（仅夜间模式显示）：夜间背景由深灰换成**纯黑**，
+OLED 屏幕上黑色像素不发光，夜间更省电。分组卡片按层级微抬升
+（#0A0A0A / #131313 / #1C1C1C），保持可辨。Miuix 风格的 miuix 底色同样接上。
+
+### 新增：歌词居中显示
+
+外观页新增开关：每行歌词水平居中；默认居左（与 Salt / Apple Music 的
+阅读型排版一致）。逐字染色行、普通行、译文行三处同时生效。
+
+### 外观页补白天/黑夜切换
+
+外观页「明暗」分组内新增夜间模式开关，与一级页右上角的太阳/月亮按钮
+写同一个设置（该按钮保留原位不动）。
+
+### 修正：预测性返回手势（按官方文档实现 App 内跟手动画）
+
+v1.19.51 只做了 manifest opt-in，返回时页面仍是瞬间关闭——那不是官方
+定义的预测性返回。本版按官方文档补齐：
+
+- 用 `OnBackPressedCallback` 的 `handleOnBackStarted` / `handleOnBackProgressed`
+  / `handleOnBackCancelled` 三段回调接住手势**进度**；
+- 覆盖页（设置一级/二级页、歌词源页）随手指平移，方向按手势起始边缘决定
+  （`translationX = ±width × progress`，官方示例公式），并轻微淡出；
+- 手势中途取消 → 页面弹回原位；滑过阈值 → 弹簧退出动画接管；
+- 开关关闭时仍保持旧版「立即退出」，行为完全不变。
+
+> 实现细节：androidx 兼容层里边缘属性叫 `swipeEdge`（不是 `touchEdge`），
+> 值是 Int 常量而非枚举——已按实际签名核对。
+
+### 开源许可审核
+
+- 版本号全面刷新：Compose 1.7.5→1.12.1、material3 1.3.1→1.4.0、
+  activity-compose 1.9.2→1.13.0、core-ktx 1.13.1→1.18.0、
+  lifecycle 2.8.7→2.9.4、coroutines 1.8.1→1.9.0、Kotlin 2.0.21→2.4.21；
+- 新增 **Miuix 0.9.3**（Apache-2.0）条目；
+- 删除 **Accompanist Drawable Painter**：SaltUI 2.0.10 的 POM 已不含它，
+  代码里也没有任何引用——列着一个未使用的库属于错误署名；
+- 确认 Glasmio / Emil 在代码、README、致谢表中均无残留；
+- 修正 README 里「为引入 Glasmio 升级构建链」的过时表述、Metrolist 的
+  「AGSL 实现」描述（实际是 CPU 逐帧合成）。
+
+### 说明：换歌交叉淡化与 mesh 预设轮换（此前已实现）
+
+这两项在 v1.19.33/34 就已落地，本版只做核实：
+
+- **换歌 500ms 交叉淡化**：换封面时保留旧帧，`crossFade` 500ms 线性推进，
+  Salt 的 `AlphaAnimation(1.0→0.0)` 同款（`FlowingLightFrames`）；
+- **不同歌曲流光形状不同**：Salt 的 5 组 mesh 预设（6×6 顶点，反编译自
+  `ju3`）按封面哈希轮换，同一首歌保持稳定（`FlowingMeshPresets.pick`）。
+
+---
+
 ## v1.19.52 · build130
 
 ### 设置页重构：新增「外观」分区（用户指定收纳清单）
