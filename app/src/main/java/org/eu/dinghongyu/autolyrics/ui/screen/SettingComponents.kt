@@ -42,8 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.ui.GlasmioSwitch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import org.eu.dinghongyu.autolyrics.data.UiStyle
@@ -78,35 +76,23 @@ fun GroupHeader(text: String, modifier: Modifier = Modifier) {
 /**
  * 一组设置的容器：大圆角卡片，包住若干行。
  *
- * v1.19.48：GLASS 风格下换成 Glasmio 的 [GlassSurface]——iOS 27 液态玻璃
- * 材质（背景采样模糊 + 折射 + 高光描边），内容仍是原来的行组件
- * （GlasmioTheme 已把 MaterialTheme 配色换成 iOS 色，文字颜色自动跟随）。
- * GlassSurface 必须有 backdrop（SettingsShell 在 GLASS 下包了
- * GlasmioBackdropHost），否则 LocalGlassBackdrop 取值直接抛异常。
+ * v1.19.49：MIUIX 下用 miuix Card（MIUI 大圆角 + 官方配色）。
+ * insideMargin 归零：行组件自带 16dp 横向 padding，
+ * 叠加 Card 默认内边距会挤出一圈双倍留白。
+ * Card 需要 MiuixTheme 提供配色（SettingsShell 在 MIUIX 下已包）。
  */
 @Composable
 fun SettingCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val style = LocalUiStyle.current
-    when (style) {
-        UiStyle.GLASS -> GlassSurface(
-            modifier = modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopStart,
-        ) {
-            Column(Modifier.fillMaxWidth()) { content() }
-        }
-
-        // v1.19.49：MIUIX 用 miuix Card（MIUI 大圆角 + 官方配色）。
-        // insideMargin 归零：行组件自带 16dp 横向 padding，
-        // 叠加 Card 默认内边距会挤出一圈双倍留白。
-        UiStyle.MIUIX -> Card(
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        Card(
             modifier = modifier.fillMaxWidth(),
             insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { content() }
-
-        else -> Column(
+    } else {
+        Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
@@ -171,21 +157,15 @@ fun SwitchRow(
             }
         }
         Spacer(Modifier.width(12.dp))
-        // v1.19.48：GLASS 用 GlasmioSwitch（iOS 原生开关观感 + 控件透镜渲染）。
         // v1.19.49：MIUIX 用 miuix Switch（MIUI 开关观感 + 拖动手势 + 触感反馈）。
         // 其余风格保持 M3 Switch。
-        when (style) {
-            UiStyle.GLASS -> GlasmioSwitch(
+        if (style == UiStyle.MIUIX) {
+            MiuixSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
             )
-
-            UiStyle.MIUIX -> MiuixSwitch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-            )
-
-            else -> Switch(
+        } else {
+            Switch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = ivorySwitchColors(),

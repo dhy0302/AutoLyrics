@@ -11,6 +11,36 @@
 
 ---
 
+## v1.19.50 · build128
+
+### 删除 Emil 与 Glasmio 两套风格：安装包从 74.9MB 回落到 3MB 级（用户拍板）
+
+Glasmio 引入后 release APK **从 2.8MB 暴涨到 74.9MB**（debug 102MB）——
+它的依赖链带着 native 多架构渲染库（.so）、SF Symbols 完整图标库、
+navigation3 等一整套新组件，R8 混淆裁不掉 native 库与资源，减不回去。
+用户拍板：**Emil 动效与 Glasmio 玻璃两套风格整体移除**，连带依赖、
+manifest 豁免、lint 配置、动效 token 一起清理。
+
+界面风格回到**二选一**：
+
+- **Salt 经典**（默认）：原版界面语言；
+- **Miuix 风格**：MIUI/HyperOS 观感（miuix 自身只有 1MB 级，保留）。
+
+曾选过 Emil/Glass 的用户升级后自动回退 Salt 经典（旧值无法匹配新枚举，
+读取时安全回退，无需迁移）。v1.19.47 的构建链升级（Gradle 9.6 / AGP 9.4 /
+Kotlin 2.4 / compileSdk 37.1）**保留**——它本身不占体积，且是
+Miuix 与未来组件库的必要地基。
+
+### 体积对照
+
+| 版本 | release | debug |
+| --- | --- | --- |
+| v1.19.46（引入前） | 2.8 MB | 14.0 MB |
+| v1.19.48~49（Glasmio 在） | 74.9 MB | 102.6 MB |
+| v1.19.50（本次删除后） | 见 Release 实测 | 见 Release 实测 |
+
+---
+
 ## v1.19.49 · build127
 
 ### 第四套界面风格：Miuix（MIUI/HyperOS 观感，用户指定）

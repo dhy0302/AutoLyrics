@@ -13,20 +13,6 @@
     <!-- API 34 起foregroundServiceType 必须声明权限，否则 startForeground 抛异常。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- v1.19.48：Glasmio（iOS 27 液态玻璃复刻）AAR 自带 minSdk 31，
-         其传递依赖 sfcompose（SF Symbols 图标库）minSdk 28，
-         本 App minSdk 26。合并清单会因「库要求更高系统版本」而报错，
-         这里显式豁免。运行时安全由两道守卫保证：
-         1) SettingsStore.load 把 GLASS 风格在 API < 31 设备上强制回退 SALT；
-         2) 所有 Glasmio 组件调用点都包在 uiStyle == GLASS 分支里，
-            而 GLASS 只在 API 31+ 的设置列表中出现。
-         ⚠️ overrideLibrary 的值是各库 **manifest 的 package 属性**，
-         与 Maven 坐标可以完全不同（sfcompose 的坐标是 io.github.nevodev:sfcompose，
-         package 却是 com.nevoit.sfcompose.library）——已逐个下载 AAR 实测核对。
-         capsule（com.kyant.capsule）与 miuix 两项是防患未然：当前版本
-         minSdk 未超 26，但 Glasmio 升级换依赖时这里最容易再炸，先占位。 -->
-    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.core,io.github.neoruaa.glasmio.glass,io.github.neoruaa.glasmio.ui,io.github.neoruaa.glasmio.scaffold,io.github.neoruaa.glasmio.preference,io.github.neoruaa.glasmio.icons,com.nevoit.sfcompose.library,com.kyant.capsule,top.yukonga.miuix.kmp.ui,top.yukonga.miuix.kmp.navigation3.ui" />
-
     <application
         android:name=".App"
         android:allowBackup="true"

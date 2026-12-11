@@ -9,26 +9,19 @@
 package org.eu.dinghongyu.autolyrics.data
 
 /**
- * v1.19.48：App 内界面风格，三选一。
+ * v1.19.48：App 内界面风格（当时三选一）。
  *
  * **作用范围**：设置页 / 歌词源页 / 关于页等 App 内界面。
  * **不碰**歌词页——流光背景、半透明字色、Salt 主题求解是 App 的核心对标
  * 场景（v1.19.41 用整整一版对齐 Salt 白天模式字色），任何风格都不覆盖它；
  * 桌面悬浮窗也始终是深底浅字，与风格无关。
  *
- *  - [SALT]  现状默认：SaltPlayer 的界面语言，无花哨动效。
- *  - [EMIL]  Emil Kowalski（emilkowalski/skills）的动效工程原则：
- *            EASE_OUT 曲线、按压缩放、进出不对称的页面转场、列表错峰入场。
- *            外观不变，只换「动」的方式。
- *  - [GLASS] NEORUAA/Glasmio：iOS 27 液态玻璃的 Compose 复刻——
- *            玻璃材质卡片 + iOS 弹簧动效。需要 Android 12（API 31+），
- *            低版本设备上此选项不可选。
- *  - [MIUIX] compose-miuix-ui/miuix：MIUI/HyperOS 的 Compose 复刻——
- *            MIUI 大圆角卡片、带触感反馈的开关、弹性按压。
- *            无系统版本门槛，全设备可选。
- *
- * 持久化用 [id] 字符串而非 ordinal：将来重排枚举或插入中间项，
- * 老配置的字符串照样能读回来（与 SettingsStore 处理 overlayLineMode 的做法一致）。
+ * v1.19.49：新增 [MIUIX]。
+ * v1.19.50：**删除 EMIL 与 GLASS**——Glasmio 的依赖链（native 多架构 .so +
+ * SF Symbols 图标库 + navigation3 等）把 release APK 从 2.8MB 撑到 74.9MB，
+ * 用户拍板连 Emil 动效一起移除。保留 [SALT] 与 [MIUIX] 二选一。
+ * 旧配置里的 `"glass"` / `"emil"` 由 [fromId] 找不到对应枚举而自动回退 SALT，
+ * 不需要显式迁移代码。
  */
 enum class UiStyle(
     val id: String,
@@ -36,8 +29,6 @@ enum class UiStyle(
     val description: String,
 ) {
     SALT("salt", "Salt 经典", "默认样式，克制、无花哨动效"),
-    EMIL("emil", "Emil 动效", "按压缩放、进出不对称转场、列表错峰入场"),
-    GLASS("glass", "Glasmio 玻璃", "液态玻璃材质 + iOS 弹簧动效（需 Android 12+）"),
     MIUIX("miuix", "Miuix 风格", "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈"),
     ;
 

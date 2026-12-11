@@ -256,10 +256,10 @@ data class Settings(
     val darkMode: Boolean = false,
 
     /**
-     * v1.19.48：App 内界面风格（Salt 经典 / Emil 动效 / Glasmio 玻璃）。
+     * v1.19.48：App 内界面风格。v1.19.50 起二选一（Salt 经典 / Miuix 风格）。
      *
      * 只作用于设置页、歌词源页等 App 内界面；歌词页与桌面悬浮窗不受影响
-     * （见 [UiStyle] 的说明）。API 31 以下设备 GLASS 选项不可选。
+     * （见 [UiStyle] 的说明）。
      */
     val uiStyle: UiStyle = UiStyle.SALT,
 ) {
@@ -518,17 +518,9 @@ object SettingsStore {
                 blockedPackages = blocked,
                 darkMode = resolveDarkMode(jo),
                 // v1.19.48：界面风格。字符串持久化（非 ordinal），未知值回退 SALT。
-                // ⚠️ 设备守卫：GLASS（Glasmio）组件要求 API 31+。用户可能在
-                // API 31+ 设备选了 GLASS 后把配置迁到旧设备（backup 恢复），
-                // 此时必须回退 SALT——否则壳层直接调用 31+ 的类，秒崩。
-                uiStyle = run {
-                    val stored = UiStyle.fromId(jo.optString("uiStyle"))
-                    if (stored == UiStyle.GLASS && android.os.Build.VERSION.SDK_INT < 31) {
-                        UiStyle.SALT
-                    } else {
-                        stored
-                    }
-                },
+                // v1.19.50：EMIL/GLASS 已删除——老配置里的 "glass"/"emil" 由
+                // UiStyle.fromId 找不到对应枚举而自动回退 SALT，无需迁移代码。
+                uiStyle = UiStyle.fromId(jo.optString("uiStyle")),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。

@@ -34,8 +34,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.CompositionLocalProvider
-import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
@@ -385,9 +383,8 @@ private fun MainScaffold(
         // v1.19.48：覆盖层切换从裸 if 硬切改为 AnimatedContent 风格化转场。
         //
         //  - SALT：EnterTransition.None——与旧版行为完全一致（瞬间替换）；
-        //  - EMIL：进入从右滑入+淡入（250ms EASE_OUT），退出更快（160ms）
-        //    ——进出不对称是 Emil 的核心原则：用户关注点已在新页面，旧页面早走；
-        //  - GLASS：iOS 推入——新页从右 1/4 处弹入（视差），旧页向右 1/3 弹出。
+        //  - MIUIX：弹簧推入——新页从右 1/4 处弹入（视差），旧页向右 1/3 弹出。
+        //    （v1.19.50：EMIL/GLASS 分支已随 Glasmio 移除。）
         //
         // 用 sealed target 而不是直接拿 (overlay, subPage) 当 state：
         // AnimatedContent 靠 equals 判断目标变化，sealed 单例最稳；
@@ -409,30 +406,17 @@ private fun MainScaffold(
                         EnterTransition.None togetherWith
                             ExitTransition.None
 
-                    UiStyle.EMIL -> (
+                    // MIUIX 弹簧推入（视差 + 弹性）——MIUI 的动效语言是弹簧。
+                    UiStyle.MIUIX -> (
                         slideInHorizontally(
-                            tokens.emilTweenOffset(tokens.PAGE_ENTER_MS)
-                        ) { it } +
-                            fadeIn(tokens.emilTween(tokens.PAGE_ENTER_MS))
-                        ) togetherWith (
-                        slideOutHorizontally(
-                            tokens.emilTweenOffset(tokens.PAGE_EXIT_MS)
-                        ) { it } +
-                            fadeOut(tokens.emilTween(tokens.PAGE_EXIT_MS))
-                        )
-
-                    // GLASS 与 MIUIX 同用 iOS 弹簧推入（视差 + 弹性）——
-                    // MIUI 的动效语言同样是弹簧，观感差异来自组件本身。
-                    UiStyle.GLASS, UiStyle.MIUIX -> (
-                        slideInHorizontally(
-                            tokens.glassSpringOffset()
+                            tokens.styleSpringOffset()
                         ) { it / 4 } +
-                            fadeIn(tokens.glassSpring())
+                            fadeIn(tokens.styleSpring())
                         ) togetherWith (
                         slideOutHorizontally(
-                            tokens.glassSpringOffset()
+                            tokens.styleSpringOffset()
                         ) { it / 3 } +
-                            fadeOut(tokens.glassSpring())
+                            fadeOut(tokens.styleSpring())
                         )
                 }
             },
@@ -472,12 +456,9 @@ private sealed interface ShellTarget {
 /**
  * 覆盖页的通用外壳：半透明底 + 顶部返回栏。
  *
- * v1.19.48：GLASS 风格下，整壳包进 GlasmioTheme + GlasmioBackdropHost——
- *  - GlasmioTheme 内部会再包一个 MaterialTheme（iOS 配色：groupedBackground
- *    背景、iOS 蓝主色），所以壳内的 M3 文本/组件颜色自动跟随 iOS 观感；
- *  - BackdropHost 用「纯色采样」（设置页背景就是纯色，正好走 sampledColor
- *    的快速路径），为壳内的 GlassSurface / GlasmioSwitch 提供玻璃采样源。
- *    玻璃控件必须在 host 的 overlay 层内，否则 LocalGlassBackdrop 取不到值。
+ * v1.19.50：MIUIX 风格下，整壳包进 MiuixTheme——提供 miuix Card/Switch
+ * 的官方配色与底色；MiuixTheme 不包 MaterialTheme，壳内 M3 文字颜色
+ * 仍跟随项目的白天/夜间主题。
  *
  * 底色用 `surface` 的 97% 不透明而不是纯色：底下流动背景隐约透出来一点，
  * 视觉上还是同一个世界，而不是硬切到另一个页面。
@@ -488,52 +469,34 @@ private fun SettingsShell(
     onBack: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val style = LocalUiStyle.current
-    when (style) {
-        UiStyle.GLASS -> {
-            val settings by SettingsStore.settings.collectAsState()
-            GlasmioTheme(isDark = settings.darkMode) {
-                GlasmioBackdropHost(
-                    sampledColor = GlasmioTheme.colors.groupedBackground,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    ShellBody(title = title, onBack = onBack, content = content, glass = true)
-                }
-            }
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val settings by SettingsStore.settings.collectAsState()
+        MiuixTheme(
+            colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+        ) {
+            ShellBody(title = title, onBack = onBack, content = content)
         }
-
-        // v1.19.49：MIUIX 用 MiuixTheme 提供卡片/开关的 MIUI 配色；
-        // MiuixTheme 不包 MaterialTheme，壳内 M3 文本颜色保持项目配色不变。
-        UiStyle.MIUIX -> {
-            val settings by SettingsStore.settings.collectAsState()
-            MiuixTheme(
-                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
-            ) {
-                ShellBody(title = title, onBack = onBack, content = content, glass = false)
-            }
-        }
-
-        else -> ShellBody(title = title, onBack = onBack, content = content, glass = false)
+    } else {
+        ShellBody(title = title, onBack = onBack, content = content)
     }
 }
 
-/** 壳的骨架。GLASS 下背景交给 BackdropHost 的采样色；MIUIX 下用 miuix background。 */
+/**
+ * 壳的骨架。MIUIX 下用 miuix background 做底色（卡片用 miuix Card 官方配色）。
+ */
 @Composable
 private fun ShellBody(
     title: String?,
     onBack: () -> Unit,
-    glass: Boolean,
     content: @Composable (Modifier) -> Unit,
 ) {
-    val baseModifier = when {
-        glass -> Modifier.fillMaxSize().statusBarsPadding()
-
-        LocalUiStyle.current == UiStyle.MIUIX -> Modifier
+    val baseModifier = if (LocalUiStyle.current == UiStyle.MIUIX) {
+        Modifier
             .fillMaxSize()
             .background(MiuixTheme.colorScheme.background)
             .statusBarsPadding()
-
-        else -> Modifier
+    } else {
+        Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
             // 顶部一段极淡的竖向渐变，暗示"从下面升起来"，纯装饰
@@ -554,34 +517,23 @@ private fun ShellBody(
 /** 歌词源页（旧的 DebugScreen）的外壳，同样带返回栏与状态栏让位。 */
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
-    val style = LocalUiStyle.current
-    when (style) {
-        UiStyle.GLASS -> {
-            val settings by SettingsStore.settings.collectAsState()
-            GlasmioTheme(isDark = settings.darkMode) {
-                GlasmioBackdropHost(
-                    sampledColor = GlasmioTheme.colors.groupedBackground,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    ShellBody(title = "歌词源", onBack = onBack, glass = true) { pad ->
-                        DebugScreen(pad)
-                    }
-                }
-            }
-        }
-
-        UiStyle.MIUIX -> {
-            val settings by SettingsStore.settings.collectAsState()
-            MiuixTheme(
-                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+    if (LocalUiStyle.current == UiStyle.MIUIX) {
+        val settings by SettingsStore.settings.collectAsState()
+        MiuixTheme(
+            colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(MiuixTheme.colorScheme.background)
+                    .statusBarsPadding()
             ) {
-                ShellBody(title = "歌词源", onBack = onBack, glass = false) { pad ->
-                    DebugScreen(pad)
-                }
+                SettingsSubBar(title = "歌词源", onBack = onBack)
+                DebugScreen(Modifier.weight(1f))
             }
         }
-
-        else -> Column(
+    } else {
+        Column(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))

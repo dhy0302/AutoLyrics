@@ -31,15 +31,14 @@ import org.eu.dinghongyu.autolyrics.data.UiStyle
 val LocalUiStyle = staticCompositionLocalOf { UiStyle.SALT }
 
 /**
- * v1.19.48：按压缩放反馈（Emil / Glass 风格）。
+ * v1.19.50：按压缩放反馈（MIUIX 风格）。
  *
- * 用法：与 [androidx.compose.foundation.clickable] 共享同一个
+ * 与 [androidx.compose.foundation.clickable] 共享同一个
  * [MutableInteractionSource]——把按下状态收集出来驱动 scale，
  * 而不是像 ripple 那样另画一层。
  *
  *  - SALT：原样返回（不动行，保持现状零变化）；
- *  - EMIL：tween(150ms, EASE_OUT)，干脆利落；
- *  - GLASS：iOS 弹簧（dampingRatio 0.75），带一点回弹吸附感。
+ *  - MIUIX：iOS/MIUI 弹簧（dampingRatio 0.75），带一点回弹吸附感。
  *
  * 注意放在 `.clickable` **之前**：graphicsLayer 缩放的是含背景的整块行。
  */
@@ -50,11 +49,7 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) StyleTokens.PRESS_SCALE else 1f,
-        animationSpec = if (style == UiStyle.EMIL) {
-            StyleTokens.emilTween(StyleTokens.PRESS_DURATION_MS)
-        } else {
-            StyleTokens.glassSpring()
-        },
+        animationSpec = StyleTokens.styleSpring(),
         label = "pressScale",
     )
     return graphicsLayer {
@@ -64,12 +59,11 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
 }
 
 /**
- * v1.19.48：列表行错峰入场（Emil 风格）。
+ * v1.19.50：列表行错峰入场（MIUIX 风格）。
  *
  * 挂在进入页面时希望「依次浮现」的行上：初始 alpha 0 / 下移 16dp，
  * 按 index 依次延迟（30ms 起，每项 +45ms，封顶 280ms）后弹起。
- * SALT 原样返回；GLASS 也启用（同样延迟，弹簧驱动）——iOS 列表
- * 原生就有这种入场节奏。
+ * SALT 原样返回。
  *
  * 只对常驻组合的行使用（设置一级页的目录行就是）；
  * LazyColumn 的可回收 item 滚回视口会重放动画，若不希望那样
@@ -90,11 +84,7 @@ fun Modifier.staggerIn(index: Int): Modifier {
     }
     val progress by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = if (style == UiStyle.EMIL) {
-            StyleTokens.emilTween(StyleTokens.PAGE_ENTER_MS)
-        } else {
-            StyleTokens.glassSpring()
-        },
+        animationSpec = StyleTokens.styleSpring(),
         label = "staggerIn",
     )
     return graphicsLayer {
