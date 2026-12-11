@@ -4483,6 +4483,84 @@ Android 没有「窗口内某区域可点、其余穿透」的能力。
 
 ## v1.18.6 · build63
 
+### Diagnostics: stop guessing, start measuring (probe build) / 放弃猜测改为取证
+
+**English**
+
+Three fixes had all missed:
+
+| Version | Root cause I concluded | Reality |
+| --- | --- | --- |
+| v1.18.2 | process frozen | wrong |
+| v1.18.4 | coroutine silently died | wrong |
+| v1.18.5 | main thread throttled | wrong |
+
+All three failed in the same way: **I kept verifying whether the code was
+written correctly**, while the user had given one clue I kept discounting —
+
+> **earlier versions from a few days ago did not have this problem.**
+
+That reframes the issue from "a new bug" into a **regression**. If it were a new
+bug the previous three lines of reasoning would have been right; if it is a
+regression, then **this code was correct all along and something else changed** —
+so the whole "find the mistake in this code" direction was wrong from the start.
+
+So this release **contains no fix at all**; it does one thing: measure **which
+stage stops**.
+
+### Instrumentation: five event streams, all timestamped
+
+New `util/Trace.kt`. Three design points:
+
+1. **write to a file, not Logcat** — this bug happens exactly when the user
+   switches to another app, which is when Logcat is most likely to be flushed by
+   other apps;
+2. **record changes only, not "no change"** — every record carries
+   `[+ms since previous]`, so a stall needs no inference: an interval suddenly
+   stretching to seconds shows immediately which stage stopped;
+3. **ring buffer, 4000 lines max** — the probe itself must not become a new bug.
+
+| tag | Location | Question answered |
+| --- | --- | --- |
+| `ticker` | PlaybackMonitor | is the progress polling coroutine alive |
+| `upd` | PlaybackMonitor | did `best()` get a session or fall to FALLBACK |
+| `idx` | LyricEngine | is the lyric line index still advancing |
+| `ncollect` / `npost` | NotifyLyrics | did rendering receive a frame, was it posted or deduplicated |
+| `lifecycle` | MainActivity | exact onResume / onPause / onStop moments |
+| `service` / `watchdog` | LyricsForegroundService | is the foreground service alive, is the watchdog spinning |
+
+Plus two new methods aimed at the prime suspect:
+`MediaSessionWatcher.refresh()` **clears controllers** when `getActiveSessions()`
+returns empty. If that misfires, `best()` returns null and `update()` takes the
+FALLBACK path — which has no real playback position, so lyrics **stick on one line
+forever**, unaffected by track changes. That matches the symptom exactly, hence
+dedicated probes: `hasAnySession()` and `describeSessions()`.
+
+### Export entry
+
+The debug page gained a top row showing the live line count with "refresh", "clear"
+and "export" buttons. Export uses the system share sheet to send the whole
+`trace.log` (no storage permission needed).
+
+### Reproduction steps
+
+1. install this build, open a music app and start playing;
+2. open AutoLyrics and confirm notification lyrics are scrolling;
+3. **switch to another app** (do not stop the music);
+4. wait 30+ seconds so the stall fully develops;
+5. **change track once** during that wait, then wait 10 more seconds;
+6. switch back to AutoLyrics → debug page → "Export" → send it back.
+
+**Do not open any AutoLyrics screen before step 3**, or `onResume`'s
+`PlaybackMonitor.update()` will mask the problem.
+
+### This release contains no "fix"
+
+That is deliberate. Until the failing stage is measured, any change is just another
+guess.
+
+**中文**
+
 ### 诊断
 
 **通知栏歌词后台停住 —— 放弃猜测，改为取证（探针版）**
@@ -4564,6 +4642,61 @@ Android 没有「窗口内某区域可点、其余穿透」的能力。
 ---
 
 ## v1.18.5 · build62
+
+### Fix: notification lyrics advanced one line then stalled after switching apps (third attempt) / 第三次修这个问题
+
+**English**
+
+The symptoms differed from the previous two attempts, so both earlier conclusions
+were invalid:
+
+> Notification lyrics play the current line, then advance to the next, then stop —
+> staying on that line forever, even when the music app changes track. Reopening
+> the app and entering **any** screen, or opening desktop lyrics from the
+> notification, makes scrolling resume.
+
+Two new facts were decisive:
+
+- **"advances one line then stalls"** — the data flow **did work**, so it did not
+  die at some instant;
+- **"any page recovers it"** — no lyrics-page-specific logic is needed, merely *any*
+  visible UI.
+
+Both point to one mechanism: **the main thread's message queue has its processing
+throttled when the app is backgrounded with no visible window**. Queued messages
+get processed for one or two items (hence "advances one line"), then the queue stops
+being processed (hence "completely stuck"); any Activity or overlay raises process
+visibility and the queue resumes (hence "any page fixes it").
+
+### Key finding: the self-healing mechanism was itself on the throttled thread
+
+v1.18.4 added a watchdog checking the heartbeat every 3 seconds and restarting on
+stall. The logic was correct, but it ran on `AppScope.main`
+(`Dispatchers.Main.immediate`) — **the same thread as the coroutine it was
+watching**. When the main thread is throttled, the watchdog does not run either.
+
+That is the direct reason "a self-healing mechanism that does nothing": not a wrong
+predicate, but never executed once.
+
+### Changes
+
+- `LyricEngine`'s index coroutine moved from `Dispatchers.Main` to
+  `Dispatchers.Default` (pure computation, no blocking; not IO, to avoid competing
+  with the fetch thread pool);
+- `NotifyLyrics`'s notification-assembly collect moved to `AppScope.io`;
+- the foreground service watchdog moved to `AppScope.io`;
+- `PlaybackMonitor`'s precision collect moved to `AppScope.io` with its caller;
+- `lyricPosition` changed from a Compose state (`mutableLongStateOf`) to a
+  `@Volatile Long`;
+- the watchdog gained a second-level check (lyric line index) and now judges by
+  "heartbeat stalled";
+- the diagnostic panel expanded to three levels: ① playback progress
+  ② lyric line index ③ notification rendering.
+
+`OverlayController` **stays on the main thread** — it drives `WindowManager`, which
+requires it.
+
+**中文**
 
 ### 修复
 
