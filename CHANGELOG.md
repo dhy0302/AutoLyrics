@@ -2908,6 +2908,49 @@ hard-coded numbers.
 
 ## v1.19.10 · build88
 
+### Fix: background still static / 修复背景仍然静止
+
+**English**
+
+Reading `Animatable.value` inside the `graphicsLayer` block also does not
+guarantee layer invalidation. The animation value is now read during
+**composition** and passed into `graphicsLayer`:
+
+```kotlin
+val scaleValue = scale.value   // read in composition, triggers recomposition
+...
+.graphicsLayer { scaleX = scaleValue }
+```
+
+Random scale 1.28–1.50 and translation ±10 %/±8 % every 3.6 s — this time it should
+actually be visible.
+
+### Fix: overlay content clipped in landscape / 修复横屏悬浮窗被裁
+
+**English**
+
+Two causes:
+
+- landscape height is half of portrait, and a 180 dp colour wheel pushed the window
+  off screen; it is now 110 dp in landscape;
+- the window's saved y coordinate (from portrait) fell below the bottom edge in
+  landscape; added `clampWithinScreen()`, which pulls the window back on screen
+  after showing, dragging or layout changes.
+
+### New: Settings → Lyric engine → Clear all caches / 新增清理全部缓存
+
+**English**
+
+Shows the current cache size; tapping clears lyric JSON, cover images and Coil
+temporary files, then reports the freed space in a toast and refetches the current
+lyrics.
+
+Difference from the existing "clear cache and refetch current lyrics": that one
+only bypasses the cache for the current song, while this button actually deletes
+the on-disk cache. Settings and user data (`filesDir`) are untouched.
+
+**中文**
+
 ### 修复：背景仍然静止
 
 `graphicsLayer` 的块里读 `Animatable.value` 同样不保证图层失效。
@@ -2940,6 +2983,27 @@ val scaleValue = scale.value   // 组合期读，触发重组
 
 ## v1.19.9 · build87
 
+### Fix: background still static / 修复背景仍然是静态的
+
+**English**
+
+v1.19.8 read the clock in the `Canvas` draw phase, but in Compose that does not
+reliably trigger per-frame redraw: the parameters change while the frame is not
+necessarily repainted. The user's measurement was that it was completely static.
+
+Switched to **Ken Burns plus graphicsLayer**:
+
+- every 3.6 s a new random target: scale 1.28–1.50, translation ±10 % / ±8 %;
+- transitions via `Animatable` with `FastOutSlowInEasing`;
+- scale/translation applied through `Modifier.graphicsLayer` — property animations
+  are driven by the render layer, bypassing recomposition and not relying on draw
+  phase state subscription;
+- pausing cancels the coroutine, leaving `Animatable` frozen at its current value.
+
+This version should make the slow zoom/pan clearly visible.
+
+**中文**
+
 ### 修复：背景仍然是静态的
 
 v1.19.8 把运动放在 `Canvas` 的 draw 阶段读时钟，但这在 Compose 里不能稳定
@@ -2956,6 +3020,36 @@ v1.19.8 把运动放在 `Canvas` 的 draw 阶段读时钟，但这在 Compose �
 这版应该能明显看出背景在缓慢放大/移动。
 
 ## v1.19.8 · build86
+
+### Reworked: "cover pre-processing plus Ken Burns" instead of AGSL / 改用封面预处理
+
+**English**
+
+Two rounds of AGSL tuning missed the mark (washed out, no visible motion), so the
+approach changed: **stop rebuilding colours from procedural noise and process the
+cover bitmap directly**.
+
+- centre-crop to a square → scale to 160 px → Gaussian blur;
+- `drawBitmapMesh` 5×5 grid distortion to break up repetition;
+- upscale to 720 px → distort again → blur down to 240 px;
+- saturation 1.65, plus a thin black/white scrim depending on overall brightness;
+- only pan/zoom per frame (30 s / 20 s periods, seamless 60 s wrap).
+
+Colours come straight from the cover and are no longer washed out by Palette's
+saturation cap; motion is a whole-image translation of about 1–2 % of screen width
+per second, visible within seconds.
+
+Pausing still freezes the timeline: `elapsed` stops, the frame stays put, no jump
+and no flat fill. API 26+ uses this path; the old AGSL path and colour-block
+fallback are removed.
+
+### References
+
+A public reverse-engineering write-up of SaltPlayer's older `FlowingLightView`
+provided the idea (closed source, no code copied); Metrolist remains listed on the
+licence page as a shape reference for the flowing background.
+
+**中文**
 
 ### 重做：改用「封面预处理 + Ken Burns」的流光
 
@@ -2981,6 +3075,34 @@ Metrolist 作为流动背景形态参考保留在许可页。
 
 ## v1.19.7 · build85
 
+### Reworked: flowing background now uses the cover itself as texture / 改为封面纹理流光
+
+**English**
+
+The background used to be "3 colours sampled from the cover plus procedural
+noise", with two problems now fixed:
+
+- **washed out**: during colour extraction saturation was pinned to 0.30 and
+  brightness to 0.32, turning vivid red into a dark grey-red like (97,68,67). The
+  **blurred cover** is now the texture directly, sampled three times at different
+  angles/scales, adjusting only lightness and never saturation, so colour survives;
+- **jump on pause**: pausing no longer switches to a separate frozen flat image;
+  it freezes the timeline and recomputes the same frame with the same `uTime`. The
+  image stays put instead of flashing and then going flat.
+
+The Canvas path for older versions (Android 12 and below) also dropped its "don't
+draw at all when paused" `return`, redrawing the same frame with frozen elapsed
+time so the darker blurred base image is not exposed.
+
+### Credits and licensing
+
+The background idea references Metrolist's (GPL-3.0) `LiquidBackground`: multi-layer
+sampling of a blurred cover plus a dark scrim. This project is an independent
+Android-only AGSL implementation; it is listed on the About → Open-source licences
+page and in the README acknowledgements.
+
+**中文**
+
 ### 重做：流动背景改为「封面纹理流光」
 
 之前背景是「取封面 3 个色 + 程序噪声」，两个问题都已修：
@@ -3002,6 +3124,26 @@ Metrolist 作为流动背景形态参考保留在许可页。
 
 ## v1.19.6 · build84
 
+### Licences: added LDDC / 开源许可补入 LDDC
+
+**English**
+
+The licence page and the README acknowledgements now list
+<https://github.com/chenmozhijin/LDDC> (GPL-3.0):
+
+- the original documentation of Kuwo's encryption protocol and the
+  `[kuwo:xxx]` word-level conversion;
+- its `core/decryptor/tripledes.py` is the **same family of implementation** as
+  the 3DES used for QQ QRC decryption (GPL-3.0), with comments tracing it back to
+  the C# version in WXRIW/QQMusicDecoder.
+
+This also explains why standard DES libraries cannot decrypt QQ payloads: it is a
+private variant.
+
+> Attribution and documentation only; no functional change.
+
+**中文**
+
 ### 开源许可：补入 LDDC
 
 许可页与 README 致谢表新增 <https://github.com/chenmozhijin/LDDC>（GPL-3.0）：
@@ -3016,6 +3158,19 @@ Metrolist 作为流动背景形态参考保留在许可页。
 
 ## v1.19.5 · build83
 
+### Fix: lx-music-desktop licence description / 修正许可证描述
+
+**English**
+
+The About page and README had it as "Apache-2.0 (**additional restrictions**)".
+Checking the upstream `LICENSE` text, it is **standard Apache-2.0 with no
+additional terms**. Corrected in three places: the licence page field, the About
+page copy, and the README acknowledgements.
+
+The licence type itself did not change; a non-existent restriction was removed.
+
+**中文**
+
 ### 修正：lx-music-desktop 的许可证描述
 
 此前在关于页与 README 里把它标为「Apache-2.0（**附加限制条款**）」。
@@ -3025,6 +3180,32 @@ Metrolist 作为流动背景形态参考保留在许可页。
 许可证类型本身没变，只是去掉了不存在的限制描述。
 
 ## v1.19.4 · build82
+
+### New: personal blog on the About page / 新增个人博客
+
+**English**
+
+Added <https://blog.dinghongyu.eu.org/> to the "Community" group:
+
+- **tap** opens it in the system browser;
+- **long-press** copies the address to the clipboard with a confirmation toast.
+
+### Maintenance: GitHub Actions moved to Node 24 / Actions 升到 Node 24
+
+**English**
+
+GitHub warned that `checkout@v4`, `setup-java@v4`, `upload-artifact@v4` and
+`setup-gradle@v4` still run on Node 20. It is not an error yet (they are forced
+onto Node 24), but they will break once Node 20 is removed, so everything moved
+to the minimum compliant versions:
+
+`checkout@v5` · `setup-java@v5` · `upload-artifact@v6` (v5 is still node20) ·
+`cache@v5` · `setup-gradle@v5` · `action-gh-release@v3`
+
+Deliberately not jumping to the newest majors (such as checkout@v7) to limit
+unrelated breaking changes.
+
+**中文**
 
 ### 新增：关于页「个人博客」
 
@@ -3046,6 +3227,28 @@ GitHub 提示 `checkout@v4`、`setup-java@v4`、`upload-artifact@v4`、
 
 ## v1.19.3 · build81
 
+### Fix: QQ word-by-word lyrics lost the first character of every line / 修复每行少第一个字
+
+**English**
+
+QQ's QRC puts **text before the timing tag**:
+
+```
+[0,3210]红(0,300)豆(300,280)生(580,200)…
+```
+
+The parser read it the NetEase way (tag first, text after), so each character's
+text was assigned to the previous time slice and **the first character of every
+line was dropped** — "红豆" showed as "豆", "作词: 林夕" became ": 林夕".
+
+The parser now detects which convention the document uses and supports both, and
+an untagged tail at the end of a line is no longer lost either.
+
+> Lyrics cached before this fix are still wrong; tap "Refetch" on the lyrics page
+> to refresh.
+
+**中文**
+
 ### 修复：QQ 音乐逐字歌词每行少第一个字
 
 QQ 的 QRC 是「**文字在前、时间标签在后**」：
@@ -3064,6 +3267,33 @@ QQ 的 QRC 是「**文字在前、时间标签在后**」：
 > 之前缓存过的 QQ 歌词仍是错的，更新后在歌词页点「重取」即可刷新。
 
 ## v1.19.2 · build80
+
+### Cleanup: dead code from earlier refactors removed / 删除死代码
+
+**English**
+
+No functional impact; readability only.
+
+- six declared-but-never-called symbols: `NotifyLyrics.jobRunning`,
+  `PlaybackMonitor.listenerConnectedFlow`, `OverlayController.isShowing`,
+  `Http.postFormOrNull`, `ChineseConverter.containsTraditional`, `Lyric.hasTimings`
+  — leftovers from the removed health panel, QR login and an old variant
+  optimisation;
+- the `SourceAttempt.wordLevel` field: assigned twice, never read;
+- four old tab-bar icons (`ic_tab_*`, `ic_tune`) and the whole adaptive-icon chain
+  (`mipmap-anydpi-v26/ic_launcher*.xml`, `ic_launcher_foreground.xml`,
+  `color/ic_launcher_background`, `color/ic_launcher_note`) — unreachable since the
+  app icon became a bitmap.
+
+### Tooling and docs
+
+- `tools/render_logo.py` rewritten: no longer renders the removed vector icon, it
+  generates the 192/512 sizes for the README from `assets/icon-master.png`;
+- `BUILD.md` corrected two obsolete conclusions ("QQ/NetEase word-level not
+  supported", "NetEase QR login retained") that stated the opposite of reality,
+  rewritten to match the current implementation with the old text marked invalid.
+
+**中文**
 
 ### 清理：删除历次改造留下的死代码
 
