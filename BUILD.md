@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.40-build118`。
+每个版本一个独立 Release，tag 形如 `v1.19.41-build119`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.40-build118-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.40-build118-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.41-build119-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.41-build119-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 118 / versionName 1.19.40
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 119 / versionName 1.19.41
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3540,3 +3540,25 @@ v1.19.39 推翻成「纯黑/纯白二选一」是错的。
 
 实测 9 种色调封面：字色色相与封面相差 **0.0°~1.6°**，每首歌不同，
 对比度全部 ≥5.5。
+
+
+## v1.19.41 build119：字色与 Salt 完全同构 —— 真·半透明字画在流光上
+
+### 根因
+
+v1.19.40 的 alpha 求解已与 Salt 一致，但返回前把半透明色**预合成**成
+不透明色（`compositeOver`）—— 字色成了一块固定平色，永远「不像素 Salt」。
+Salt 是把半透明字**直接画在流光上**：合成发生在绘制时，每个像素透出它
+正下方那块背景的颜色，所以字有颜色、每首歌不同、字面跟着流光起伏。
+
+### 改动
+
+- `util/AlbumTextColor.kt`：新增 `translucentTextColorFor`（保留 alpha 的
+  半透明色；白基准二分 → 黑兜底 → 中间灰无解返回不透明兜底）；
+  `textColorFor` 改为其合成包装，供实心 UI。
+- `ui/screen/HomeScreen.kt`：歌词正文用半透明色；播放条按钮等实心控件
+  用 `themeLyricColorSolid`（预合成不透明版），防止透明度叠加回归。
+
+实测：暗底→白 alpha≈0.51、亮底→黑 alpha≈0.60、暖橙底→黑 0.77
+（合成后偏暖棕）、深蓝底→白 0.65（合成后偏蓝白）—— 有色背景上字色
+明显带背景色调，即「每首歌不同」。

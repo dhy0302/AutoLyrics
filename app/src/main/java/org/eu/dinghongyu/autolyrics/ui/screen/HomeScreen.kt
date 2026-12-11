@@ -240,32 +240,40 @@ fun HomeScreen(
     // 背景色由 FluidBackdrop 每帧上报（叠蒙层后的实际明暗）。
     var backdropColor by remember { mutableStateOf(0) }
 
-    // v1.19.39：歌词字色 = **纯黑或纯白 + 按对比度定的 alpha**
-    //（严格对齐 SaltPlayer）。
+    // v1.19.41：歌词字色 = **半透明白/黑直接画在流光上**（Salt 同构实现）。
     //
-    // 反编译 SaltPlayer 12.9.0 播放页歌词组件（androidx.media3.kh3）：
+    // 反编译 SaltPlayer 12.9.0 的最终结论（util/AlbumTextColor.kt 头注释有
+    // 完整证据链）：Salt 的字色是「纯白（白不行换黑）基准 + 按背景二分求
+    // 最小 alpha」的**半透明色**，且不做任何预合成 —— 直接画在流光上，
+    // 每个像素透出它正下方那块背景的颜色。这就是「字有颜色、每首歌不同、
+    // 字面跟着流光起伏」的根源。
     //
-    // ```java
-    // yg2 base = ((ʝ) config).Ԩ(vg2.Ԯ, l64.ՠ);   // 用户配置的歌词色，默认纯黑
-    // yg2 gray = wh0.ࡤ(base, 0, k, 0, 0, 13);       // red=0 blue=0 保留 green，alpha=0
-    // yg2 c    = cu4.ׯ(gray, k);                    // green=k, alpha=k
-    // ```
+    // v1.19.40 及之前我们把 alpha 预先合成进颜色返回不透明值 —— 字色成了
+    // 一块固定平色，永远「不像素 Salt」。本版起歌词直接用半透明色。
     //
-    // 即 Salt 的字色是「固定基准色 + 动态 alpha」，**不按封面色相算**。
-    // 而 `PlayerTheme.playerActivityMainColor`（深色=纯白 / 浅色=#282828）
-    // 在 12.9.0 里**零调用** —— 播放页根本没拿它做字色；深浅主题的差别
-    // 体现在**背景蒙层**（深色压黑 / 浅色提白），这我们已经复刻了。
-    //
-    // 所以「不同歌曲歌词颜色不同」的来源是**背景明暗不同**：
-    // 同一套主题下，封面提亮后仍偏暗的 → 用白字，偏亮的 → 用黑字。
-    //
-    // 这里跟随实时背景（backdropColor，2 次/秒）重新判定 ——
-    // Salt 的 alpha 也是动态的。
+    // 求解用的背景色跟随实时上报（backdropColor，2 次/秒）：
+    // 它已是「叠加主题蒙层之后」的真实可见色，保证对比度判据作用在
+    // 用户真正看到的那层背景上。
     val themeLyricColor = remember(
         backdropColor, playerTheme, settings.inAppTextColor,
     ) {
         // 背景还没上报（封面刚切、Palette 还没算完）→ 用主题的典型背景兜底。
         // 浅色流光 = 白蒙层提亮后的亮底，深色流光 = 黑蒙层压暗后的暗底。
+        val bg = if (backdropColor != 0) {
+            backdropColor
+        } else if (playerTheme.isDarkTheme) {
+            0xFF141210.toInt()
+        } else {
+            0xFFF2EFEA.toInt()
+        }
+        AlbumTextColor.translucentTextColorFor(background = bg)
+    }
+    // v1.19.41：实心 UI（播放条按钮等）专用 —— 半透明色再叠控件自身的
+    // 透明度会淡到看不清（v1.19.36 的教训），这里用预合成的不透明版，
+    // 观感等价于把字画在平均背景色上。
+    val themeLyricColorSolid = remember(
+        backdropColor, playerTheme, settings.inAppTextColor,
+    ) {
         val bg = if (backdropColor != 0) {
             backdropColor
         } else if (playerTheme.isDarkTheme) {
@@ -599,7 +607,9 @@ fun HomeScreen(
                     onTextColor = if (settings.inAppTextColor != 0) {
                         Color(settings.inAppTextColor)
                     } else {
-                        Color(themeLyricColor)
+                        // v1.19.41：播放条是实心 UI，用预合成的不透明版 ——
+                        // 歌词正文继续用半透明的 themeLyricColor。
+                        Color(themeLyricColorSolid)
                     },
                     onSeek = { PlaybackMonitor.seek(it) },
                     onPrevious = { PlaybackMonitor.skipToPrevious() },
