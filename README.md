@@ -5,507 +5,624 @@
 <h1 align="center">AutoLyrics</h1>
 
 <p align="center">
-  读取系统播放状态，自动匹配歌词源，在桌面悬浮窗 / App 内实时<b>逐字</b>高亮<br>
-  不绑定任何播放器 —— 凡是走 MediaSession 的都能用
+  Reads system playback state, matches lyrics across sources, and renders
+  <b>word-by-word</b> highlighting in a floating window or inside the app<br>
+  Not tied to any player &mdash; anything that speaks MediaSession works
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a>
+  <a href="README.md">English</a> &middot; <a href="README_ZH.md">简体中文</a>
 </p>
 
 ---
 
-> **一句话说明它做什么**：你在任何 App 里听歌，它就把歌词找出来贴在桌面上，
-> 还能跟着歌逐字染色。不用切歌、不用复制粘贴、不用换播放器。
+> **In one sentence**: whatever app you listen in, AutoLyrics finds the lyrics
+> and sticks them on your screen, highlighted word by word. No track switching,
+> no copy-pasting, no changing players.
 
 ---
 
-## ⬇️ 下载
+## ⬇️ Download
 
-**[Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)** 拉最新 APK。
+Grab the latest APK from the **[Releases page](https://github.com/dhy0302/AutoLyrics/releases)**.
 
-| 项 | 值 |
+| Item | Value |
 | --- | --- |
-| 系统要求 | Android 8.0（API 26）+ |
-| 架构 | 通用单包，无 native 库，全平台可装 |
-| 体积 | release 约 2.2 MB / debug 约 18.1 MB |
+| Requirements | Android 8.0 (API 26)+ |
+| Architecture | Universal single APK, no native libs, installs everywhere |
+| Size | ~2.8 MB release / ~13.9 MB debug |
 
-首次安装需允许「安装未知来源应用」。仓库采用 GitHub Actions 自动构建：推送代码即自动编译并发布，无需本地打包。
+On first install you will need to allow "install from unknown sources".
+The repo builds automatically with GitHub Actions: push code, get a signed
+release &mdash; no local packaging required.
 
-### 版本与历史
+### Versions and history
 
-每个版本对应一个独立 Release，tag 形如 `v1.19.55-build133`（版本名 + Android `versionCode`）。**所有历史版本都保留着**，在 Releases 页面往下翻即可下载任意旧构建——排查问题时可以回退到之前某版。
+Every release has its own tag, formatted as `v1.19.56-build134` (version name +
+Android `versionCode`). **All historical versions are kept** &mdash; scroll down
+the Releases page to download any older build, which is handy when you need to
+roll back to diagnose a problem.
 
-APK 文件名格式：`AutoLyrics-1.19.55-build133-{提交短SHA}-release.apk`
-（版本名 - 构建号 - 提交短 SHA - 签名类型）
+APK filename format: `AutoLyrics-1.19.56-build134-{shortSHA}-release.apk`
+(version name - build number - short commit SHA - signing type)
 
-> 历史版本都保留着，往下翻可找到任意旧构建。仓库的 `Latest` 标记始终指向最新一次发布。
+> Every historical build is preserved; scroll down to find any of them.
+> The `Latest` tag always points to the most recent publish.
 
->⚠️ **自行构建时务必递增 `versionCode`**（`app/build.gradle.kts`）。
-> 每次发布都靠它生成新 tag；重复使用同一数字会撞上已有 Release，
-> 新包会追加进同一个页面而不是生成新版本。
+>⚠️ **Always bump `versionCode` when building yourself** (in
+> `app/build.gradle.kts`). Each release depends on it to generate a new tag;
+> reusing a number collides with an existing Release and the new APK gets
+> appended to the old release page instead of creating a new one.
 
-### 发布新版本的三步（每次推送都要做）
+### Three manual steps before every publish
 
-推送代码会自动触发构建并发布 Release，但**发布前的三件事需要人工做**，漏掉会导致用户看不到信息或读到过期文档：
+Pushing code automatically triggers a build and a Release, but **three things
+must be done by hand beforehand**. Skipping them leaves users without release
+notes, or reading stale documentation:
 
-| # | 做什么 | 漏掉的后果 |
+| # | What to do | What breaks if you skip it |
 | --- | --- | --- |
-| 1 | 在 [`CHANGELOG.md`](CHANGELOG.md) **最顶部**追加一段 `## v{版本名} · build{构建号}` | Release 页面显示「本次发布未在 CHANGELOG.md 中记录改动。」 |
-| 2 | 同步更新本 README 中受影响的描述 | 文档与实际行为不符（功能已删、规则已改、示例版本号过期） |
-| 3 | 同步更新 [`BUILD.md`](BUILD.md) 中的当前版本号与产物表 | 构建说明停留在几个月前，照着它找不到当前产物 |
+| 1 | Add a `## v{version} · build{code}` section at the **top** of [`CHANGELOG.md`](CHANGELOG.md) | The Release page shows "no changes recorded in CHANGELOG.md for this release" |
+| 2 | Update this README (and `README_EN.md`) wherever behaviour changed | Docs contradict the app (removed features, changed rules, outdated sample version) |
+| 3 | Update the current version row and artifact table in [`BUILD.md`](BUILD.md) | Build instructions stay months behind, and no longer point at the current artifacts |
 
-段落标题格式必须是 `## v{版本名} · build{构建号}`，例如 `## v1.12.6 · build40`。
-工作流按这个标题截取到下一个 `## ` 之前的内容，渲染到 Release 页面顶部。
+The heading must be exactly `## v{version} · build{code}`, for example
+`## v1.12.6 · build40`. The workflow slices everything up to the next `## `
+heading and renders it at the top of the Release page.
 
-**写更新日志时**用面向用户的语言：说清「哪个操作会有什么变化」，
-而不是罗列改了哪个文件。Release 页面的排版顺序是
-「标题 → 本次更新 → 版本信息 → 选哪个包 → 安装说明」，
-更新日志在最上面，所以第一句就该是最有用的信息。
+**Write release notes for users**: say what changes for them, not which files
+were edited. The Release page is laid out as
+"title → what's new → version info → which package to grab → install notes",
+and the notes sit at the very top, so the first sentence should be the most
+useful thing you can say.
 
-**检查 README 时重点看这几处**，它们最容易过期：
+**Places in the README that go stale most often**:
 
-- 「版本与历史」里的示例版本号
-- 首屏表格里的体积（release / debug 两个数）
-- 「显示」一节的渠道数量与开关说明
-- 「缓存」一节的规则（负缓存什么时候写）
-- 「功能」各表格里的能力描述
+- the sample version number under "Versions and history"
+- the sizes in the first table (both release and debug)
+- how many channels and which switches are described under "Display"
+- the caching rules under "Cache" (when a negative cache entry is written)
+- the capability descriptions in each table under "Features"
 
-**检查 BUILD.md 时重点看**：第一节「产物」表格的当前版本行、
-包名/版本号那行、以及末尾的最新版本记录段。
+**For BUILD.md, check**: the current version row in the "Artifacts" table, the
+package name / version line, and the newest version record at the bottom.
 
 ---
 
-## 快速开始（三步权限）
+## Quick start (three permissions)
 
-| # | 权限 | 路径 | 为什么需要 |
+| # | Permission | Where | Why it is needed |
 | --- | --- | --- | --- |
-| 1 | **通知读取** | 系统设置 → 通知 → 通知使用权 → 勾选 AutoLyrics | **必需**。没有它 `getActiveSessions()` 直接抛 `SecurityException`，抓不到任何播放信息 |
-| 2 | **悬浮窗** | 设置 → 应用 → 显示在其他应用上层 | 桌面歌词 |
-| 3 | **通知权限** | 首次启动弹窗（Android 13+） | 通知栏显示播放信息 |
+| 1 | **Notification access** | Settings → Notifications → Notification access → tick AutoLyrics | **Required.** Without it `getActiveSessions()` throws `SecurityException` and no playback info can be read at all |
+| 2 | **Display over other apps** | Settings → Apps → Display over other apps | Desktop lyrics |
+| 3 | **Notifications** | First-launch prompt (Android 13+) | Playback info in the shade |
 
-App 首页会逐个检测并给出跳转入口，授权后返回 App 立即生效。
+The home screen checks each one and links straight to the right system page.
+Permissions take effect immediately when you come back.
 
-> 建议顺手关掉本 App 的电池优化，否则后台容易被杀。
+> Consider disabling battery optimisation for this app, otherwise the
+> background service tends to get killed.
 
 ---
 
-## 功能
+## Features
 
-### 播放状态抓取
+### Reading playback state
 
-| 能力 | 说明 |
+| Capability | Details |
 | --- | --- |
-| 会话扫描 | `MediaSessionManager` 读取所有活跃会话：标题 / 歌手 / 专辑 / 时长 / 实时进度 / 封面 / 播放状态 |
-| 封面归属 | 封面与其**所属曲目**一起下发（`TrackCover`）。切歌那一瞬新旧元数据错位到达，归属对不上的封面直接丢弃 —— 不会把上一首的图错安到新歌上 |
-| 会话选择 | 多会话并存时**粘滞选择**，不会来回跳（同优先级：上次选中且在播 → 首个在播 → 上次选中 → 首个） |
-| 通知兜底 | 个别 App 不暴露 MediaSession 时，从媒体通知解析歌名歌手（进度靠墙钟估算） |
-| 黑名单 | 指定包名不监听 |
-| 传输控制 | 标准 `TransportControls`：seek / 上一首 / 播放暂停 / 下一首，按 `PlaybackState.actions` 标记可用性 |
+| Session scanning | `MediaSessionManager` reads every active session: title / artist / album / duration / live position / artwork / playback state |
+| Session selection | With several sessions alive it picks **stickily** and never flip-flops (same priority: previously selected and still playing → first one playing → previously selected → first one) |
+| Notification fallback | For apps that do not expose MediaSession, title and artist are parsed from the media notification (position estimated from the wall clock) |
+| Blocklist | Ignore playback from specific package names |
+| Transport control | Standard `TransportControls`: seek / previous / play-pause / next, with availability marked by `PlaybackState.actions` |
 
-### 歌词获取（多源聚合）
+### Fetching lyrics (multi-source aggregation)
 
-默认顺序 **QQ 音乐 → 网易云 → 酷狗 → 酷我 → Lrclib**，可在设置里调整，也可单独启用/禁用某个源。
-排在前面的命中率更高（QQ/网易云的逐字覆盖最好），Lrclib 只做海外兜底。
-五个源都是内置实现，不依赖任何外部下载或订阅。
+Default order **QQ Music → NetEase Cloud Music → Kugou → Kuwo → Lrclib**; the
+order is adjustable in settings and each source can be enabled or disabled on
+its own. Earlier sources hit more often (QQ and NetEase have the best
+word-level coverage); Lrclib is the overseas fallback. All five are built in
+&mdash; nothing to download, no subscription.
 
-单个源的流程：
+The pipeline for a single source:
 
 ```
-search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
+search → score and pick the best candidate → fetch → pick a parser by format → validate
 ```
 
-任何一步不合格（无结果 / 得分过低 / 仅占位歌词）就自动回退到下一个源。
+If any step fails (no results / score too low / placeholder lyrics only), the
+next source is tried automatically.
 
-| 源 | 格式 | 逐字 | 备注 |
+| Source | Format | Word-level | Notes |
 | --- | --- | --- | --- |
-| **酷狗音乐** | KRC | ✅ 真逐字 | 每字带起止时间，逐字体验最好；匿名取词稳定 |
-| **网易云音乐** | LRC / QRC / YRC-JSON | ✅ 逐字 | v1.18.20 起识别 `yrc` 里的 QRC 正文行（此前被误判成元信息而整段丢弃） |
-| **Lrclib** | LRC | ❌ | 社区开源库，海外兜底 |
-| **酷我音乐** | KRC / LRC | ✅ 逐字 | v1.18.19 起走加密通道取逐字；通道不通时回退移动端明文（整行）。排在末尾兜底 |
-| **QQ 音乐** | QRC / LRC | ✅ 逐字 | v1.18.19 起解密 3DES+QRC 取逐字；解密不通时回退明文 LRC。**默认首位**（逐字覆盖最好） |
+| **Kugou Music** | KRC | ✅ true word-level | Every character carries start/end times, so word-level colouring is the best you can get; anonymous fetching is stable |
+| **NetEase Cloud Music** | LRC / QRC / YRC-JSON | ✅ word-level | Since v1.18.20 the QRC body lines inside `yrc` are recognised (they used to be mistaken for metadata and dropped entirely) |
+| **Lrclib** | LRC | ❌ | Community open-source library, overseas fallback |
+| **Kuwo Music** | KRC / LRC | ✅ word-level | Since v1.18.19 it uses the encrypted channel for word-level lyrics; falls back to the plaintext mobile endpoint (whole lines) when that channel is unavailable. Last in line as a fallback |
+| **QQ Music** | QRC / LRC | ✅ word-level | Since v1.18.19 it decrypts 3DES + QRC for word-level lyrics; falls back to plaintext LRC when decryption does not work out. **First by default** (best word-level coverage) |
 
-> QQ 曾在 v1.6.0 因匿名限流被移除。这次改用明文接口并放在末尾兜底，
-> 失败会自动回退到其它源，不会拖垮主链路。
+> QQ was removed in v1.6.0 because of anonymous rate limiting. It now uses a
+> plaintext endpoint and sits at the end of the chain, so failures fall back to
+> other sources instead of breaking the main path.
 
-歌词源全部是 Kotlin 内置实现，随应用一起发布。没有插件系统、没有订阅链接，
-也不从网络下载歌词源代码 —— 源代码的更新跟随应用版本发布。
+Every lyric source is a built-in Kotlin implementation shipped with the app.
+There is no plugin system, no subscription link, and no downloading lyric
+source code over the network &mdash; source updates ship with app releases.
 
-### 逐字与整行
+### Word-level vs whole-line
 
-拿到逐字歌词就做卡拉OK 式逐字染色，拿不到自动退回整行高亮。
+When word-level lyrics are available you get karaoke-style per-character
+colouring; when they are not, it degrades to whole-line highlighting.
 
-支持的歌词格式：
+Supported lyric formats:
 
-| 格式 | 来源 | 结构 |
+| Format | From | Structure |
 | --- | --- | --- |
-| **LRC** | 通用 | `[mm:ss.xx]text`，支持一行多时间戳、`[offset:]`、译文合并（±300ms 就近对齐） |
-| **KRC** | 酷狗 | `[行首,行长]<相对起,时长,0>字`，内嵌 `<1>原词<2>译词<3>注音` 内容标签 |
-| **YRC** | 网易云 | `{"t":行首,"c":[{"t":词起,"c":"字"}]}` |
-| **QRC** | QQ（遗留） | `[行首,行长]<起,长,0>字` |
+| **LRC** | Common | `[mm:ss.xx]text`, supports multiple timestamps per line, `[offset:]`, and translation merging (aligned when within ±300ms) |
+| **KRC** | Kugou | `[lineStart,lineLength]<relativeStart,duration,0>char`, with inline `<1>original<2>translation<3>phonetic` tags |
+| **YRC** | NetEase | `{"t":lineStart,"c":[{"t":charStart,"c":"char"}]}` |
+| **QRC** | QQ (legacy) | `[lineStart,lineLength]<start,duration,0>char` |
 
-### 匹配算法
+### Matching algorithm
 
-跨源匹配的核心，宁可漏也不愿配错歌。
+The core of cross-source matching. It would rather miss than pick the wrong
+song.
 
 ```
-综合得分 = 0.55 × 标题相似度 + 0.25 × 歌手相似度 + 0.20 × 时长一致度
-                        得分 < 0.55 → 换下一个源
+score = 0.55 × title similarity + 0.25 × artist similarity + 0.20 × duration agreement
+                            score < 0.55 → try the next source
 ```
 
-- **归一化**：小写 → 繁体折叠简体 → 去括号补充 → 去 feat → 去版本后缀（remaster/live/MV/explicit/deluxe…）→ 全角转半角 → 去标点
-- **相似度**：取「编辑距离相似度」与「token 重合度」的较大值（前者抗语序变化，后者抗长标题稀释）；包含关系单独给 0.85~1.0
-- **时长校验**：差 ≤2s 满分，≤5s 0.85，≤10s 0.55，更大按距离衰减——同名不同版本是很强的排除信号
-- **简繁双语检索**：歌名含繁体时额外生成简体副本，两个变体都拿去检索再合并候选（Spotify 广播态常是繁体，国内源基本只有简体）
+- **Normalisation**: lowercase → fold traditional to simplified → strip
+  parentheticals → strip feat. → strip version suffixes (remaster/live/MV/
+  explicit/deluxe…) → full-width to half-width → strip punctuation
+- **Similarity**: the larger of "edit-distance similarity" and "token overlap"
+  (the former resists reordering, the latter resists long titles diluting the
+  score); containment alone scores 0.85~1.0
+- **Duration check**: within 2s scores full marks, ≤5s scores 0.85, ≤10s
+  scores 0.55, larger gaps decay with distance &mdash; same title with a
+  different runtime is a strong exclusion signal
+- **Bilingual search**: when the title contains traditional characters a
+  simplified copy is generated too; both variants are searched and the
+  candidates merged (Spotify broadcasts are often traditional, while
+  Chinese-domestic sources only have simplified)
 
-### 缓存
+### Cache
 
-| 类型 | 有效期 | 说明 |
+| Type | Lifetime | Notes |
 | --- | --- | --- |
-| 内存缓存 | 64 槽 LRU | 来回切歌不重复读文件 |
-| 磁盘命中 | 30 天 | 存原文 + 译文两串文本，读出重新解析 |
-| 磁盘未命中 | 3 天 | 负缓存，只记时间戳，避免同一首歌反复打网络 |
+| Memory cache | 64-slot LRU | Switching back and forth does not re-read files |
+| Disk hit | 30 days | Stores the raw text plus the translation; parsing happens on read |
+| Disk miss | 3 days | Negative cache, timestamps only, so the same song does not hammer the network |
 
-**只有「确实查过但没有」才写负缓存**：因网络/接口异常而「没查成」的结果不写缓存，
-否则熄屏切歌时的一次断网会把歌锁死 3 天（表现为亮屏后一直「没找到歌词」，
-只有手动点「重取」才能恢复）。
+**Only "we looked and there is nothing" writes a negative cache**: a result
+that failed because of a network or API error is not cached. Otherwise a
+single disconnection while the screen is off would lock the song for three
+days (symptom: "no lyrics found" long after the screen comes back, only
+recoverable by tapping "refetch" manually).
 
-为此歌词源的**搜索与取词两个阶段**分别用 `SearchOutcome` / `FetchOutcome` 包装，
-**必须如实上报成败**：`failed = true` 表示请求没打通（网络/风控/结构异常），
-与「查完了但确实没有」严格区分。各源内部不得再把异常吞成空值或空列表——
-那会让上层把断网误判成「没歌词」。
+That is why each source wraps its **search** and **fetch** stages separately in
+`SearchOutcome` / `FetchOutcome`, and must **report success or failure
+honestly**: `failed = true` means the request never got through (network, risk
+control, malformed payload), which is strictly different from "we searched and
+there really is nothing". Sources must not swallow exceptions into empty
+values or empty lists &mdash; that would make the layer above mistake an
+outage for "no lyrics".
 
-未取到时还会**自动退避重试**（3/10/30/60/120 秒，累计约 4 分钟），
-网络恢复后无需任何操作即可补上，不依赖是否打开 App。
+When nothing is found, it also **retries with backoff** (3/10/30/60/120
+seconds, about 4 minutes in total), so lyrics appear on their own once the
+network is back &mdash; whether or not you open the app.
 
-磁盘缓存**只存原始文本**而非解析结果——解析器的改进会自动应用到旧缓存上。
-缓存文件带格式版本号，格式变更时旧缓存会自动失效一次。
+The disk cache stores **raw text only**, not parsed results &mdash; improvements
+to the parsers automatically apply to old cache entries. Cache files carry a
+format version, so a format change invalidates them exactly once.
 
+### Display
 
-
-### 显示
-
-| 模式 | 说明 |
+| Mode | Details |
 | --- | --- |
-| 桌面悬浮窗 | 底部工具栏直接切：字号 / 逐字 / 字体颜色（调色盘）/ 透明 / 锁定。**锁定后只剩歌词**。可拖动，单行或双行，纵向位置可记。暂停自动隐藏，进入歌词页临时隐藏 |
+| Desktop floating window | The bottom toolbar switches directly between: font size / word-level / font colour (colour wheel) / transparent / lock. **Once locked only the lyrics remain.** Draggable, single or double line, vertical position can be remembered. Auto-hides when paused, temporarily hides while the in-app lyrics page is visible |
 
-### 调色盘
+### Colour wheel
 
-三处都有 HSV 色轮：设置 → 歌词页 → 歌词颜色、设置 → 悬浮窗 → 字体颜色、
-以及桌面悬浮窗工具栏上的「颜色」按钮。预览区显示 `RGB 130, 83, 195` 这样的
-十进制读数（不用十六进制——那串数字用户既看不懂也没法照着微调）。
+Three places have an HSV colour wheel: Settings → Lyrics page → lyric colour,
+Settings → Floating window → font colour, and the "colour" button on the
+desktop floating-window toolbar. The preview shows a decimal readout like
+`RGB 130, 83, 195` (not hex &mdash; that string of digits is neither readable
+nor adjustable for most people).
 
-歌词页的「歌词颜色」默认**按背景自动取色**：半透明白色压在封面上，透明度自动调到
-看得清为止 —— 于是字色会带上封面的色调，**每首歌都不一样**。对齐 SaltPlayer 的
-做法（它的字色同样是半透明的，所以会透出封面的颜色）。也可以在设置里固定成某个颜色。
+The in-app lyric colour is picked **automatically from the background** by
+default: a semi-transparent white is laid over the artwork with its opacity
+tuned until the text stays readable — which means the colour picks up the
+hue of the cover, so **it differs from song to song**. This matches
+SaltPlayer, whose lyric colour is semi-transparent for exactly that reason.
+You can still pin it to a fixed colour in settings.
 
-「歌词页主题」默认**跟随全局白天/夜间**（设置页右上角的太阳/月亮）：白天是浅色
-流光，夜间是深色流光；也可以在歌词页设置里强制深色或浅色。桌面悬浮窗的字体颜色
-是独立的单一色，不受这里影响。
+The lyrics-page theme follows the global day/night switch by default (the sun
+and moon in the top-right corner of Settings): light flow in daytime, dark
+flow at night. You can also force dark or light in the lyrics-page settings.
+The floating window's font colour is a separate single colour and is not
+affected by any of this.
 
-前两处带 R/G/B 三个输入框，可直接键入数值。**桌面悬浮窗那个只有读数**：
-悬浮窗是 `FLAG_NOT_FOCUSABLE` 窗口，收不到键盘输入，放了输入框也点不出键盘。
-两处读写的是同一个设置项，改动实时同步。
+The first two places have R/G/B input fields, so you can type exact values.
+**The one on the desktop floating window is read-only**: the window is
+`FLAG_NOT_FOCUSABLE` and cannot receive keyboard input, so input fields there
+could never summon the keyboard. All three read and write the same setting and
+stay in sync live.
 
-**「取消」是撤销本次改动**：没动过就什么都不发生；动过（拖了色轮或输了 RGB）
-就回到打开面板时的样子；还原之后再点取消不再有反应，不会一路往回退。
-桌面悬浮窗上的「取消」还兼作收起面板。
+**"Cancel" undoes this round of changes**: if you have not touched anything,
+nothing happens; if you have (dragged the wheel or typed RGB values), it goes
+back to how it looked when the panel opened; after restoring, pressing cancel
+again does nothing &mdash; it does not keep stepping back. On the desktop
+floating window, "cancel" also doubles as "close the panel".
 
-颜色**立刻落盘**，不走设置通用的 300ms 防抖——防抖是为拖校准滑块那种
-连续改动设计的，选色用它会留下「改完立刻被杀就丢」的窗口。
+Colours are **written to disk immediately**, bypassing the usual 300ms
+debounce for settings &mdash; that debounce exists for continuous changes like
+dragging a calibration slider, and using it here would leave a window where
+"changed the colour and got killed immediately" loses the change.
 
-| 通知栏 | **只显示当前歌曲信息**（v1.18.7 起不再显示歌词）；点通知直接跳歌词页；展开后只有一个「开启/关闭桌面歌词」按钮 |
-| App 内歌词页 | 全屏歌词 + 专辑封面流光背景（纯 CPU 逐像素合成：小 buffer 三层错位旋转 → mesh 网格形变 → 整张大模糊 → 放大铺屏，对齐 SaltPlayer 流光管线）+ 深色/浅色流光两套主题 + 精简模式 + 夜间/白天主题 |
-| 歌词页顶部 | 封面 + 歌名/歌手/歌词源，右上角「重取」与精简切换 |
+| Notification shade | **Shows only the current song info** (it stopped showing lyrics in v1.18.7); tapping the notification opens the lyrics page; expanded, it has a single "turn desktop lyrics on/off" button |
+| In-app lyrics page | Full-screen lyrics + flowing-light artwork background (pure CPU per-pixel compositing: small buffer with three offset rotating layers → mesh warp → heavy blur → scaled up to fill, matching SaltPlayer's pipeline) + dark/light flow themes + minimal mode + day/night theme |
+| Top of lyrics page | Artwork + title / artist / lyric source, with "refetch" and minimal-mode toggle in the top right |
 
-歌词页的**高亮行固定在屏幕从上往下 7/16 处**（约 43.8%），不是垂直居中：
-上方要容纳歌曲信息与上一句、下方只有下一句，视觉重量天然偏上，
-居中反而显得高亮行被压在下半屏。该位置由 `HomeScreen.kt` 的 `ANCHOR_FRACTION`
-统一控制，普通模式与精简模式共用。
+The **highlighted line sits at 7/16 of the way down the screen** (about 43.8%),
+not vertically centred: the area above has to hold the song info and the
+previous line while below there is only the next one, so the visual weight is
+naturally high and centring makes the highlighted line look pushed into the
+lower half. The position is controlled by `ANCHOR_FRACTION` in `HomeScreen.kt`
+and is shared by normal and minimal mode.
 
-**桌面歌词**可在设置 → 显示方式里开关，也可在通知栏上直接开关。
-**App 内歌词页是主界面，恒定开启。**
+**Desktop lyrics** can be toggled under Settings → Display, or straight from
+the notification shade. **The in-app lyrics page is the main screen and is
+always on.**
 
-> v1.18.7 起通知栏不再显示歌词，所以设置里只剩「桌面歌词」一个开关。
-> 但通知本身仍在—— 它是后台服务的保活载体，撤掉会导致桌面歌词也停。
-译文开关与逐字开关各自独立。
+> Since v1.18.7 the notification no longer shows lyrics, so Settings only has
+> one switch left: "desktop lyrics". But the notification itself stays &mdash;
+> it is the keep-alive carrier for the background service, and removing it
+> would stop desktop lyrics too. The translation and word-level switches are
+> independent.
 
-### 后台运行（前台服务）
+### Running in the background (foreground service)
 
-v1.18.2 起 App 有一个**后台服务**（`LyricsForegroundService`），用来保证你在用别的
-App 时，桌面歌词依然跟着歌滚动。
+Since v1.18.2 the app has a **background service** (`LyricsForegroundService`)
+that keeps desktop lyrics rolling while you use other apps.
 
-**为什么需要它**：Android 8 之后，App 退到后台时进程随时可能被系统冻结。
-没有前台服务的话，所有后台协程（播放进度轮询、歌词行计算、通知刷新）都会跟着
-停摆——症状是桌面歌词**永远停在退出 App 时的那一句**，连切歌都不变。
+**Why it is needed**: since Android 8, the process may be frozen at any moment
+once the app goes to the background. Without a foreground service, every
+background coroutine (position polling, lyric line calculation, notification
+refresh) stops along with it &mdash; the symptom is desktop lyrics **frozen on
+the line that was playing when you left the app**, not even changing when the
+track changes.
 
-**它会占用通知栏吗**：不会多出通知。后台服务与歌词通知**共用同一个 ID**，
-所以你看到的始终只有一条通知，就是当前歌词。
+**Does it add a notification?** No extra notification appears. The background
+service and the lyrics notification **share the same ID**, so all you ever see
+is the one lyrics notification.
 
-### 后台自愈（无需手动干预）
+### Self-healing in the background (no manual intervention)
 
-后台取词到歌词显示是一条**三级流水线**：播放进度 → 歌词行下标 → 歌词渲染。
-播放进度靠每秒 10~20 次跨进程查询音乐 App 得到，播放器进程被回收时那次查询会抛异常。
+Getting lyrics from the network to the screen is a three-stage pipeline:
+playback position → lyric line index → lyric rendering. Position is obtained
+by querying the music app 10~20 times per second across process boundaries,
+and that query throws when the player process is recycled.
 
-v1.18.4 起单次失败不再致命，且后台服务会自查心跳并自动重启停掉的循环；
-v1.18.5 起同时检查第 ② ③ 级，不再只看第 ① 级。
+Since v1.18.4 a single failure is no longer fatal, and the background service
+checks its own heartbeat and restarts stopped loops by itself; since v1.18.5 it
+checks stages ② and ③ as well, not just ①.
 
-⇒ **这一切自动进行，不需要你做任何操作。**
-v1.18.10 起曾用于排查的「健康面板」与「探针日志」已从正式版移除。
+⇒ **All of this happens automatically; you do not have to do anything.**
+The "health panel" and "probe logs" that existed for debugging in v1.18.10 have
+been removed from release builds.
 
-### 通知栏现在只显示歌曲信息
+### The notification now only shows song info
 
-**v1.18.7 起通知栏不再显示歌词**，只显示：
+**Since v1.18.7 the notification no longer shows lyrics**, only:
 
-- 标题：`歌名 - 歌手`
-- 副标题：专辑名（若有）
-- 没在播放时：`AutoLyrics 运行中`
+- Title: `Song name - Artist`
+- Subtitle: album name, if there is one
+- When nothing is playing: `AutoLyrics is running`
 
-**但通知本身不会消失**，这不是疏忽，而是必须：
+**But the notification never disappears**, and that is deliberate rather than an
+oversight:
 
-1. 它是后台服务 `LyricsForegroundService` 的**前台身份载体**。
-   撤掉它，系统会回收进程，**桌面歌词也会一起停**。
-2. 它是桌面歌词的开启/关闭入口。
+1. It is the **foreground identity** of the background service
+   `LyricsForegroundService`. Remove it and the system reclaims the process
+   &mdash; and **desktop lyrics stop along with it**.
+2. It is the on/off entry point for desktop lyrics.
 
-> 如果你在系统设置里**手动清掉这条通知**，等于停掉了后台服务，
-> 歌词在后台就会停止更新。重新打开 App 会自动恢复。
+> If you **dismiss that notification manually** in system settings, you have
+> effectively stopped the background service, and lyrics will stop updating
+> while you are in the background. Opening the app again restores it.
 
-### 通知栏上的一个按钮
+### One button on the notification
 
-展开后只剩一个按钮，**文案写的是「点一下会发生什么」**：
+Expanded, there is a single button, and its **label says what will happen when
+you tap it**:
 
-| 按钮 | 当前状态 → 显示文案 |
+| Button | Current state → label |
 | --- | --- |
-| 桌面歌词开关 | 开着 →「关闭桌面歌词」／关着 →「开启桌面歌词」 |
+| Desktop lyrics toggle | On → "turn off desktop lyrics" / off → "turn on desktop lyrics" |
 
-从通知栏**开启**桌面歌词时，锁定与透明背景都会被重置为
-「解锁 + 不透明」—— 每次开启都是干净的可拖动状态，
-不会沿用上一次的样式。
+When you turn desktop lyrics on **from the notification**, the lock and
+transparent-background flags are reset to "unlocked + opaque" &mdash; every
+enabling starts from a clean, draggable state instead of inheriting whatever
+was set last time.
 
-### 「透明」与「锁定」现在在悬浮窗里
+### "Transparent" and "Lock" now live in the floating window
 
-v1.18.7 起这两个开关从通知栏搬进了桌面歌词悬浮窗，
-v1.18.8 又从标题行挪到了**底部工具栏**——因为标题行在透明模式下
-整个不渲染，放在那儿就再也点不回来了。
+In v1.18.7 these two switches moved from the notification into the desktop
+lyrics window; in v1.18.8 they moved again, from the title bar to the **bottom
+toolbar** &mdash; because the title bar is not rendered at all in transparent
+mode, and anything placed there could never be reached again.
 
-**未锁定时**的悬浮窗长这样：
+**Unlocked**, the floating window looks like this:
 
 ```
 ┌─────────────────────────────────┐
-│ ≡ 歌名                     ✕│  ← 标题行（仅不透明时）
+│ ≡ Song title               ✕│  ← title bar (opaque mode only)
 │                                 │
-│这里是当前这句歌词                │
+│This is the current lyric line  │
 │                                 │
-│ A-  18sp  A+  逐字  颜色  透明  锁定  │  ← 工具栏（两种背景都有）
+│ A-  18sp  A+  word  colour  transp.  lock │  ← toolbar (both backgrounds)
 └─────────────────────────────────┘
 ```
 
-工具栏里所有按钮的文字颜色都跟随你选的歌词色；
-「逐字」的开启状态用**字重**表示（加粗 / 常规）而不是另一种颜色，
-所以换成任何歌词色都不会出现「这个字看不清」的情况。
+Every button label in the toolbar follows the lyric colour you picked; the
+"word-level" on/off state is shown with **font weight** (bold / regular) rather
+than a different colour, so no lyric colour can ever make it unreadable.
 
-| 开关 | 在哪 | 作用 |
+| Switch | Where | Effect |
 | --- | --- | --- |
-| 透明 | 工具栏 | 切不渲染底框 |
-| 锁定 | 工具栏 | 锁定后不可拖动、点击穿透 |
+| Transparent | Toolbar | Toggle rendering the background frame |
+| Lock | Toolbar | Locked: not draggable, clicks pass through |
 
-与设置页是**同一个开关**（共用同一份数据），两边状态永远一致。
+These are **the same switches as in Settings** (shared data), so the two views
+never disagree.
 
-**锁定时屏幕上只有歌词**：标题行、工具栏、来源标签全部隐藏。
-解锁请回**设置 → 显示 → 锁定位置**关闭它。
+**When locked, only the lyrics are on screen**: title bar, toolbar and source
+label are all hidden. Unlock it under **Settings → Display → Lock position**.
 
-> 锁定用的是 `FLAG_NOT_TOUCHABLE`，Android 不支持「窗口内某区域可点、
-> 其余穿透」，所以锁定后悬浮窗整体点不到，这是系统限制。
+> Locking uses `FLAG_NOT_TOUCHABLE`. Android does not support "this part of
+> the window is clickable, the rest passes through", so a locked window is
+> untouchable as a whole. That is a system limitation.
 
-### 点通知跳歌词页
+### Tapping the notification opens the lyrics page
 
-点通知栏那条通知会**直接打开 App 并定位到歌词页**：
+Tapping the notification **opens the app straight to the lyrics page**:
 
-- 如果你正停在「设置 → 歌词页」这类二级页上，会先退回歌词页再显示；
-- 进入时会**强制重新取一次歌词**（不走缓存），不会让你对着空页面等。
+- if you are on a secondary page such as "Settings → Lyrics page", it backs
+  out to the lyrics page first;
+- on entry it **forces a refetch** (bypassing the cache), so you never stare
+  at an empty page.
 
-暂停时同理：通知不会收起，改显示歌名歌手。
+Paused behaves the same way: the notification stays and shows the title and
+artist.
 
-> v1.18.2 期间这个开关是「关掉整条通知」，只剩一句
-> 「通知栏歌词已关闭」，歌名和按钮都没了。v1.18.3 已修正。
+> During v1.18.2 this switch meant "hide the entire notification", leaving a
+> single line saying "notification lyrics are off" with no song name and no
+> buttons. v1.18.3 fixed that.
 
-> 改这三个按钮的文案时，**通知的去重键必须同步加上对应状态**
-> （`overlayEnabled` / `overlayTransparentBg` / `overlayLocked`）。
-> 否则在设置页改了开关后通知不重发，按钮会一直停在旧文案上，
-> 显示的和实际的对不上。
+> When you change the text of these buttons, **the notification's dedup key
+> must include the corresponding state** (`overlayEnabled` /
+> `overlayTransparentBg` / `overlayLocked`). Otherwise changing a switch in
+> Settings does not re-post the notification and the button label stays stale,
+> disagreeing with the actual state.
 
-### 播放控制与交互
+### Playback control and interaction
 
-- 进度条拖动 seek，传输控制走标准 `TransportControls`
-- 歌词可自由上下滑动，点击任意行跳到对应时间
-- 三档刷新精度：
+- Drag the progress bar to seek; transport control uses standard
+  `TransportControls`
+- Lyrics scroll freely; tap any line to jump to that time
+- Three refresh precision levels:
 
-| 档位 | 间隔 | 特点 |
+| Level | Interval | Characteristics |
 | --- | --- | --- |
-| 流畅省电 | 200ms | 够用且最省电，适合整行歌词 |
-| 标准 | 100ms | 插值，逐字级准确（默认） |
-| 极致精准 | 50ms | 插值 + 低通平滑滤波，逐字最贴合，耗电较高 |
+| Smooth & power-saving | 200ms | Good enough and the most power-efficient, for whole-line lyrics |
+| Standard | 100ms | Interpolated, accurate for word-level (default) |
+| Extreme precision | 50ms | Interpolation plus low-pass smoothing, the closest word-level tracking, higher battery use |
 
-三档都带**时间插值**（用 `PlaybackState` 上报时刻推算真实位置），只有「极致」额外做平滑滤波。
+All three levels use **time interpolation** (deriving the real position from
+the `PlaybackState` report timestamp); only "Extreme" adds smoothing.
 
-### 其他
+### Miscellaneous
 
-- 全局歌词偏移（正 = 歌词延后出现），用于修正个别源的时间轴偏差
-- 手动锁定歌词源：某首歌搜错了，可在「歌词源」页搜索后「用此源」指定，下次直接取该源/该候选
-- 调试页：列出各源候选与得分、取词回退过程、原始歌词文本
-- 开源许可归属页（OssLicenses）
-- 关于页「检测更新」：查 GitHub 最新 Release 并与本机比对，
-  分别是「已是最新 / 有新版 / 本机更领先 / 检测失败」四种提示。
-  **以构建号（versionCode）为准**判断新旧 —— 它才是 Android 判断能否覆盖升级的依据，
-  且单调递增；版本名可能因补发旧分支而倒退。
-  仓库地址放在 `res/values/strings.xml` 的 `repo_url`，不在代码里写死。
+- Global lyric offset (positive = lyrics appear later), for correcting time
+  axis drift in individual sources
+- Pin a lyric source: if a song was matched wrongly, search on the "lyric
+  source" page and pick "use this source", and that source/candidate is used
+  directly next time
+- Debug page: lists candidates and scores per source, the fetch fallback
+  trail, and the raw lyric text
+- Open-source licence page (OssLicenses)
+- "Check for updates" in the About page: queries the newest GitHub Release and
+  compares it with the installed build, showing one of four outcomes:
+  "up to date" / "new version available" / "your build is ahead" / "check
+  failed". Newer/older is judged by **build number (`versionCode`)** &mdash;
+  that is what Android uses to decide whether an upgrade can be installed
+  over the top, and it increases monotonically; version names can go backwards
+  when an old branch is re-published. The repository URL lives in
+  `res/values/strings.xml` as `repo_url` rather than being hard-coded.
 
 ---
 
-## 架构
+## Architecture
 
 ```
 app/src/main/java/org/eu/dinghongyu/autolyrics/
-├── App.kt                          初始化：设置 → 缓存 → 引擎 → 轮询
+├── App.kt                          Init: settings → cache → engine → polling
 ├── data/Model.kt                   TrackInfo / Lyric / LyricLine / LyricWord / PrecisionMode
 ├── media/
-│   ├── MediaNotificationListener   通知监听服务（权限载体 + 兜底解析 + 拉起 UI）
-│   ├── LyricsForegroundService     前台服务（v1.18.2）：后台保活，与歌词通知共用 ID
-│   ├── MediaSessionWatcher         MediaSession 抓取、会话选择、传输控制
-│   └── PlaybackMonitor             对外唯一状态源：曲目 / 进度 / 封面 / 控制能力
+│   ├── MediaNotificationListener   Notification listener (permission carrier + fallback parsing + UI launch)
+│   ├── LyricsForegroundService     Foreground service (v1.18.2): background keep-alive, shares the notification ID
+│   ├── MediaSessionWatcher         MediaSession capture, session selection, transport control
+│   └── PlaybackMonitor             The single source of truth: track / position / artwork / capabilities
 ├── lyric/
-│   ├── LyricEngine.kt              曲目变化 → 取词；位置变化 → 算当前行
-│   ├── LyricRepository.kt          多源聚合、打分选优、缓存
-│   ├── LyricSource.kt              Candidate / RawLyric / RawFormat / SourceAttempt / SearchOutcome 契约
+│   ├── LyricEngine.kt              Track change → fetch lyrics; position change → compute current line
+│   ├── LyricRepository.kt          Multi-source aggregation, scoring, caching
+│   ├── LyricSource.kt              Candidate / RawLyric / RawFormat / SourceAttempt / SearchOutcome contracts
 │   ├── parser/
-│   │   ├── LyricParser.kt          LRC（多时间戳 / offset / 增强标签 / 译文合并）
-│   │   ├── KrcParser.kt            酷狗逐字 KRC
-│   │   ├── YrcParser.kt            网易云逐字 YRC
-│   │   └── QrcParser.kt            QQ 逐字 QRC（遗留）
+│   │   ├── LyricParser.kt          LRC (multiple timestamps / offset / enhanced tags / translation merging)
+│   │   ├── KrcParser.kt            Kugou word-level KRC
+│   │   ├── YrcParser.kt            NetEase word-level YRC
+│   │   └── QrcParser.kt            QQ word-level QRC (legacy)
 │   └── source/
-│       ├── KugouSource.kt          酷狗
-│       ├── NeteaseSource.kt        网易云
+│       ├── KugouSource.kt          Kugou
+│       ├── NeteaseSource.kt        NetEase Cloud Music
 │       ├── LrclibSource.kt         Lrclib
-│       ├── KuwoSource.kt           酷我（明文移动端接口）
-│       └── QQSource.kt             QQ 音乐（明文 LRC）
+│       ├── KuwoSource.kt           Kuwo (plaintext mobile endpoint)
+│       └── QQSource.kt             QQ Music (plaintext LRC)
 ├── ui/
-│   ├── MainActivity.kt             Compose 外壳 + 权限引导
-│   ├── Theme.kt                    夜间/白天主题
+│   ├── MainActivity.kt             Compose shell + permission guidance
+│   ├── Theme.kt                    Night/day theme
 │   ├── components/                 AlbumBackdrop / LyricText / ColorWheel / KaraokeClock / PlayerBar
-│   │   ├── AlbumBackdrop.kt        流光背景（CPU 合成 + mesh 形变 + 交叉淡化）
-│   │   └── FlowingLightFrames.kt   逐帧合成循环（24fps，角度自算、暂停冻结）
-│   ├── notify/NotifyLyrics.kt      通知栏播放信息 + 桌面歌词开关 + 点通知跳歌词页
+│   │   ├── AlbumBackdrop.kt        Flowing-light background (CPU compositing + mesh warp + cross fade)
+│   │   └── FlowingLightFrames.kt   Per-frame compositing loop (24fps, own angle clock, freezes when paused)
+│   ├── notify/NotifyLyrics.kt      Shade playback info + desktop lyrics toggle + tap-to-open
 │   ├── overlay/                    OverlayController / OverlayWindow / OverlayContent
 │   └── screen/                     HomeScreen / SettingsScreen / SettingsPages / AboutPage / DebugScreen
 └── util/
-    ├── SettingsStore.kt            全部偏好（StateFlow，改动即时落盘）
-    ├── TextMatch.kt                归一化 + 编辑距离 + token 重合 + 时长校验
-    ├── ChineseConverter.kt         繁简折叠
-    ├── BitmapBlur.kt               封面降采样与模糊
-    ├── ContrastColor.kt            按背景明暗取前景色（WCAG 对比度二分）
-    ├── MeshWarp.kt                 mesh 网格形变（纯 CPU 光栅化）
-    ├── FlowingLightSynthesizer.kt  流光三层旋转合成
-    └── Http.kt                     网络封装
+    ├── SettingsStore.kt            All preferences (StateFlow, written to disk immediately)
+    ├── TextMatch.kt                Normalisation + edit distance + token overlap + duration check
+    ├── ChineseConverter.kt         Traditional-to-simplified folding
+    ├── BitmapBlur.kt               Artwork downsampling and blur
+    ├── ContrastColor.kt            Foreground colour from background luminance (WCAG contrast bisection)
+    ├── MeshWarp.kt                 Mesh grid warp (pure CPU rasterisation)
+    ├── FlowingLightSynthesizer.kt  Flowing-light three-layer rotating compositing
+    └── Http.kt                     Network wrapper
 ```
 
-**分层原则**：`media` 只管抓状态，`lyric` 只管取词，`ui` 只管显示，三者靠 `data/Model.kt` 的数据结构解耦。
+**Layering principle**: `media` only captures state, `lyric` only fetches
+lyrics, `ui` only displays; the three are decoupled through the data
+structures in `data/Model.kt`.
 
 ---
 
-## 技术栈
+## Tech stack
 
-| 项 | 版本 |
+| Item | Version |
 | --- | --- |
-| 语言 | Kotlin 2.0.21 |
-| UI | Jetpack Compose（BOM 2026.09.00）+ Material 3 |
-| Android Gradle Plugin | 9.4.1（内建 Kotlin） |
-| Gradle | 9.6.0 |
-| compileSdk / targetSdk | 37.1 / 34 |
+| Language | Kotlin 2.0.21 |
+| UI | Jetpack Compose (BOM 2024.10.01) + Material 3 |
+| Android Gradle Plugin | 8.6.1 |
+| Gradle | 8.7 |
+| compileSdk / targetSdk | 34 |
 | minSdk | 26 |
-| JDK | 21 |
-| 组件库 | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 · [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.3 |
-| 网络 | OkHttp 4.12 + kotlinx-coroutines |
-| 封面加载 | Coil 2.6 |
-| 主色提取 | androidx.palette |
+| JDK | 17 |
+| Component library | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 |
+| Networking | OkHttp 4.12 + kotlinx-coroutines |
+| Image loading | Coil 2.6 |
+| Colour extraction | androidx.palette |
 
-> **盐选 UI 版本锁定 2.0.10**：3.0.0-beta01 要求 Compose 1.12 + AGP 9.1 + compileSdk 37，还会拖来 `AndroidHiddenApiBypass`（隐藏 API，上架 Google Play 会被拒）等一大堆新依赖。2.0.10 的 aar-metadata 是 `minCompileSdk=1 / minAGP=1.0.0`，零门槛。
+> **salt-ui is pinned to 2.0.10**: 3.0.0-beta01 requires Compose 1.12 + AGP 9.1
+> + compileSdk 37, and drags in `AndroidHiddenApiBypass` (hidden APIs, which
+> get apps rejected on Google Play) along with a pile of new dependencies.
+> 2.0.10's aar-metadata says `minCompileSdk=1 / minAGP=1.0.0`, so it imposes
+> nothing.
 >
-> v1.19.47 起构建链已升到 Compose 1.12 + AGP 9.4.1 + compileSdk 37.1，SaltUI 仍锁定 2.0.10——其声明依赖 Compose 1.7.0-alpha03，Gradle 会统一解析到 1.12.1，API 兼容性由 CI 验证（v1.19.48 曾为引入 Glasmio 升级构建链，Glasmio 因体积失控已在 v1.19.50 删除，构建链保留）。
->
-> 另注：README 里写的 `io.github.moriafly:salt-ui` 只是 KMP 元数据入口，直接写会 404，真实 Android 产物是 `salt-ui-android`，两个都要声明。
+> Another note: the `io.github.moriafly:salt-ui` coordinate in this README is
+> only the KMP metadata entry point and 404s if you use it directly. The real
+> Android artifact is `salt-ui-android`, and you have to declare both.
 
 ---
 
-## 构建
+## Building
 
 ```bash
-./gradlew assembleDebug     # 调试包
-./gradlew assembleRelease   # 正式包（需签名配置）
+./gradlew assembleDebug     # debug build
+./gradlew assembleRelease   # release build (needs signing config)
 ```
 
-签名凭据**不在仓库里**，需在本地 `gradle.properties` 提供：
+Signing credentials are **not in the repo**; provide them in your local
+`gradle.properties`:
 
 ```properties
 RELEASE_STORE_FILE=autolyrics-release.p12
-RELEASE_STORE_PASSWORD=<你的密码>
+RELEASE_STORE_PASSWORD=<your password>
 RELEASE_KEY_ALIAS=autolyrics
-RELEASE_KEY_PASSWORD=<你的密码>
+RELEASE_KEY_PASSWORD=<your password>
 ```
 
-凭据齐备才配置 release 签名，缺失时会warn 并退回未签名——这是**有意设计**，防止密码被硬编码进源码。详见 [`BUILD.md`](BUILD.md)。
+The release signing config is only applied when the credentials are present;
+when they are missing it warns and falls back to an unsigned build. This is
+**intentional**, so passwords never end up hard-coded in the source. See
+[`BUILD.md`](BUILD.md).
 
-CI 走 GitHub Actions（`.github/workflows/build.yml`）：JDK 21 + Gradle 9.6.0 云端构建，同时产出 debug 与 release 包并发布到 Releases。
-有签名凭据时 **debug 包也用正式签名**（`debuggable` 仍为 true），可以直接覆盖安装到
-已装正式版的手机上，不必先卸载丢掉设置和缓存。
-
----
-
-## 已知限制
-
-- **通知读取权限是硬前提**：未授予时整个抓取链路不可用，App 只能引导无法工作
-- **网易云逐字覆盖率有限**：真正的 YRC 需登录，公开接口拿到的多半是整行
-- **逐字歌词依赖播放器上报时长**：进度靠墙钟插值，播放器上报稀疏时可能有轻微漂移
-- 部分 ROM（如 MIUI、EMUI）对后台服务有额外限制，需手动允许后台运行 + 关闭省电策略
-- 证书为**自签名**，仅供侧载，不能上架 Google Play 等应用商店
+CI runs on GitHub Actions (`.github/workflows/build.yml`): JDK 17 + Gradle 8.7
+in the cloud, producing both debug and release packages and publishing them to
+Releases. When signing credentials are available **the debug package is signed
+with the release key too** (`debuggable` is still true), so it can be
+installed over an existing release build without uninstalling first and
+losing your settings and cache.
 
 ---
 
-## 致谢
+## Known limitations
 
-歌词格式的解析流程参考了开源社区的实现（调研记录见 [`BUILD.md`](BUILD.md)）：
+- **Notification access is a hard prerequisite**: without it the whole capture
+  path is unavailable and the app can only guide you
+- **NetEase word-level coverage is limited**: genuine YRC requires logging in,
+  so the public endpoint usually returns whole lines
+- **Word-level lyrics depend on the player's reported duration**: position is
+  interpolated from the wall clock, so sparse reports can cause slight drift
+- Some ROMs (MIUI, EMUI) impose extra restrictions on background services; you
+  may need to allow background running and disable power saving
+- The certificate is **self-signed**, for sideloading only; it cannot be
+  published to Google Play or other app stores
 
-| 项目 | 许可证 | 用到的部分 |
+---
+
+## Credits
+
+The lyric format parsing flow was informed by open-source community
+implementations (research notes in [`BUILD.md`](BUILD.md)):
+
+| Project | Licence | What was used |
 | --- | --- | --- |
-| [lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop) | Apache-2.0 | KRC 解密流程（base64 → 去 `krc1` 头 → 16 字节密钥循环异或 → zlib） |
-| [Robotxm/ESLyric-LyricsSource](https://github.com/Robotxm/ESLyric-LyricsSource) | GPL-3.0 | KRC 解密交叉验证、YRC 格式参考 |
-| [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi) | GPL-3.0 | 第三方网关接口契约参考 |
-| [Replica0110/Lyrico-Plugins](https://github.com/Replica0110/Lyrico-Plugins) | 上游未声明 | 酷我加密通道与 QQ QRC 解密的**协议**参考（本项目为 Kotlin 重写，未复制代码） |
-| [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC) | GPL-3.0 | 酷我协议与 `[kuwo:xxx]` 逐字换算的原始说明；其 `tripledes.py` 是 QQ QRC 解密的同族实现 |
-| [MetrolistGroup/Metrolist](https://github.com/MetrolistGroup/Metrolist) | GPL-3.0 | 流动背景的形态参考：模糊封面多层错位采样 + 暗色蒙层（本项目为 CPU 逐帧合成的 Salt 管线复刻） |
+| [lyswhut/lx-music-desktop](https://github.com/lyswhut/lx-music-desktop) | Apache-2.0 | KRC decryption flow (base64 → strip the `krc1` header → 16-byte key XOR loop → zlib) |
+| [Robotxm/ESLyric-LyricsSource](https://github.com/Robotxm/ESLyric-LyricsSource) | GPL-3.0 | Cross-validation of KRC decryption, YRC format reference |
+| [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi) | GPL-3.0 | Reference for third-party gateway API contracts |
+| [Replica0110/Lyrico-Plugins](https://github.com/Replica0110/Lyrico-Plugins) | Undeclared upstream | **Protocol** reference for the Kuwo encrypted channel and QQ QRC decryption (re-implemented in Kotlin here, no code copied) |
+| [chenmozhijin/LDDC](https://github.com/chenmozhijin/LDDC) | GPL-3.0 | Kuwo protocol and the original description of `[kuwo:xxx]` word-level conversion; its `tripledes.py` is a sibling implementation of QQ QRC decryption |
+| [MetrolistGroup/Metrolist](https://github.com/MetrolistGroup/Metrolist) | GPL-3.0 | Reference for the flowing background: blurred artwork with offset multi-layer sampling + a dark overlay (an independent Android-only implementation here) |
 
-上述参考仅用于**理解协议与格式**。所有解析器（`KrcParser` / `YrcParser` / `QrcParser` / `LyricParser`）
-以及酷我 XOR 通道、QQ 3DES 解密均为本项目独立实现的 Kotlin 重写，未复制上述项目的源代码。
+The above was used only to **understand protocols and formats**. All parsers
+(`KrcParser` / `YrcParser` / `QrcParser` / `LyricParser`), the Kuwo XOR
+channel and the QQ 3DES decryption are independent Kotlin re-implementations
+written for this project; no source code was copied.
 
->这些项目同时收录在 App 内「关于 → 开源许可」页的
-> 「歌词解析流程参考了以下开源项目」分组里。GPL-3.0 §5(d) 要求
-> 保留版权标注与声明，只写在源码注释里对最终用户不构成署名。
+> These projects are also listed in the app's "About → Open-source licences"
+> page, under "Lyric parsing flow referenced the following open-source
+> projects". GPL-3.0 §5(d) requires that copyright notices and declarations be
+> preserved; keeping them only in source comments does not constitute
+> attribution to end users.
 
-组件库：[moriafly/salt-ui](https://github.com/moriafly/salt-ui)（Apache-2.0） · [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0） · 封面：[Coil](https://github.com/coil-kt/coil)（Apache-2.0）
+Component library: [moriafly/salt-ui](https://github.com/moriafly/salt-ui)
+(Apache-2.0) &middot; Images: [Coil](https://github.com/coil-kt/coil)
+(Apache-2.0)
 
 ---
 
-## 许可
+## Licence
 
-**GPL-3.0-or-later** —— 完整文本见 [`LICENSE`](LICENSE)。
+**GPL-3.0-or-later** &mdash; full text in [`LICENSE`](LICENSE).
 
-本项目之所以采用 GPL-3.0 而非 Apache-2.0，是因为调研过程中参考了 GPL-3.0 项目的实现思路。选 GPL-3.0 可避免出现「声明 Apache-2.0 却因衍生关系需改 GPL」的许可冲突，也确保衍生作品同样保持开源。
+This project uses GPL-3.0 rather than Apache-2.0 because GPL-3.0 projects were
+consulted while researching the implementation approaches. Choosing GPL-3.0
+avoids the conflict of "claiming Apache-2.0 while owing GPL due to derivative
+relationships", and it also guarantees that derivative works stay open source.
 
-这意味着：
+That means:
 
-- 你可以自由使用、修改、复制、发布本项目
-- **分发或修改后的版本必须同样以 GPL-3.0 发布，并保留本声明与版权信息**
-- 本项目**不提供任何担保**，且作者不对使用后果负责
+- you may freely use, modify, copy and publish this project
+- **any distributed or modified version must also be published under GPL-3.0,
+  keeping this notice and the copyright information**
+- this project carries **no warranty**, and the author is not responsible for
+  the consequences of using it
 
-> 选用 GPL-3.0 亦符合 lx-music-desktop 上游的附加条款要求（其中明确要求使用者接受协议后按其条款使用）。
+> GPL-3.0 was also chosen to satisfy the additional terms of the
+> lx-music-desktop upstream project (which explicitly require users to accept
+> the licence and then use it under those terms).
 
-歌词内容来自第三方服务，本项目仅提供检索与展示能力，不存储、不分发任何音频。版权数据归各平台及权利人所有。
+Lyric content comes from third-party services; this project only provides
+search and display, and stores and distributes no audio at all. Copyrighted
+data belongs to the respective platforms and rights holders.

@@ -1,13 +1,122 @@
+# Changelog
+
+All notable changes to AutoLyrics, newest first.
+
+**Each release must add a new entry at the very top of this file.** The release
+workflow extracts the matching section into the GitHub Release page, so a
+missing entry shows up as "no changes recorded" on the Release.
+
+Section heading format is mandatory: `## v{versionName} · build{versionCode}`
+(e.g. `## v1.12.0 · build37`). The workflow slices from that heading to the
+next `## `.
+
+English is written first, Chinese second — this file cannot host a language
+switcher, so both languages live in the same section.
+
+---
+
 # 更新日志
 
-本文件记录 AutoLyrics 每个版本的改动。
+本文件记录 AutoLyrics 每个版本的改动，新的在上。
 
-**新版本发布时，请在文件最顶部追加一条**，格式参照已有条目。
-发布工作流会自动把对应版本的段落抽取到 GitHub Release 页面，
-所以**每个版本都要有对应段落**，否则 Release 上会显示「本次未记录更新」。
+**新版本发布时必须在文件最顶部追加一条。** 发布工作流会把对应段落抽取到
+GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
-段落标题格式必须是 `## v{版本名} · build{构建号}`，例如 `## v1.12.0 · build37`。
-工作流按这个标题定位并截取到下一个 `## ` 之前的内容。
+段落标题格式固定为 `## v{版本名} · build{构建号}`（如 `## v1.12.0 · build37`），
+工作流从该标题截取到下一个 `## `。
+
+英文在上、中文在下——本文件放不了语言切换器，所以两种语言写在同一段里。
+
+---
+
+## v1.19.56 · build134
+
+### Refactor: split oversized core files / 重构：拆分过大的核心文件
+
+**English**
+
+`LyricRepository.kt` (984 lines) and `HomeScreen.kt` (1617 lines) were doing
+too many unrelated things. Two extractions, both with zero behaviour change:
+
+- **`LyricDiskCache.kt`** — all disk-cache read/write/eviction logic
+  (TTL, negative-cache TTL, size cap, mtime-based pruning, format dispatch).
+  `LyricRepository` keeps only a one-line delegate plus the *business* rule
+  "network failures must not be cached". Cache logic can now be changed
+  without reading the fetch pipeline.
+- **`LyricPageWidgets.kt`** — permission card, rebind hint, corner actions,
+  minimal-mode toggle, `findActivity()`. These take only parameters and read
+  no page state, so they were the safest thing to move; `HomeScreen` is now
+  1367 lines and its state orchestration fits on one screen.
+
+`CACHE_FORMAT` was verified to still be `2` — bumping it would invalidate every
+user's on-disk cache and silently re-download on each track change.
+
+**中文**
+
+`LyricRepository.kt`（984 行）与 `HomeScreen.kt`（1617 行）混了太多互不相关
+的职责。这次做了两处抽取，**行为零变化**：
+
+- **`LyricDiskCache.kt`** —— 磁盘缓存的读写与淘汰全部移入（TTL、负缓存 TTL、
+  容量上限、按 mtime 淘汰、格式分派）。`LyricRepository` 只留一行委托，以及
+  「网络失败不落盘」这条**业务规则**。以后改缓存策略不必再翻取词管线。
+- **`LyricPageWidgets.kt`** —— 权限卡、重新绑定提示、角落按钮、精简模式切换、
+  `findActivity()`。它们只吃入参、不读页面状态，是最安全的外移对象；
+  `HomeScreen` 降到 1367 行，状态编排一屏能看完。
+
+`CACHE_FORMAT` 已核对仍为 `2`——加一会让所有用户现网缓存作废，
+表现为每次切歌都重新联网。
+
+### Build: official Maven repositories as fallback / 构建：官方源兜底
+
+`settings.gradle.kts` declared **only** Aliyun mirrors. That works well in
+China but breaks elsewhere and hides real errors: when a mirror lags behind,
+the build fails with "Could not find xxx", which reads like a typo in the
+dependency rather than a mirror-sync delay.
+
+Aliyun mirrors stay first (China speed unchanged, Gradle stops at first hit),
+with `google()` / `mavenCentral()` / `gradlePluginPortal()` appended as
+fallback.
+
+`settings.gradle.kts` 原先**只有**阿里云镜像。国内很快，但海外环境会变慢，
+而且镜像同步延迟时会报「Could not find xxx」——看起来像依赖写错了，
+实际是镜像还没同步到。
+
+现在镜像仍排在前面（国内速度不变，Gradle 命中即止），后面追加
+`google()` / `mavenCentral()` / `gradlePluginPortal()` 兜底。
+
+### CI: version consistency gate / CI：版本一致性前置校验
+
+`scripts/check_version.py` runs before packaging and fails the build when
+`versionName`/`versionCode`, the CHANGELOG top heading, the version strings in
+README/BUILD, or the artifact-name template disagree. A CHANGELOG section that
+is only a heading (empty body) is also rejected.
+
+This class of mistake compiles fine and only shows up as a wrong Release page,
+which nobody notices until a user asks "which version am I on?".
+
+`scripts/check_version.py` 在打包前执行：`versionName`/`versionCode`、
+CHANGELOG 顶部标题、README/BUILD 里的版本串、产物命名模板，四者不一致就
+让构建失败；CHANGELOG 段落只有标题没有内容也会被拦下。
+
+这类错误照样能编译，只会在 Release 页面上体现为「更新日志对不上版本」，
+而那个错要等用户问「我装的是哪版」才会发现。
+
+### Docs: English first, Chinese second / 文档：默认英文、中文在后
+
+Since the project is usable outside China, English is now the default
+presentation language:
+
+- `README.md` is **English**; the Chinese version moved to `README_ZH.md`,
+  both carrying a language switcher;
+- `CHANGELOG.md` / `BUILD.md` cannot host a switcher, so each keeps English on
+  top and Chinese below;
+- Release notes follow the same rule via the CHANGELOG section.
+
+项目已不只面向中文用户，所以英文改为默认展示语言：
+
+- `README.md` 为**英文**，中文版移到 `README_ZH.md`，两份都带语言切换；
+- `CHANGELOG.md` / `BUILD.md` 放不了切换器，改为英文在上、中文在下；
+- Release 正文通过 CHANGELOG 段落继承同一规则。
 
 ---
 

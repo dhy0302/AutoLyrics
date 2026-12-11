@@ -1,0 +1,224 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.lyric
+
+import android.content.Context
+import org.eu.dinghongyu.autolyrics.data.Lyric
+import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
+import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
+import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
+import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * 歌词磁盘缓存（v1.19.56 从 [LyricRepository] 拆出）。
+ *
+ * ## 为什么单独成一个类
+ *
+ * 它原本是 LyricRepository 里的 200 行私有函数，与「取词编排」完全无关：
+ * 不碰网络、不碰源、不碰匹配打分，只做「key → JSON 文件」的读写与淘汰。
+ * 混在一个 984 行的文件里有两个实际代价：
+ *  1. 缓存逻辑改动（TTL、淘汰策略）要在取词逻辑里翻找，改动风险高；
+ *  2. 无法单独测试/替换——想做「不落盘」的调试模式只能改这个文件。
+ *
+ * ## 与调用方的关系
+ *
+ * 纯数据层，不含任何业务判断。是否该写缓存（例如网络失败不落盘）
+ * 由调用方决定并在调用前过滤，这里只管写。
+ * [LyricResult.networkFailed] 的过滤仍留在 LyricRepository —— 那是
+ * **业务规则**（「一次网络抖动不该锁死某首歌 3 天」），不是缓存机制的一部分。
+ */
+internal class LyricDiskCache(private val context: Context) {
+
+    private fun fileFor(key: String) = File(context.cacheDir, "lyrics/${md5(key)}.json")
+
+    /**
+     * v1.13.10：磁盘缓存瘦身——**按 mtime 倒序，只删最旧的**。
+     *
+     * ## 为什么不写在写缓存的路上
+     *
+     * 写缓存是切歌时的热路径（每首歌一次），在这里加目录列举等于给每首歌
+     * 都加一次 `listFiles()`（几百个条目）。而缓存目录的增长是缓慢的，
+     * 启动时清一次就够了 —— 冷启动那一次 IO 本来就在 `AppScope.io` 上，
+     * 不占用主线程。
+     *
+     * ## 为什么删除正在读的文件是安全的
+     *
+     * POSIX 的 unlink 语义：文件被 unlink 后，**已经打开的文件描述符
+     * 仍可读到完整内容**。`read` 是一次性 `readText()`，
+     * 而这里删的是「最旧的、几乎不会被正在读」的那些。
+     * 退一步说，即使真删到正在读的，`read` 已有 `try/catch` 兜底。
+     *
+     * ## 为什么按 mtime 而不是文件名
+     *
+     * 文件名是 `md5(key)`，与时间无关，没法排序。
+     */
+    fun prune() {
+        val dir = File(context.cacheDir, "lyrics")
+        val files = dir.listFiles { f -> f.isFile } ?: return
+        // 数量通常远低于上限，直接返回是最常见路径
+        if (files.size <= DISK_CACHE_MAX_FILES) {
+            var total = 0L
+            files.forEach { total += it.length() }
+            if (total <= DISK_CACHE_MAX_BYTES) return
+        }
+        // 最新在前 —— lastModified 拿不到时的文件（少见）排最后
+        val byNewest = files.sortedByDescending { it.lastModified() }
+        var totalBytes = 0L
+        var kept = 0
+        byNewest.forEach { f ->
+            val len = f.length()
+            // 超出任一上限就删
+            if (kept >= DISK_CACHE_MAX_FILES || totalBytes + len > DISK_CACHE_MAX_BYTES) {
+                f.delete()
+            } else {
+                kept++
+                totalBytes += len
+            }
+        }
+    }
+
+    fun read(key: String): LyricResult? {
+        val file = fileFor(key)
+        if (!file.exists()) return null
+        // v1.12.1：**先用文件修改时间粗筛，过期直接返回，连读都不读。**
+        //
+        // 旧版先 file.readText() 把整个 JSON 读进内存、JSONObject 解析、
+        // 才拿里面的 ts 去比 TTL —— 而缓存里存的恰恰是整首歌词（可达几十 KB）。
+        // 于是一个 31 天前的过期缓存，每次切歌都要完整读一遍 + 解析一遍才被丢掉。
+        // lastModified 是 stat 出来的，几乎零成本。
+        //
+        // 这里刻意用**较长的那个 TTL（30 天）**：负缓存（3 天）不受影响，
+        // 它超期后仍会被下面 ts 那一层的判定拦住。
+        // 反过来若用 3 天粗筛，就会把 3~30 天之间本来有效的正缓存**误杀**——
+        // 那是更糟的错（每次切歌都重新联网，流量费又回来了）。
+        if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null
+        return try {
+            val jo = JSONObject(file.readText())
+            // 版本不匹配 → 当作无缓存（见 CACHE_FORMAT 的说明）。
+            if (jo.optInt("ver", 0) != CACHE_FORMAT) return null
+            val age = System.currentTimeMillis() - jo.optLong("ts", 0L)
+            val from = jo.optString("from").takeIf { it.isNotBlank() }
+            if (from == null) {
+                // 负缓存：短期内不再重复请求
+                if (age > NEGATIVE_TTL_MS) null else LyricResult(null, null)
+            } else {
+                if (age > CACHE_TTL_MS) null
+                else {
+                    val lyric = parseCachedFormat(
+                        jo.optString("fmt"),
+                        jo.optString("main"),
+                        jo.optString("trans"),
+                        from,
+                    )
+                    LyricResult(lyric, from)
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun write(key: String, result: LyricResult) {
+        try {
+            val jo = JSONObject()
+            jo.put("ver", CACHE_FORMAT)
+            jo.put("ts", System.currentTimeMillis())
+            jo.put("from", result.fromSourceId ?: "")
+            val lyric = result.lyric
+            if (lyric != null) {
+                jo.put("fmt", formatNameOf(lyric))
+                jo.put("main", serialize(lyric))
+                jo.put("trans", serializeTranslation(lyric))
+            }
+            fileFor(key).writeText(jo.toString())
+        } catch (_: Throwable) {
+            // 缓存写失败不影响主流程
+        }
+    }
+
+    /**
+     * v1.13.10：缓存里存的格式标识改用**显式常量**而不是 `RawFormat.name`。
+     *
+     * 枚举的 `.name` 在 R8 混淆下**不稳定** —— 优化器完全可以把它改成
+     * `"a"` / `"b"`。而这个字符串被写进了用户设备上的磁盘缓存文件，
+     * 于是升级到混淆版之后：写入 `"a"`，而读到旧缓存里的 `"KRC"` 就匹配不上，
+     * 落进 else 分支被当 LRC 解析 ⇒ **逐字歌词整体降级成整行歌词**。
+     *
+     * 用字符串字面量则完全绕开了混淆 —— 编译器不会改字符串内容。
+     */
+    private fun formatNameOf(lyric: Lyric): String = when {
+        lyric.wordLevel -> FMT_KRC
+        else -> FMT_LRC
+    }
+
+    /**
+     * 按缓存里的格式标识分派解析器。
+     *
+     * `FMT_QRC` / `FMT_YRC` 分支保留：v1.12.6 之前的老缓存里可能有这两种标识，
+     * 遇到就按对应解析器读（虽然现在写入端已不再产生它们）。
+     */
+    private fun parseCachedFormat(fmt: String, main: String, trans: String, from: String): Lyric =
+        when (fmt) {
+            FMT_QRC -> QrcParser.parse(main, trans, from)
+            FMT_YRC -> YrcParser.parse(main, trans, from)
+            FMT_KRC -> KrcParser.parse(main, trans, from)
+            else -> LyricParser.parse(main, trans, from)
+        }
+
+    /** 逐字歌词把每个字还原成 `<start,duration>字` 形式，保证读回来仍是逐字。 */
+    private fun serialize(lyric: Lyric): String {
+        if (!lyric.wordLevel) return LyricParser.serialize(lyric.lines)
+        return lyric.lines.joinToString("\n") { line ->
+            if (!line.isWordLevel) "[${line.timeMs},0]${line.text}"
+            else {
+                val head = "[${line.timeMs},${line.durationMs}]"
+                val body = line.words.joinToString("") {
+                    "<${it.startMs - line.timeMs},${it.durationMs},0>${it.text}"
+                }
+                head + body
+            }
+        }
+    }
+
+    private fun serializeTranslation(lyric: Lyric): String =
+        if (!lyric.hasTranslation) "" else lyric.lines.joinToString("\n") { line ->
+            "[${LyricParser.formatTime(line.timeMs)}]${line.translation.orEmpty()}"
+        }
+
+    private fun md5(s: String): String =
+        MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    companion object {
+        private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
+        private const val NEGATIVE_TTL_MS = 3L * 24 * 60 * 60 * 1000
+
+        /** 磁盘缓存容量上限：数量 + 字节数，任一越界就按 mtime 淘汰最旧的。 */
+        private const val DISK_CACHE_MAX_FILES = 500
+        private const val DISK_CACHE_MAX_BYTES = 20L * 1024 * 1024
+
+        /**
+         * 缓存格式版本号。改动序列化格式时必须 +1，
+         * 否则新旧格式会混读（读到不认识的结构会解析出空歌词）。
+         *
+         * ⚠️ 当前值是 **2**（v1.13.10 起）。拆分这个类时**不得改动**——
+         * 改成 3 会让所有在线用户的现网缓存一次性作废，
+         * 表现为升级后每次切歌都重新联网（体验退化且费流量）。
+         */
+        private const val CACHE_FORMAT = 2
+
+        // 缓存格式标识。**必须是字符串字面量，不能用枚举 .name**（原因见 formatNameOf）。
+        private const val FMT_LRC = "LRC"
+        private const val FMT_QRC = "QRC"
+        private const val FMT_YRC = "YRC"
+        private const val FMT_KRC = "KRC"
+    }
+}

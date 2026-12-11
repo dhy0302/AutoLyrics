@@ -165,6 +165,17 @@ jobs:
           echo "::notice::源码文件数: $(find app/src -name '*.kt' | wc -l)"
           echo "::notice::build37 诊断点已到达，说明脚本能正常执行到编译步骤"
 
+      # v1.19.56：版本一致性校验（不一致就不打包）。
+      #
+      # 挡住「CHANGELOG 写 A 版本、gradle 却是 B 版本」这类错误——
+      # 它照样能编译、照样出包，只有 Release 页面的更新日志会错，
+      # 而那个错必须人工点开 Release 才能发现。放在最前面执行，
+      # 不合格就不浪费后面几分钟的编译时间。
+      #
+      # 注意：这里**只做版本校验，不跑单元测试**（用户明确要求测试不进 CI）。
+      - name: 校验版本一致性（gradle / CHANGELOG / README / BUILD）
+        run: python3 scripts/check_version.py
+
       # 有签名密钥就构建 release 版，否则退回 debug 版
       # 每次构建同时产出 debug 与 release 两个包：
       #   debug   —— 始终产出，用于快速验证代码能否编译

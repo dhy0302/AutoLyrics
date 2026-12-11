@@ -1,26 +1,43 @@
-# AutoLyrics 构建说明
+# AutoLyrics — Build Guide / 构建说明
+
+Built on GitHub Actions: every push that touches source compiles the APK and
+publishes it to Releases. No local toolchain required.
+
+> ⚠️ **Keep this file in sync on every release**: the artifact table in
+> section 1, the version line right below it, and the latest-release note at
+> the end. Updating only CHANGELOG leaves this guide describing an old build,
+> and anyone following it will look for APKs that no longer exist.
+
+This document cannot host a language switcher, so English comes first and
+Chinese follows — except in the tables below, where both are kept side by side
+rather than duplicated.
+
+---
 
 源码从 GitHub 仓库构建，GitHub Actions 自动编译并发布 APK，无需本地打包。
 
 > ⚠️ **每次发版记得同步这份文档**：第一节的产物表、下面那行版本号、
 > 以及末尾的最新版本记录段。只改 CHANGELOG 不改这里，
 > 本文档就会停留在几个月前，照着它找不到当前产物。
+>
+> 本文档放不了语言切换器，故英文在上、中文在下；
+> 表格内为避免重复，两种语言并列。
 
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.55-build133`。
+每个版本一个独立 Release，tag 形如 `v1.19.56-build134`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.55-build133-*-release.apk` | 发布版 | 约 2.2 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.55-build133-*-debug.apk` | 调试版 | 约 18.1 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.56-build134-*-release.apk` | 发布版 | 约 2.2 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.56-build134-*-debug.apk` | 调试版 | 约 18.1 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 133 / versionName 1.19.55
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 134 / versionName 1.19.56
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
