@@ -256,12 +256,37 @@ data class Settings(
     val darkMode: Boolean = false,
 
     /**
-     * v1.19.48：App 内界面风格。v1.19.50 起二选一（Salt 经典 / Miuix 风格）。
+     * v1.19.48：App 内界面风格。v1.19.51 起三选一（Salt 经典 / Miuix / M3 Expressive）。
      *
      * 只作用于设置页、歌词源页等 App 内界面；歌词页与桌面悬浮窗不受影响
      * （见 [UiStyle] 的说明）。
      */
     val uiStyle: UiStyle = UiStyle.SALT,
+
+    /**
+     * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
+     * 跟随系统壁纸（`dynamicLight/DarkColorScheme`，Android 12+ 才有此 API；
+     * Android 12 以下设备上即使为 true 也会回落到内置配色）。
+     *
+     * 只影响 MaterialTheme.colorScheme（设置页/歌词源页等 App 内界面的
+     * 强调色与表面色）；SaltUI 组件配色与歌词页主题不受影响。
+     * 默认开启（用户 2026-12-11 指定「请用 monet 颜色动态取色和强调色」）。
+     */
+    val dynamicColor: Boolean = true,
+
+    /**
+     * v1.19.51：预测性返回手势（Android 13+）。`true` 时在应用根层级
+     * 按返回会触发系统的预测性返回动画（预览回桌面）；`false` 时行为
+     * 回到旧版——按返回立即退出，无预测动画。
+     *
+     * 实现机制：manifest 开启 `enableOnBackInvokedCallback`，Compose 的
+     * BackHandler（关闭覆盖页）经由 OnBackInvokedCallback 派发，天然兼容。
+     * 关闭时注册一个永远启用的兜底 OnBackPressedCallback 直接 finish——
+     * 有回调接住返回事件，系统就不播放预测动画，观感即「立即退出」。
+     * Android 13 以下无此 API，开关不出现。
+     * 默认开启（用户 2026-12-11 指定）。
+     */
+    val predictiveBack: Boolean = true,
 ) {
     companion object {
         /**
@@ -521,6 +546,9 @@ object SettingsStore {
                 // v1.19.50：EMIL/GLASS 已删除——老配置里的 "glass"/"emil" 由
                 // UiStyle.fromId 找不到对应枚举而自动回退 SALT，无需迁移代码。
                 uiStyle = UiStyle.fromId(jo.optString("uiStyle")),
+                // v1.19.51：Monet 取色与预测性返回。老配置缺键走默认值（均开）。
+                dynamicColor = jo.optBoolean("dynamicColor", true),
+                predictiveBack = jo.optBoolean("predictiveBack", true),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -575,6 +603,9 @@ object SettingsStore {
         jo.put("hidePause", s.autoHideOnPause)
         jo.put("darkMode", s.darkMode)
         jo.put("uiStyle", s.uiStyle.id)
+        // v1.19.51：Monet 取色与预测性返回开关
+        jo.put("dynamicColor", s.dynamicColor)
+        jo.put("predictiveBack", s.predictiveBack)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

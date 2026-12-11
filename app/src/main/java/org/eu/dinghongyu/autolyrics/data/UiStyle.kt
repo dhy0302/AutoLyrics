@@ -19,9 +19,13 @@ package org.eu.dinghongyu.autolyrics.data
  * v1.19.49：新增 [MIUIX]。
  * v1.19.50：**删除 EMIL 与 GLASS**——Glasmio 的依赖链（native 多架构 .so +
  * SF Symbols 图标库 + navigation3 等）把 release APK 从 2.8MB 撑到 74.9MB，
- * 用户拍板连 Emil 动效一起移除。保留 [SALT] 与 [MIUIX] 二选一。
+ * 用户拍板连 Emil 动效一起移除。
  * 旧配置里的 `"glass"` / `"emil"` 由 [fromId] 找不到对应枚举而自动回退 SALT，
  * 不需要显式迁移代码。
+ *
+ * v1.19.51：新增 [M3E] —— Material 3 Expressive（material3 1.4.0 正式 API）。
+ * 零新增依赖：BOM 2026.09.00 里的 material3 1.4.0 本来就带着
+ * MaterialExpressiveTheme / MotionScheme.expressive()，只是此前从未启用。
  */
 enum class UiStyle(
     val id: String,
@@ -30,6 +34,7 @@ enum class UiStyle(
 ) {
     SALT("salt", "Salt 经典", "默认样式，克制、无花哨动效"),
     MIUIX("miuix", "Miuix 风格", "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈"),
+    M3E("m3e", "Material 3 Expressive", "M3 富表现力：官方 expressive 弹簧动效 + 大圆角卡片"),
     ;
 
     companion object {

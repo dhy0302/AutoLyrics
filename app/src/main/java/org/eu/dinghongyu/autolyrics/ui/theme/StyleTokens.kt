@@ -18,7 +18,11 @@ import androidx.compose.ui.unit.IntOffset
  *
  * v1.19.48~49 曾有 Emil（EASE_OUT tween 体系）与 Glass（Glasmio）两套，
  * 因 Glasmio 依赖链把 release APK 从 2.8MB 撑到 74.9MB 被整体移除。
- * 现在只剩 MIUIX 一套弹簧动效（MIUI 的动效语言本来就是弹簧）：
+ * 现在有两套弹簧：
+ *  - [styleSpring]：MIUIX —— dampingRatio 0.75 / 中低刚度，MIUI 的吸附感；
+ *  - [m3eSpring]：M3 Expressive —— 官方 expressive 空间动效的精确数值
+ *    （dampingRatio 0.8 / stiffness 380，取自 androidx ExpressiveMotionTokens，
+ *    与 material3 1.4.0 MotionScheme.expressive() 内部参数一字不差）。
  * 无固定时长，靠 dampingRatio / stiffness 表达「带一点回弹的吸附感」。
  */
 @Stable
@@ -45,5 +49,21 @@ object StyleTokens {
     fun styleSpringOffset() = spring<IntOffset>(
         dampingRatio = 0.75f,
         stiffness = Spring.StiffnessMediumLow,
+    )
+
+    /**
+     * v1.19.51：M3 Expressive 弹簧（Float）。
+     * 0.8 / 380 = ExpressiveMotionTokens.SpringDefaultSpatial{Damping,Stiffness}。
+     * 比 MIUIX 略欠阻尼、更「弹」，符合 M3E 的 bouncy 动效语言。
+     */
+    fun m3eSpring() = spring<Float>(
+        dampingRatio = 0.8f,
+        stiffness = 380f,
+    )
+
+    /** [m3eSpring] 的 IntOffset 版，参数一致保证位移与透明度同频。 */
+    fun m3eSpringOffset() = spring<IntOffset>(
+        dampingRatio = 0.8f,
+        stiffness = 380f,
     )
 }

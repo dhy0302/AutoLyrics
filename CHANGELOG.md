@@ -11,6 +11,42 @@
 
 ---
 
+## v1.19.51 · build129
+
+### 修复：通知永远卡在「正在启动…」（v1.19.46 起的回归）
+
+自 v1.19.46 起，前台服务通知在发出「正在启动…」占位后就**永远不再更新**——
+歌名、按钮全部消失。根因：v1.19.46 给通知更新链加第三个监听源（锁定状态）
+重构 `combine` 时，把末尾的 **`.collect` 整个弄丢了**。`combine(...)` 是冷流，
+只构建不订阅的话整条链静默死亡——编译通过、无任何报错，只有真机观察能发现。
+v1.18.7 原版写法一直带着 `.collect`，本次恢复并补上了防回归注释。
+
+### 新增：Material 3 Expressive 界面风格（三选一）
+
+「界面风格」加入第三项 **Material 3 Expressive**：
+
+- 基于 material3 1.4.0 正式 API（`MaterialExpressiveTheme` +
+  `MotionScheme.expressive()`），**零新增依赖**——BOM 2026.09.00 里
+  的 material3 1.4.0 本来就带着，体积几乎无变化；
+- 页面转场与按压反馈使用官方 expressive 弹簧（dampingRatio 0.8 /
+  stiffness 380，取自 androidx ExpressiveMotionTokens）；
+- 卡片换 20dp 大圆角（M3E 的形状语言比默认 12dp 圆润一档）。
+
+### 新增：Monet 动态取色（Material You，Android 12+）
+
+设置页新增「动态取色」开关（默认开启）：强调色与表面色跟随系统壁纸
+自动生成（`dynamicLight/DarkColorScheme`）。歌词页的 Salt 配色与
+桌面悬浮窗不受影响。Android 12 以下设备不显示此开关。
+
+### 新增：预测性返回手势开关（Android 13+）
+
+设置页新增「预测性返回手势」开关（默认开启）：开启后，在应用根层级
+按返回会播放系统「预览回桌面」的预测动画；关闭则回到旧版的立即退出。
+manifest 已开启 `enableOnBackInvokedCallback`，覆盖页返回不受影响
+（仍由应用内返回逻辑优先处理）。Android 13 以下设备不显示此开关。
+
+---
+
 ## v1.19.50 · build128
 
 ### 删除 Emil 与 Glasmio 两套风格：安装包从 74.9MB 回落到 3MB 级（用户拍板）

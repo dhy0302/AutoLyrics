@@ -16,13 +16,21 @@
     <application
         android:name=".App"
         android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher_app"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_app"
         android:supportsRtl="true"
         android:theme="@style/Theme.AutoLyrics"
         android:usesCleartextTraffic="true"
-        tools:targetApi="31">
+        tools:targetApi="33">
+
+        <!-- v1.19.51：enableOnBackInvokedCallback 开启预测性返回手势（Android 13+ 生效，
+             低版本系统忽略此属性）。覆盖页关闭由 Compose BackHandler 经
+             OnBackInvokedCallback 派发；根层级无回调接住时系统播放
+             「预览回桌面」动画。运行时开关见 Settings.predictiveBack：
+             关闭时注册一个兜底 OnBackPressedCallback 接住返回，预测动画即被抑制。
+             targetApi 33 标注：让 lint 知道此属性按 33+ 语义校验。 -->
 
         <activity
             android:name=".ui.MainActivity"

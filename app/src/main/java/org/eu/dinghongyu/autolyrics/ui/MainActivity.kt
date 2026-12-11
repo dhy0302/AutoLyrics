@@ -54,8 +54,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -129,7 +132,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            AutoLyricsTheme(dark = settings.darkMode) {
+            AutoLyricsTheme(dark = settings.darkMode, dynamic = settings.dynamicColor) {
                 // v1.19.48：界面风格贯穿全树。组件深处直接读 LocalUiStyle，
                 // 不必层层传参；风格切换即改设置，下一帧整树重组生效。
                 CompositionLocalProvider(
@@ -152,6 +155,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         },
+                        // v1.19.51：预测性返回关闭时的根层级返回 = 直接退出
+                        onFinishActivity = { finish() },
                     )
                 }
             }
@@ -296,6 +301,7 @@ private fun MainScaffold(
     onGrantNotifications: () -> Unit,
     onOpenListenerSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onFinishActivity: () -> Unit,
 ) {
     val nav = remember { NavState() }
 
@@ -318,6 +324,20 @@ private fun MainScaffold(
      * 没有这一层的话，用户在设置二级页按返回会被直接踢出应用。
      */
     BackHandler(enabled = nav.hasOverlay) { nav.back() }
+
+    // v1.19.51：预测性返回手势开关（Android 13+）。
+    //
+    // 开（predictiveBack=true）：本回调禁用。覆盖页打开时由上面的 BackHandler
+    //   接住（关闭页面）；覆盖页全关时没有任何回调接住返回 —— 系统侧的
+    //   enableOnBackInvokedCallback 生效，播放「预览回桌面」的预测动画。
+    //
+    // 关（predictiveBack=false）：本回调启用。OnBackPressedDispatcher 的规则是
+    //   **后注册者优先生效**，所以它必须注册在覆盖页 BackHandler **之前**：
+    //   覆盖页开着时仍由覆盖页先接住（关闭页面），只有到达根层级才轮到它
+    //   finish——有回调接住返回事件，系统就不播放预测动画，观感即旧版的
+    //   「按返回立即退出」。
+    val predictiveBack = SettingsStore.settings.collectAsState().value.predictiveBack
+    BackHandler(enabled = !predictiveBack) { onFinishActivity() }
 
     // ---- v1.8.3：把「歌词页是否在前台」同步给悬浮窗控制器 ----
     //
@@ -406,6 +426,20 @@ private fun MainScaffold(
                         EnterTransition.None togetherWith
                             ExitTransition.None
 
+                    // v1.19.51：M3 Expressive——官方 expressive 空间弹簧（0.8/380，
+                    // ExpressiveMotionTokens 的精确数值），比 MIUIX 更「弹」一档。
+                    UiStyle.M3E -> (
+                        slideInHorizontally(
+                            tokens.m3eSpringOffset()
+                        ) { it / 4 } +
+                            fadeIn(tokens.m3eSpring())
+                        ) togetherWith (
+                        slideOutHorizontally(
+                            tokens.m3eSpringOffset()
+                        ) { it / 3 } +
+                            fadeOut(tokens.m3eSpring())
+                        )
+
                     // MIUIX 弹簧推入（视差 + 弹性）——MIUI 的动效语言是弹簧。
                     UiStyle.MIUIX -> (
                         slideInHorizontally(
@@ -463,21 +497,36 @@ private sealed interface ShellTarget {
  * 底色用 `surface` 的 97% 不透明而不是纯色：底下流动背景隐约透出来一点，
  * 视觉上还是同一个世界，而不是硬切到另一个页面。
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SettingsShell(
     title: String?,
     onBack: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
-        val settings by SettingsStore.settings.collectAsState()
-        MiuixTheme(
-            colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+    when (LocalUiStyle.current) {
+        // v1.19.51：M3 Expressive——保留项目配色（含 Monet 取色后的 colorScheme），
+        // 只换上官方 expressive 动效方案（M3 组件的默认动画全部变成 expressive 弹簧）。
+        // typography/shapes 原样传递，避免被 M3 默认值覆盖。
+        UiStyle.M3E -> MaterialExpressiveTheme(
+            colorScheme = MaterialTheme.colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes,
         ) {
             ShellBody(title = title, onBack = onBack, content = content)
         }
-    } else {
-        ShellBody(title = title, onBack = onBack, content = content)
+
+        UiStyle.MIUIX -> {
+            val settings by SettingsStore.settings.collectAsState()
+            MiuixTheme(
+                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+            ) {
+                ShellBody(title = title, onBack = onBack, content = content)
+            }
+        }
+
+        else -> ShellBody(title = title, onBack = onBack, content = content)
     }
 }
 
@@ -515,25 +564,45 @@ private fun ShellBody(
 }
 
 /** 歌词源页（旧的 DebugScreen）的外壳，同样带返回栏与状态栏让位。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SourcesShell(onBack: () -> Unit) {
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
-        val settings by SettingsStore.settings.collectAsState()
-        MiuixTheme(
-            colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+    when (LocalUiStyle.current) {
+        UiStyle.M3E -> MaterialExpressiveTheme(
+            colorScheme = MaterialTheme.colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes,
         ) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .background(MiuixTheme.colorScheme.background)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))
                     .statusBarsPadding()
             ) {
                 SettingsSubBar(title = "歌词源", onBack = onBack)
                 DebugScreen(Modifier.weight(1f))
             }
         }
-    } else {
-        Column(
+
+        UiStyle.MIUIX -> {
+            val settings by SettingsStore.settings.collectAsState()
+            MiuixTheme(
+                colors = if (settings.darkMode) darkColorScheme() else lightColorScheme(),
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MiuixTheme.colorScheme.background)
+                        .statusBarsPadding()
+                ) {
+                    SettingsSubBar(title = "歌词源", onBack = onBack)
+                    DebugScreen(Modifier.weight(1f))
+                }
+            }
+        }
+
+        else -> Column(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.97f))

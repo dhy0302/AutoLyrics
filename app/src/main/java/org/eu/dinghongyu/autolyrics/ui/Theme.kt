@@ -18,15 +18,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.os.Build
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.darkSaltColors
 import com.moriafly.salt.ui.lightSaltColors
@@ -328,6 +332,9 @@ private val AutoLyricsShapes = Shapes(
 @Composable
 fun AutoLyricsTheme(
     dark: Boolean = false,
+    // v1.19.51：Monet 动态取色（Material You）。Android 12+ 且开关打开时，
+    // M3 配色改由系统壁纸派生（强调色/表面色全部跟随用户的桌面主题）。
+    dynamic: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     SaltTheme(
@@ -338,8 +345,18 @@ fun AutoLyricsTheme(
         textStyles = saltTextStyles(),
         dimens = saltDimens(),
     ) {
+        // Monet 只替换 M3 的 colorScheme：dynamicLight/DarkColorScheme 内部
+        // 在 API < 31 的设备上会返回默认蓝（不是崩溃），但为语义清晰仍显式判版本。
+        // SaltUI 层的 SaltDayColors/NightColors 保持不变——歌词页的 Salt 组件
+        // 是核心对标场景，不参与 Monet。
+        val m3Scheme = if (dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val ctx = LocalContext.current
+            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        } else {
+            if (dark) NightColors else DayColors
+        }
         MaterialTheme(
-            colorScheme = if (dark) NightColors else DayColors,
+            colorScheme = m3Scheme,
             typography = AutoLyricsTypography,
             shapes = AutoLyricsShapes,
             content = content,

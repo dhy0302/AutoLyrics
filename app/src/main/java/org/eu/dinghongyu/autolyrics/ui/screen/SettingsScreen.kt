@@ -14,6 +14,7 @@
 package org.eu.dinghongyu.autolyrics.ui.screen
 
 import org.eu.dinghongyu.autolyrics.R
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -153,8 +154,8 @@ fun SettingsScreen(
             }
         }
 
-        // 界面风格二选一（v1.19.50：Emil/Glass 因 Glasmio 依赖链体积失控已删除，
-        // 只剩 Salt 经典与 Miuix）。
+        // 界面风格三选一（v1.19.50：Emil/Glass 因 Glasmio 依赖链体积失控已删除；
+        // v1.19.51：新增 Material 3 Expressive——material3 1.4.0 正式 API，零新依赖）。
         item {
             GroupHeader("界面风格")
             val styleOptions = remember {
@@ -168,6 +169,39 @@ fun SettingsScreen(
                         SettingsStore.update { s -> s.copy(uiStyle = UiStyle.fromId(id)) }
                     },
                 )
+            }
+        }
+
+        // v1.19.51：外观与系统——Monet 动态取色 + 预测性返回手势。
+        // 两个开关都按系统版本门控：设备不支持就不出现这一项，
+        // 避免「开关拨了没反应」的困惑。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            item {
+                GroupHeader("外观与系统")
+                SettingCard {
+                    SwitchRow(
+                        label = "动态取色（Material You）",
+                        subtitle = "强调色跟随系统壁纸自动生成",
+                        checked = settings.dynamicColor,
+                        onCheckedChange = { v ->
+                            SettingsStore.update { s -> s.copy(dynamicColor = v) }
+                        },
+                    )
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            item {
+                SettingCard {
+                    SwitchRow(
+                        label = "预测性返回手势",
+                        subtitle = "在应用根层级返回时预览回到桌面",
+                        checked = settings.predictiveBack,
+                        onCheckedChange = { v ->
+                            SettingsStore.update { s -> s.copy(predictiveBack = v) }
+                        },
+                    )
+                }
             }
         }
     }

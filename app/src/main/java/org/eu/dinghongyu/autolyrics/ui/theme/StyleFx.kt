@@ -38,7 +38,8 @@ val LocalUiStyle = staticCompositionLocalOf { UiStyle.SALT }
  * 而不是像 ripple 那样另画一层。
  *
  *  - SALT：原样返回（不动行，保持现状零变化）；
- *  - MIUIX：iOS/MIUI 弹簧（dampingRatio 0.75），带一点回弹吸附感。
+ *  - MIUIX：iOS/MIUI 弹簧（dampingRatio 0.75），带一点回弹吸附感；
+ *  - M3E：官方 expressive 弹簧（0.8/380），M3E 的 bouncy 动效语言。
  *
  * 注意放在 `.clickable` **之前**：graphicsLayer 缩放的是含背景的整块行。
  */
@@ -49,7 +50,7 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) StyleTokens.PRESS_SCALE else 1f,
-        animationSpec = StyleTokens.styleSpring(),
+        animationSpec = if (style == UiStyle.M3E) StyleTokens.m3eSpring() else StyleTokens.styleSpring(),
         label = "pressScale",
     )
     return graphicsLayer {
@@ -84,7 +85,7 @@ fun Modifier.staggerIn(index: Int): Modifier {
     }
     val progress by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = StyleTokens.styleSpring(),
+        animationSpec = if (LocalUiStyle.current == UiStyle.M3E) StyleTokens.m3eSpring() else StyleTokens.styleSpring(),
         label = "staggerIn",
     )
     return graphicsLayer {

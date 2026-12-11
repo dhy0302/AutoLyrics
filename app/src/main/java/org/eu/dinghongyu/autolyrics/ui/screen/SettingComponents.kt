@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -86,13 +88,23 @@ fun SettingCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    if (LocalUiStyle.current == UiStyle.MIUIX) {
-        Card(
+    when (LocalUiStyle.current) {
+        UiStyle.MIUIX -> Card(
             modifier = modifier.fillMaxWidth(),
             insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { content() }
-    } else {
-        Column(
+
+        // v1.19.51：M3E —— M3 Card + 20dp 大圆角（M3E 的形状语言比默认 12dp 圆润一档）。
+        // M3 Card 本身没有内边距，行组件自带的 padding 不会叠加。
+        UiStyle.M3E -> M3Card(
+            modifier = modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
+        ) { content() }
+
+        else -> Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
