@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.lyric.source
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import android.util.Base64
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.Candidate
@@ -63,7 +65,8 @@ import java.util.zip.InflaterInputStream
 object KugouSource : LyricSource {
 
     override val id = "kugou"
-    override val displayName = "酷狗音乐"
+    override val displayName: String
+        get() = tr("酷狗音乐", "Kugou Music")
 
     private val HEADERS = mapOf(
         "Referer" to "https://www.kugou.com/",

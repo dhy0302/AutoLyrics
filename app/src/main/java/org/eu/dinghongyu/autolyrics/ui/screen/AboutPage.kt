@@ -225,7 +225,7 @@ fun AboutPage() {
                 value = BLOG_URL,
                 onOpen = { openUrl(ctx, BLOG_URL) },
                 onLongCopy = {
-                    copyToClipboard(ctx, "Auto Lyrics 博客", BLOG_URL)
+                    copyToClipboard(ctx, tr("Auto Lyrics 博客", "Auto Lyrics blog"), BLOG_URL)
                     Toast.makeText(ctx, tr("已复制博客地址", "Blog URL copied"), Toast.LENGTH_SHORT).show()
                 },
             )
@@ -339,7 +339,10 @@ private fun UpdateResultDialog(
 private fun RemoteVersionLine(remote: AppVersion) {
     Spacer(Modifier.height(10.dp))
     Text(
-        text = "当前 $remote",
+        // v1.19.58：插值文案也要双语。这里用「中文拼接 / 英文拼接」二选一，
+        // 而不是 tr(...).format：$remote 已经是拼好的 "1.2.3(45)" 字符串，
+        // 放进 %s 反而多一层转义。
+        text = tr("当前 $remote", "Current $remote"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -579,7 +582,7 @@ fun OssLicensesPage(onBack: () -> Unit) {
                     version = "v$selfVersion",
                     license = "GNU General Public License v3.0",
                     url = repoUrl,
-                    usage = "本应用自身采用的协议，同样是 GPL v3",
+                    usage = tr("本应用自身采用的协议，同样是 GPL v3", "License used by this app itself — also GPL v3"),
                 ),
                 onClick = { openUrl(ctx, repoUrl) },
             )
@@ -609,10 +612,10 @@ fun OssLicensesPage(onBack: () -> Unit) {
             }
         }
         HintText(
-            "上述参考仅用于理解协议与格式，各解析器均为本应用独立实现。" +
-                "各库完整许可证文本均在其仓库内：" +
-                "依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与 Apache-2.0；" +
-                "本应用自身遵循 GPL-3.0，两者互相独立。"
+            tr("上述参考仅用于理解协议与格式，各解析器均为本应用独立实现。", "References were used only to understand protocols and formats; every parser here is an independent implementation. ") +
+                tr("各库完整许可证文本均在其仓库内：", "Full license texts live in each repository: ") +
+                tr("依赖库多为 Apache License 2.0，参考项目含 GPL-3.0 与 Apache-2.0；", "dependencies are mostly Apache-2.0; reference projects include GPL-3.0 and Apache-2.0. ") +
+                tr("本应用自身遵循 GPL-3.0，两者互相独立。", "This app itself is GPL-3.0; the two are independent.")
         )
     }
 }
@@ -654,7 +657,7 @@ private fun OssRow(lib: OssLib, onClick: () -> Unit) {
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = lib.usage,
+            text = lib.displayUsage,
             style = MaterialTheme.typography.bodySmall,
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
@@ -725,7 +728,14 @@ private fun MaintenanceSection() {
                 val freed = withContext(Dispatchers.IO) { CacheCleaner.clear(ctx) }
                 cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
                 clearing = false
-                Toast.makeText(ctx, "已清理 ${CacheCleaner.format(freed)}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    ctx,
+                    tr(
+                        "已清理 ${CacheCleaner.format(freed)}",
+                        "Cleared ${CacheCleaner.format(freed)}",
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
                 LyricEngine.refresh(force = true)
             }
         }
@@ -738,7 +748,7 @@ private fun MaintenanceSection() {
         // 复制进来的那一份，用户自己的字体文件不受影响。
         fontName?.let { name ->
             SettingDivider()
-            SecondaryButton("删除自定义字体（$name）") {
+            SecondaryButton(tr("删除自定义字体（$name）", "Delete custom font ($name)")) {
                 scope.launch {
                     withContext(Dispatchers.IO) { CustomFont.remove(ctx) }
                     fontName = null
@@ -748,8 +758,8 @@ private fun MaintenanceSection() {
         }
     }
     HintText(
-        "「清理全部缓存」会删除歌词与封面缓存，不影响设置；" +
-            "「重新获取当前歌词」只绕过缓存重取这一首。" +
+        tr("「清理全部缓存」会删除歌词与封面缓存，不影响设置；", "Clear all caches removes lyric and cover caches without touching settings; ") +
+            tr("「重新获取当前歌词」只绕过缓存重取这一首。", "Refetch only bypasses the cache for the current song.") +
             (if (fontName != null) tr("删除字体后界面立即恢复默认字体，原字体文件不受影响。", "Deleting the font restores the default immediately; your original font file is untouched.") else "")
     )
 }

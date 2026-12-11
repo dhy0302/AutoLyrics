@@ -8,6 +8,8 @@
 
 package org.eu.dinghongyu.autolyrics.media
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import android.app.Notification
 import android.app.Service
 import android.content.Context
@@ -207,7 +209,7 @@ class LyricsForegroundService : Service() {
         val placeholder = Notification.Builder(this, NotifyLyrics.CHANNEL_ID)
             .setSmallIcon(NotifyLyrics.SMALL_ICON_RES)
             .setContentTitle("AutoLyrics")
-            .setContentText("正在启动…")
+            .setContentText(tr("正在启动…", "Starting…"))
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)

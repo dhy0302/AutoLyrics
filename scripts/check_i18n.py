@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""审计「界面可见文案是否全部接入 tr()」。
+
+用途：切到英文后必须没有任何中文残留。人工肉眼检查 20 多个文件不可靠，
+所以用脚本把「含中文的字符串字面量」全部找出来，逐条判断：
+
+  - 已包在 tr("中文", "English") 里 → OK
+  - 是注释 / KDoc → 跳过
+  - 其余 → **报告为遗漏**（这些就是英文模式下会漏出中文的地方）
+
+局限：脚本按行做文本分析，不做完整语法解析。所以它对
+「跨行的 tr( 调用」采用「向上找 3 行内是否有 tr(」的启发式，
+偶尔会有假阴性，但不会有假阳性（不会把已翻译的报成遗漏）。
+
+用法：python3 scripts/check_i18n.py
+退出码：0 = 无遗漏；1 = 有遗漏（列出来）
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, 'app', 'src', 'main', 'java')
+
+# 这些文件里的中文是**数据**而不是界面文案，允许存在：
+ALLOW_FILES = {
+    'i18n/I18n.kt',            # tr() 本身的实现与示例
+    'data/AppLanguage.kt',     # 语言名字面量（"简体中文" 就是要在英文界面显示的名字）
+    'lyric/parser/LyricParser.kt',   # 「纯音乐」是识别标记，不是界面文案
+    'util/TextMatch.kt',       # 同上，正则里的中文是匹配用
+    'util/ChineseConverter.kt',
+}
+
+CJK = re.compile(r'[\u4e00-\u9fff]')
+# 只关心真正的字符串字面量（忽略注释）
+LINE_COMMENT = re.compile(r'^\s*//')
+BLOCK_DOC = re.compile(r'^\s*\*')          # KDoc 续行
+STR_LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def is_comment_line(line: str) -> bool:
+    s = line.strip()
+    return s.startswith('//') or s.startswith('*') or s.startswith('/*')
+
+
+def main() -> int:
+    missing = []
+    checked = 0
+
+    for dirpath, _, names in os.walk(SRC):
+        for name in names:
+            if not name.endswith('.kt'):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, SRC).replace('\\', '/')
+            # 允许清单按「文件名结尾」匹配，避免写死包路径
+            if any(rel.endswith(a) for a in ALLOW_FILES):
+                continue
+
+            lines = open(path, encoding='utf-8').read().split('\n')
+            for i, line in enumerate(lines):
+                if is_comment_line(line):
+                    continue
+                for m in STR_LIT.finditer(line):
+                    lit = m.group(1)
+                    if not CJK.search(lit):
+                        continue
+                    checked += 1
+                    # 是否已被 tr( 包住：同一行往前找 tr(
+                    prefix = line[:m.start()]
+                    if 'tr(' in prefix:
+                        continue
+                    # 跨行 tr(：往上看 3 行
+                    window = '\n'.join(lines[max(0, i - 3):i + 1])
+                    win_prefix = window[:len(window) - len(line) + m.start()]
+                    if 'tr(' in win_prefix:
+                        continue
+                    # 数据字段成对模式：同一 OssLib 条目里既有 usage= 也有 usageEn=，
+                    # 渲染时由 displayUsage（内部调 tr）按语言选择，属于已翻译。
+                    if 'usage =' in line:
+                        ahead = '\n'.join(lines[i:i + 6])
+                        if 'usageEn =' in ahead:
+                            continue
+                    # 枚举双语参数：titleZh=/summaryZh=/labelZh=/descZh= 附近
+                    # 6 行内出现同名的 *En=，说明走 getter 按语言取，属已翻译。
+                    for zh_key in ('titleZh', 'summaryZh', 'labelZh', 'descZh'):
+                        if f'{zh_key} =' in line:
+                            ahead = '\n'.join(lines[i:i + 7])
+                            if f'{zh_key[:-2]}En =' in ahead:
+                                break
+                    else:
+                        pass
+                    if any(f'{k} =' in line for k in ('titleZh','summaryZh','labelZh','descZh')):
+                        en_key = None
+                        for k in ('titleZh','summaryZh','labelZh','descZh'):
+                            if f'{k} =' in line:
+                                en_key = f'{k[:-2]}En ='
+                                break
+                        if en_key and en_key in '\n'.join(lines[i:i + 7]):
+                            continue
+                    missing.append((rel, i + 1, lit[:70]))
+
+    print(f'含中文的字符串字面量：{checked} 处')
+    if missing:
+        print(f'\n未接入 tr() 的（英文模式下会漏出中文）：{len(missing)} 处')
+        for rel, ln, lit in missing:
+            print(f'  {rel}:{ln}  "{lit}"')
+        return 1
+
+    print('✓ 全部已接入 tr()')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

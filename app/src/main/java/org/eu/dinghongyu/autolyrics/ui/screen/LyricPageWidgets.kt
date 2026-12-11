@@ -8,6 +8,8 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -89,13 +91,13 @@ internal fun RightTopAction(
     val label: String
     val action: () -> Unit
     when {
-        // 权限没给时优先引导开权限——这时"重取"没有意义（根本没有播放信息可查）
+        // 权限没给时优先引导开权限——这时tr("重取", "Refetch")没有意义（根本没有播放信息可查）
         !listenerOk -> {
-            label = "开权限"
+            label = tr("开权限", "Grant")
             action = onOpenListenerSettings
         }
         hasTrack -> {
-            label = "重取"
+            label = tr("重取", "Refetch")
             action = onRefresh
         }
         // 没权限问题也没在播：这个位置留空，不要摆一个点了没反应的按钮
@@ -145,7 +147,7 @@ Box(
 ) {
     Icon(
         painter = painterResource(if (expand) R.drawable.ic_expand else R.drawable.ic_collapse),
-        contentDescription = if (expand) "显示全部" else "只看歌词",
+        contentDescription = if (expand) tr("显示全部", "Show all") else tr("只看歌词", "Lyrics only"),
         tint = color.copy(alpha = 0.62f),
         modifier = Modifier.size(16.dp),
     )
@@ -180,15 +182,15 @@ onOpenOverlaySettings: () -> Unit,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            "还需要以下权限",
+            tr("还需要以下权限", "Still needs these permissions"),
             color = lyricColor,
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
         )
         Spacer(Modifier.height(2.dp))
-        if (!listenerOk) PermissionRow("通知读取（抓取播放信息必需）", lyricColor, onOpenListenerSettings)
-        if (!overlayOk) PermissionRow("悬浮窗（桌面歌词）", lyricColor, onOpenOverlaySettings)
-        if (!notifyOk) PermissionRow("发送通知（显示播放信息）", lyricColor, onGrantNotifications)
+        if (!listenerOk) PermissionRow(tr("通知读取（抓取播放信息必需）", "Notification access (required to read playback)"), lyricColor, onOpenListenerSettings)
+        if (!overlayOk) PermissionRow(tr("悬浮窗（桌面歌词）", "Display over other apps (overlay)"), lyricColor, onOpenOverlaySettings)
+        if (!notifyOk) PermissionRow(tr("发送通知（显示播放信息）", "Post notifications (show playback)"), lyricColor, onGrantNotifications)
     }
 }
 
@@ -209,7 +211,7 @@ Row(
         color = lyricColor.copy(alpha = 0.82f),
     )
     Text(
-        "去开启 ›",
+        tr("去开启 ›", "Enable ›"),
         fontSize = 11.sp,
         color = lyricColor.copy(alpha = 0.62f),
     )
@@ -243,8 +245,8 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            if (waited) "播放检测未就绪：先点「重试」，无效再去系统设置重新开启「通知读取」"
-            else "正在恢复播放检测…",
+            if (waited) tr("播放检测未就绪：先点「重试」，无效再去系统设置重新开启「通知读取」", "Playback detection not ready: tap Retry first; if that fails, re-enable notification access in system settings")
+            else tr("正在恢复播放检测…", "Restoring playback detection…"),
             color = lyricColor,
             fontSize = 13.sp,
         )
@@ -254,7 +256,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
         ) {
             if (waited) {
                 Text(
-                    "去设置 ›",
+                    tr("去设置 ›", "Settings ›"),
                     fontSize = 11.sp,
                     color = lyricColor.copy(alpha = 0.62f),
                     modifier = Modifier
@@ -264,7 +266,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
                 )
             }
             Text(
-                "重试",
+                tr("重试", "Retry"),
                 fontSize = 11.sp,
                 color = lyricColor,
                 modifier = Modifier
@@ -288,10 +290,10 @@ internal fun appLabel(pkg: String): String = when (pkg) {
 "com.spotify.music" -> "Spotify"
 "com.apple.android.music" -> "Apple Music"
 "com.google.android.apps.youtube.music" -> "YouTube Music"
-"com.netease.cloudmusic" -> "网易云"
-"com.tencent.qqmusic" -> "QQ音乐"
-"com.kugou.android", "com.kugou.android.lite" -> "酷狗"
-"cn.kuwo.player" -> "酷我"
+"com.netease.cloudmusic" -> tr("网易云", "NetEase")
+"com.tencent.qqmusic" -> tr("QQ音乐", "QQ Music")
+"com.kugou.android", "com.kugou.android.lite" -> tr("酷狗", "Kugou")
+"cn.kuwo.player" -> tr("酷我", "Kuwo")
 else -> pkg.substringAfterLast('.')
 }
 

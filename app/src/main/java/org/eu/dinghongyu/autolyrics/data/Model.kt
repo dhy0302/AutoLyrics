@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.data
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 /** 当前正在播放的曲目信息。 */
 data class TrackInfo(
     val title: String,
@@ -84,31 +86,52 @@ data class Lyric(
  * 只有 PRECISE 额外做位置平滑滤波。
  */
 enum class PrecisionMode(
-    /** 轮询间隔 */
+    /** 轮询间隔。 */
     val pollMs: Long,
-    val label: String,
-    val desc: String,
+    private val labelZh: String,
+    private val descZh: String,
+    private val labelEn: String,
+    private val descEn: String,
     /** 是否启用低通平滑滤波 */
     val smoothing: Boolean,
 ) {
     POWER_SAVING(
         pollMs = 200L,
-        label = "流畅省电",
-        desc = "200ms 刷新，够用且最省电，适合整行歌词",
+        labelZh = "流畅省电",
+        descZh = "200ms 刷新，够用且最省电，适合整行歌词",
+        labelEn = "Power saving",
+        descEn = "200 ms refresh; adequate and cheapest, good for line-level lyrics",
         smoothing = false,
     ),
     STANDARD(
         pollMs = 100L,
-        label = "标准",
-        desc = "100ms 刷新 + 时间插值，逐字级准确",
+        labelZh = "标准",
+        descZh = "100ms 刷新 + 时间插值，逐字级准确",
+        labelEn = "Standard",
+        descEn = "100 ms refresh with interpolation; accurate to the word",
         smoothing = false,
     ),
     PRECISE(
         pollMs = 50L,
-        label = "极致精准",
-        desc = "50ms 刷新 + 插值 + 平滑滤波，逐字最贴合，耗电较高",
+        labelZh = "极致精准",
+        descZh = "50ms 刷新 + 插值 + 平滑滤波，逐字最贴合，耗电较高",
+        labelEn = "Maximum precision",
+        descEn = "50 ms refresh with interpolation and smoothing; tightest sync, higher battery use",
         smoothing = true,
     ),
+    ;
+
+    /**
+     * v1.19.58：label/desc 用 getter 而非构造参数。
+     *
+     * 枚举项在**类初始化时求值一次**。若写成 `label = tr("流畅省电", ...)`，
+     * tr() 只在进程启动那一刻执行一次，之后切语言这两项永远停在启动时的
+     * 语言（其他文字都换了，就它们不变）。
+     *
+     * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
+     */
+    val label: String get() = tr(labelZh, labelEn)
+    val desc: String get() = tr(descZh, descEn)
 }
 
 /** 播放器支持的传输控制能力（来自 PlaybackState.actions）。 */

@@ -29,6 +29,101 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.58 · build136
+
+### New: "Advanced" settings page with user-defined cache rules / 新增：高级页与可自定义缓存规则
+
+**English**
+
+The 30-day lyric cache expiry is now **unlimited by default**, and every cache
+rule is user-adjustable from a new *Advanced* page (Settings → Advanced):
+
+- **Lyric cache lifetime** — 0–365 days, leftmost = unlimited (default).
+- **No-lyrics record lifetime** — 0–90 days, default 3.
+- **File count limit** — 0–5000, default 500.
+- **Storage limit** — 0–500 MB, default 20.
+
+Every slider carries a one-line explanation of what it controls. `0` means
+unlimited throughout, so "no limit" and "a very large number" are the same
+action instead of making users guess whether 999 equals infinity.
+
+The page is built from the same `GroupHeader` / `SettingCard` / `SliderRow`
+components as every other page, so it follows the M3E/Miuix style switch,
+light/dark, accent colour, OLED black and dynamic colour with no extra work.
+
+Old behaviour is preserved as the default for every rule except the positive
+TTL, which the user asked to change to unlimited.
+
+**中文**
+
+歌词缓存有效期改为**默认无限**，并且所有缓存规则都能在新开的「高级」页
+（设置 → 高级）里调整：
+
+- **歌词缓存有效期** —— 0–365 天，最左为无限（默认）；
+- **无歌词记录有效期** —— 0–90 天，默认 3；
+- **文件数上限** —— 0–5000，默认 500；
+- **占用空间上限** —— 0–500 MB，默认 20。
+
+每个滑条下面都有一句话解释它管什么。全部遵循「0 = 无限」，让「不想被限制」
+和「不想填一个很大的数」是同一个操作，而不用去猜 999 算不算无限。
+
+本页复用 `GroupHeader` / `SettingCard` / `SliderRow`，因此自动跟随
+M3E/Miuix 两套界面风格，以及明暗、强调色、OLED 纯黑、动态取色。
+
+除正缓存有效期按你的要求改为无限外，其余规则的默认值全部保持原样。
+
+### English-mode audit: no Chinese left in any UI string / 英文模式全量审计
+
+**English**
+
+Added `scripts/check_i18n.py`, which scans every Kotlin string literal for CJK
+characters and reports any that is **not** wrapped in `tr()`, skipping comments
+and known data-only files. It found 184 suspects; after classification, the ones
+that actually reach the screen were fixed:
+
+- player controls, overlay toasts, permission card, rebind hint, minimal toggle;
+- settings category summaries (these look like logic, not copy — the easiest to
+  miss, and they render directly on the top-level list);
+- the open-source licence page's 22 library descriptions (now a `usageEn` field
+  with a `displayUsage` getter and a Chinese fallback);
+- lyric source display names, notification placeholder, error reasons shown in
+  the About dialog, and the debug page's labels;
+- `PrecisionMode` labels/descriptions, which had the same
+  one-time-evaluation problem as the other enums.
+
+Two checks now run before release: this audit, and the CHANGELOG language gate.
+
+**中文**
+
+新增 `scripts/check_i18n.py`：扫描所有含中文的字符串字面量，报告**没有**被
+`tr()` 包裹的那些（跳过注释与已知的数据文件）。共报出 184 处嫌疑，逐条分类后，
+凡是真正会显示到界面的都已修掉：
+
+- 播放器控制、悬浮窗 Toast、权限卡、重新绑定提示、精简模式切换；
+- 设置目录的状态摘要（它们长得像逻辑而不像文案，最容易漏，实际直接渲染在
+  一级列表上）；
+- 开源许可页 22 条库说明（改为 `usageEn` 字段 + `displayUsage` getter，
+  英文缺失时回退中文）；
+- 歌词源显示名、通知占位文案、关于页对话框里的失败原因、调试页标签；
+- `PrecisionMode` 的标签与说明，它存在与其他枚举相同的「启动时求值一次」问题。
+
+发版前现在有两道检查：本审计，以及 CHANGELOG 双语闸门。
+
+### Docs: back-translated changelog history / 文档：历史版本回译
+
+**English**
+
+Older changelog sections are being back-translated to English (English first,
+Chinese below), newest first. The most recent releases are done; the rest follow
+the same format.
+
+**中文**
+
+历史更新日志正在逐段回译（英文在上、中文在下），从最新往回推进。
+最近几个版本已完成，其余按同样格式继续。
+
+---
+
 ## v1.19.57 · build135
 
 ### Refactor: introduce `LyricRequestSettings` / 重构：取词设置改为可替换接口
@@ -172,6 +267,30 @@ presentation language:
 
 ## v1.19.55 · build133
 
+### Fix: wrong `feat.` handling dropped songs during cross-source matching / 修复：`feat.` 处理顺序错误导致跨源匹配漏歌
+
+**English**
+
+`TextMatch.normalize` ran `replace("feat.", " ")` before the noise-suffix
+regex (SUFFIX). But SUFFIX's `feat\.?.*` branch needs to **match `feat` itself**
+in order to swallow the artist name that follows; once it has already been
+replaced, all that remains is bare text like " somebody" and SUFFIX has nothing
+to anchor on.
+
+Result: `"Shape of You feat. Somebody"` normalised to `"shape of you somebody"`,
+which no longer equals `"Shape of You"` — the matcher concluded they were
+different songs and **silently dropped it**, so users saw "there are lyrics but
+this song finds none".
+
+Fixed by running SUFFIX first and demoting `replace` to a fallback.
+
+> Found while writing parser/matching regression tests: the assertion
+> `normalize("Shape of You feat. Somebody") == normalize("Shape of You")`
+> failed outright. The tests were later rolled back as requested (verified
+> locally), but the defect fix was kept.
+
+**中文**
+
 ### 修复：`feat.` 处理顺序错误导致跨源匹配漏歌
 
 `TextMatch.normalize` 先用 `replace("feat.", " ")` 抹掉 feat 标记，再跑
@@ -192,6 +311,69 @@ presentation language:
 ---
 
 ## v1.19.54 · build132
+
+### New: full English UI + language picker / 新增：全英文界面 + 语言选择
+
+**English**
+
+The Appearance page gained a *Language* section: **System / 简体中文 /
+English**, defaulting to System (Chinese if the system is Chinese, English
+otherwise). Switching applies immediately, no restart.
+
+- About 160 UI strings are now bilingual, covering settings, the lyrics page,
+  the overlay, notifications, About, lyric sources, aliases and the engine;
+- Enum text (UI style, player theme, settings categories) evaluates lazily —
+  enum entries are computed once at class init, so putting `tr()` in the
+  constructor would freeze them at the launch language.
+
+### New: custom font (takes over all app text) / 新增：自定义字体
+
+**English**
+
+Appearance → *Font* lets you pick a local ttf/otf:
+
+- it is **copied into app-private storage** (`files/fonts/`), so deleting the
+  original file has no effect;
+- applied through both Typography and LocalTextStyle, so **the lyrics page and
+  the desktop overlay switch too** (they set font sizes directly and do not read
+  Typography);
+- the font name is shown in settings; the delete entry lives in
+  *About → Maintenance* and labels the button with the font name.
+
+### New: dark mode follows the system / 新增：夜间模式跟随系统
+
+**English**
+
+Appearance → *Appearance mode* gained a *Follow system* switch (on by default),
+driven by the system dark mode. Toggling light/dark manually turns following
+off. The sun/moon button on the top-level page stays where it was.
+
+### Fix: second-level pages returned to the wrong parent / 修复：返回不回到来源页
+
+**English**
+
+Entering Settings → Appearance → Lyrics page and pressing back jumped straight
+to the **top-level settings page**, skipping Appearance. It now remembers the
+origin page and returns there.
+
+### Change: About page and the maintenance section / 调整：关于页与维护板块
+
+**English**
+
+- "Personal blog" renamed to **Author blog** and moved below the contact email;
+- the "Community" group is gone (QQ group and its entry removed);
+- *Lyric engine → Maintenance* moved wholesale to the About page: clear all
+  caches, clear cache and refetch, and delete the custom font (labelled with its
+  name).
+
+### Note: track-change crossfade and mesh presets (already shipped) / 说明
+
+**English**
+
+Verified in v1.19.53: the 500 ms crossfade and per-cover mesh rotation had
+already landed in v1.19.33/34; nothing changed here.
+
+**中文**
 
 ### 新增：全英文界面 + 语言选择
 
@@ -237,6 +419,65 @@ v1.19.53 已核实：500ms 交叉淡化与 mesh 按封面哈希轮换在 v1.19.3
 ---
 
 ## v1.19.53 · build131
+
+### Removed the Salt Classic style; default is now Material 3 Expressive / 删除 Salt 经典风格
+
+**English**
+
+Salt Classic overlapped heavily with M3E, and keeping both only made the choice
+harder. The interface style is back to **two options**:
+
+- **Material 3 Expressive** (default): tuned spring transitions plus 20 dp
+  rounded cards;
+- **Miuix style**: MIUI/HyperOS look.
+
+Users who had picked Salt land on M3E automatically after upgrading — the two
+were always the same lineage, so the look stays continuous.
+
+### New: OLED true black / 新增：OLED 纯黑模式
+
+**English**
+
+Appearance → *Appearance mode* gained a switch (only shown in dark mode): the
+night background goes from dark grey to **true black**, and unlit pixels draw no
+power on OLED. Surface tiers are lifted slightly (#0A0A0A / #131313 / #1C1C1C)
+so grouping stays readable. Miuix backgrounds are wired up as well.
+
+### New: centre lyrics / 新增：歌词居中显示
+
+**English**
+
+New switch on the Appearance page: centre every lyric line horizontally. Off by
+default (left-aligned, matching Salt / Apple Music reading layout). Applies to
+word-by-word lines, plain lines and translation lines alike.
+
+### Appearance page gains a light/dark switch / 外观页补白天黑夜切换
+
+**English**
+
+The dark-mode switch moved into the Appearance page's *Appearance mode* group,
+writing the same setting as the sun/moon button on the top-level page (which
+stays where it was).
+
+### Fix: predictive back (in-app follow-the-finger animation, per docs) / 修正
+
+**English**
+
+v1.19.51 only opted in via the manifest, so the page still closed instantly —
+that is not what the platform defines as predictive back. This version implements
+the documented behaviour:
+
+- three callbacks on `OnBackPressedCallback` (`handleOnBackStarted` /
+  `handleOnBackProgressed` / `handleOnBackCancelled`) capture the gesture
+  **progress**;
+- overlay pages (settings home and sub-pages, lyric sources) translate with the
+  finger, direction decided by the starting edge
+  (`translationX = ±width × progress`, the formula from the official sample),
+  with a slight fade;
+- cancelling mid-gesture springs the page back; crossing the threshold
+  completes the transition.
+
+**中文**
 
 ### 删除 Salt 经典风格，默认改为 Material 3 Expressive
 
@@ -302,6 +543,94 @@ v1.19.51 只做了 manifest opt-in，返回时页面仍是瞬间关闭——那�
 ---
 
 ## v1.19.52 · build130
+
+### Settings restructure: new "Appearance" section / 设置页重构
+
+**English**
+
+A new Appearance entry on the settings home gathers everything about how the app
+looks:
+
+- **Interface style**: Salt Classic / Miuix / Material 3 Expressive;
+- **Accent colour**: dynamic colour (Material You) switch plus six preset dots;
+- **System**: predictive back gesture switch (Android 13+);
+- **Display**: master switch for desktop overlay lyrics (the old standalone
+  Display page only had this one item, so it was merged in and removed);
+- **Details**: navigation into the lyrics page and overlay settings (each has a
+  dozen options, so they stay separate sub-pages instead of becoming three
+  screens of scrolling).
+
+The top level is now: Appearance / Lyric sources / App scope / Artist aliases /
+Lyric engine / About.
+
+### New: accent colour / 新增：强调色
+
+**English**
+
+When dynamic colour is off (or the device is below Android 12) you can pick one
+of six presets (steel blue / blue / purple / teal / orange / magenta) to override
+the app accent (switch thumb, titles, outlines). With dynamic colour on, the
+accent follows the wallpaper; a custom value is remembered but paused.
+
+### Copy review / 文本审核
+
+**English**
+
+- The lyrics page's "Appearance" group header is now "Theme & colors", so it no
+  longer collides with the top-level Appearance page;
+- the overlay's "Lock position" subtitle said "unlock by returning to this page",
+  which went stale once the notification unlock button returned in v1.19.46 — it
+  now reads "unlock from the notification or here";
+- the auto-colour explanation on the lyrics page went from three lines to one,
+  keeping the essentials (Salt-style translucent text, varies per cover).
+
+### Fix: notification stuck on "Starting…" (regression since v1.19.46) / 修复
+
+**English**
+
+Since v1.19.46 the foreground notification never updated after the "Starting…"
+placeholder — track name and buttons all missing. Root cause: when v1.19.46 added
+a third listener (lock state) and refactored the `combine`, the trailing
+**`.collect` was dropped entirely**. `combine(...)` is a cold flow; building it
+without subscribing means the whole chain silently dies — it compiles, throws
+nothing, and only shows up on a real device. The original v1.18.7 code always had
+the collect; restored here with a regression note.
+
+### New: Material 3 Expressive interface style / 新增：M3E 界面风格
+
+**English**
+
+A third interface style:
+
+- **no new dependency**: material3 1.4.0 stable pulled
+  `MaterialExpressiveTheme` / `MotionScheme` back to internal (confirmed by a CI
+  error on the first attempt), so the expressive look is implemented locally —
+  motion parameters taken from androidx's official ExpressiveMotionTokens, value
+  for value;
+- page transitions and press feedback use the official expressive springs
+  (dampingRatio 0.8 / stiffness 380), noticeably springier than Miuix;
+- cards use 20 dp corners (M3E's shape language is rounder than the 12 dp
+  default);
+- staggered list entry and press-scale feedback share code with Miuix.
+
+### New: Monet dynamic colour (Material You, Android 12+) / 新增：动态取色
+
+**English**
+
+On by default: accent and surface colours derive from the wallpaper
+(`dynamicLight/DarkColorScheme`). The lyrics page's Salt palette and the overlay
+are unaffected. The switch is hidden below Android 12.
+
+### New: predictive back switch (Android 13+) / 新增：预测性返回开关
+
+**English**
+
+On by default: at the root level, pressing back plays the system "peek at the
+home screen" preview animation; off restores the old instant exit. The manifest
+enables `enableOnBackInvokedCallback`; back handling on overlay pages is
+unaffected (in-app back logic still takes priority). Hidden below Android 13.
+
+**中文**
 
 ### 设置页重构：新增「外观」分区（用户指定收纳清单）
 

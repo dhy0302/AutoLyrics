@@ -135,7 +135,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = durationSec,
             onValueChange = { durationSec = it },
-            label = { Text("时长（秒，用于匹配校验）") },
+            label = { Text(tr("时长（秒，用于匹配校验）", "Duration (seconds, used for match scoring)")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -172,12 +172,12 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                     .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Text(
-                    "已锁定来源：${LyricRepository.sourceName(ovSource)}",
+                    tr("已锁定来源：${LyricRepository.sourceName(ovSource)}", "Pinned source: ${LyricRepository.sourceName(ovSource)}"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
-                MiniAction("清除") {
+                MiniAction(tr("清除", "Clear")) {
                     SettingsStore.update { s ->
                         s.copy(
                             sourceOverride = s.sourceOverride - trackKey,
@@ -231,7 +231,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         Text(
             // 阈值从 LyricRepository 读，不在文案里再硬编码一份 ——
             // 否则将来调整档位，逻辑改了而这里还写着旧数字，会误导排查。
-            text = "候选与匹配得分" +
+            text = tr("候选与匹配得分", "Candidates and match scores") +
                 "（≥${LyricRepository.minAcceptScore} 进入候选池，" +
                 "按 ${LyricRepository.scoreLadder.size} 轮阈值逐档放宽）",
             fontSize = 12.sp,
@@ -250,10 +250,10 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             }
             item {
                 if (error != null) {
-                    Text("失败：$error", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Text(tr("失败：$error", "Failed: $error"), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
                 if (results.isEmpty() && !loading) {
-                    Text("暂无结果", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Text(tr("暂无结果", "No results"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
             }
         }
@@ -277,7 +277,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.weight(1f))
             Text(
-                if (attemptsExpanded) "收起 ▲" else "展开 ▼",
+                if (attemptsExpanded) tr("收起 ▲", "Collapse ▲") else tr("展开 ▼", "Expand ▼"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -351,22 +351,22 @@ private fun CandidateCard(
         }
         Spacer(Modifier.height(3.dp))
         Text(
-            if (candidate.durationMs > 0) "时长 ${candidate.durationMs / 1000}s · id=${candidate.id}"
-            else "时长未知 · id=${candidate.id}",
+            if (candidate.durationMs > 0) tr("时长 ${candidate.durationMs / 1000}s · id=${candidate.id}", "${candidate.durationMs / 1000}s · id=${candidate.id}")
+            else tr("时长未知 · id=${candidate.id}", "Duration unknown · id=${candidate.id}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "得分 %.3f".format(score),
+                tr("得分 %.3f", "Score %.3f").format(score),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (good) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
-            MiniAction("用此源", onClick = onUseSource)
+            MiniAction(tr("用此源", "Use this source"), onClick = onUseSource)
             Spacer(Modifier.width(6.dp))
-            MiniAction("用此候选", subtle = true, onClick = onUseCandidate)
+            MiniAction(tr("用此候选", "Use this candidate"), subtle = true, onClick = onUseCandidate)
         }
     }
 }
@@ -374,7 +374,7 @@ private fun CandidateCard(
 /**
  * 排查页的次要动作按钮：透明底 + 细描边，比 M3 默认 Button 轻。
  *
- * [subtle] 放在 [onClick] **之前**，这样 `MiniAction("清除") { ... }` 的尾随 lambda
+ * [subtle] 放在 [onClick] **之前**，这样 `MiniAction(tr("清除", "Clear")) { ... }` 的尾随 lambda
  * 能正确绑到 onClick —— Kotlin 的尾随 lambda 只会绑定到最后一个形参。
  */
 @Composable

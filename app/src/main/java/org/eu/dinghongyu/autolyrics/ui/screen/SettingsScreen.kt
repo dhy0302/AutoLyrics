@@ -113,6 +113,14 @@ enum class SettingsPage(
         titleEn = "Lyric engine",
         summaryEn = "Precision, offset, cache",
     ),
+    /** v1.19.58：高级——缓存有效期与容量上限等「调一次就不动」的参数。 */
+    ADVANCED(
+        titleZh = "高级",
+        summaryZh = "缓存有效期与容量",
+        icon = R.drawable.ic_cat_engine,
+        titleEn = "Advanced",
+        summaryEn = "Cache lifetime and size",
+    ),
     ABOUT(
         titleZh = "关于",
         summaryZh = "版本、仓库、许可",
@@ -227,7 +235,8 @@ private fun ThemeToggleButton(
     ) {
         Icon(
             painter = painterResource(if (dark) R.drawable.ic_moon else R.drawable.ic_sun),
-            contentDescription = if (dark) "切换到白天模式" else "切换到夜间模式",
+            contentDescription = if (dark) tr("切换到白天模式", "Switch to light mode")
+                else tr("切换到夜间模式", "Switch to dark mode"),
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(19.dp),
         )
@@ -243,36 +252,65 @@ private fun summaryOf(
     // v1.19.52：外观页摘要 = 界面风格 + 桌面歌词状态，两项都是用户最想一眼看到的。
     SettingsPage.APPEARANCE -> buildList {
         add(s.uiStyle.label)
-        add(if (s.overlayEnabled) "桌面歌词 开" else "桌面歌词 关")
+        // v1.19.58：这些状态摘要也会显示在目录页上，必须双语——
+        // 漏掉的话英文模式下这一行仍然是中文（最容易漏的地方，
+        // 因为它们不长得像「界面文案」，实际却直接渲染出来）。
+        add(
+            if (s.overlayEnabled) tr("桌面歌词 开", "Overlay on")
+            else tr("桌面歌词 关", "Overlay off")
+        )
     }.joinToString(" · ")
 
     SettingsPage.LYRIC_PAGE -> buildList {
         add("${s.inAppFontSizeSp.toInt()}sp")
         if (s.inAppMinimal) add(tr("精简模式", "Minimal mode"))
         if (s.wordByWordEnabled) add(tr("逐字", "Word"))
-        if (s.showTranslation) add("译文")
+        if (s.showTranslation) add(tr("译文", "Translation"))
     }.joinToString(" · ")
 
     SettingsPage.OVERLAY -> buildList {
         add("${s.fontSizeSp.toInt()}sp")
-        add(if (s.overlayLineMode == "current_next") "含下一句" else tr("仅当前句", "Current line only"))
-        if (s.overlayLocked) add("已锁定")
+        add(
+            if (s.overlayLineMode == "current_next") tr("含下一句", "With next line")
+            else tr("仅当前句", "Current line only")
+        )
+        if (s.overlayLocked) add(tr("已锁定", "Locked"))
     }.joinToString(" · ")
 
     SettingsPage.SOURCES -> {
         val names = s.sourceOrder
             .filter { it in s.enabledSources }
             .map { org.eu.dinghongyu.autolyrics.lyric.LyricRepository.sourceName(it) }
-        if (names.isEmpty()) "全部已禁用" else names.joinToString(" → ")
+        if (names.isEmpty()) tr("全部已禁用", "All disabled") else names.joinToString(" → ")
     }
 
-    SettingsPage.APPS -> if (s.blockedPackages.isEmpty()) tr("全部监听", "All apps") else "${s.blockedPackages.size} 个已屏蔽"
+    SettingsPage.APPS ->
+        if (s.blockedPackages.isEmpty()) tr("全部监听", "All apps")
+        else tr("${s.blockedPackages.size} 个已屏蔽", "${s.blockedPackages.size} blocked")
 
-    SettingsPage.ALIASES -> if (s.artistAliases.isEmpty()) "未添加" else "${s.artistAliases.size} 个歌手"
+    SettingsPage.ALIASES ->
+        if (s.artistAliases.isEmpty()) tr("未添加", "None")
+        else tr("${s.artistAliases.size} 个歌手", "${s.artistAliases.size} artists")
 
     SettingsPage.ENGINE -> buildList {
         add(s.precisionMode.label)
-        if (s.globalOffsetMs != 0L) add("偏移 ${s.globalOffsetMs}ms")
+        if (s.globalOffsetMs != 0L) {
+            add(tr("偏移 ${s.globalOffsetMs}ms", "Offset ${s.globalOffsetMs} ms"))
+        }
+    }.joinToString(" · ")
+
+    // v1.19.58：高级页摘要给出最关键的「有效期」状态，
+    // 不用点进去也能看出缓存是不是被设成了有限期。
+    SettingsPage.ADVANCED -> buildList {
+        add(
+            if (s.cacheTtlDays <= 0) tr("缓存永久", "Cache permanent")
+            else tr("缓存 ${s.cacheTtlDays} 天", "Cache ${s.cacheTtlDays} d")
+        )
+        if (s.cacheMaxFiles <= 0 && s.cacheMaxMegabytes <= 0) {
+            add(tr("容量不限", "No size limit"))
+        } else {
+            add(tr("已限容量", "Size limited"))
+        }
     }.joinToString(" · ")
 
     // 副标题直接给版本号：这一页最想被用户确认的就是「我装的是哪一版」，
@@ -316,6 +354,7 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
             SettingsPage.APPS -> BlockedAppsPage(permTick)
             SettingsPage.ALIASES -> ArtistAliasesPage()
             SettingsPage.ENGINE -> EngineSettings()
+            SettingsPage.ADVANCED -> AdvancedPage()
             SettingsPage.ABOUT -> AboutPage()
         }
     }

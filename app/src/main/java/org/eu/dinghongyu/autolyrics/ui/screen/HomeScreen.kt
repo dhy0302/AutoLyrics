@@ -501,7 +501,7 @@ fun HomeScreen(
                     )
                     val sourceCaption = state.fromSourceId?.let {
                         LyricRepository.sourceName(it) +
-                            if (state.lyric?.wordLevel == true) " · 逐字" else " · 整行"
+                            if (state.lyric?.wordLevel == true) tr(" · 逐字", " · word") else tr(" · 整行", " · line")
                     }
                     if (sourceCaption != null) {
                         Text(

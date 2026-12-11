@@ -8,6 +8,8 @@
 
 package org.eu.dinghongyu.autolyrics.lyric.source
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,7 +46,8 @@ import org.json.JSONObject
 object KuwoSource : LyricSource {
 
     override val id = "kuwo"
-    override val displayName = "酷我音乐"
+    override val displayName: String
+        get() = tr("酷我音乐", "Kuwo Music")
 
     private const val SEARCH_URL = "https://search.kuwo.cn/r.s"
     private const val LYRIC_URL = "https://m.kuwo.cn/newh5/singles/songinfoandlrc"

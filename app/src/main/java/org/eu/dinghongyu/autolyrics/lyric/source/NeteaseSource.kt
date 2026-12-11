@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.lyric.source
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.Candidate
 import org.eu.dinghongyu.autolyrics.lyric.FetchOutcome
@@ -65,7 +67,8 @@ import java.security.SecureRandom
 object NeteaseSource : LyricSource {
 
     override val id = "netease"
-    override val displayName = "网易云音乐"
+    override val displayName: String
+        get() = tr("网易云音乐", "NetEase Music")
 
     private val HOSTS = listOf("music.163.com", "interface.music.163.com")
 

@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.ui.components
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -150,7 +152,7 @@ fun PlayerBar(
 
         if (!capabilities.canSeek) {
             Text(
-                text = "该播放器不支持拖动进度",
+                text = tr("该播放器不支持拖动进度", "This player does not support seeking"),
                 fontSize = 11.sp,
                 color = onTextColor.copy(alpha = 0.5f),
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -166,14 +168,14 @@ fun PlayerBar(
         ) {
             ControlButton(
                 icon = R.drawable.ic_skip_previous,
-                desc = "上一首",
+                desc = tr("上一首", "Previous track"),
                 enabled = capabilities.canSkipPrev,
                 tint = onTextColor,
                 onClick = onPrevious,
             )
             ControlButton(
                 icon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                desc = if (isPlaying) "暂停" else "播放",
+                desc = if (isPlaying) tr("暂停", "Pause") else tr("播放", "Play"),
                 enabled = capabilities.canPlayPause,
                 onClick = onPlayPause,
                 size = 40.dp,
@@ -181,7 +183,7 @@ fun PlayerBar(
             )
             ControlButton(
                 icon = R.drawable.ic_skip_next,
-                desc = "下一首",
+                desc = tr("下一首", "Next track"),
                 enabled = capabilities.canSkipNext,
                 tint = onTextColor,
                 onClick = onNext,

@@ -90,7 +90,7 @@ fun ArtistAliasesPage() {
         if (entries.isEmpty()) {
             SettingCard {
                 Text(
-                    "还没有添加别名。内置表里的歌手无需重复添加。",
+                    tr("还没有添加别名。内置表里的歌手无需重复添加。", "No aliases yet. Artists already covered by the built-in list need no new entry."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -113,8 +113,8 @@ fun ArtistAliasesPage() {
         // 也让填错的人意识到内置值未必正确。
         val builtIn = ArtistAliases.builtInForDisplay()
         if (builtIn.isNotEmpty()) {
-            GroupHeader("内置别名")
-            HintText("内置表由应用维护，是你填的条目之外的补充，两者都会用于检索。")
+            GroupHeader(tr("内置别名", "Built-in aliases"))
+            HintText(tr("内置表由应用维护，是你填的条目之外的补充，两者都会用于检索。", "The built-in list ships with the app and supplements your entries; both are used when searching."))
             SettingCard {
                 // 刻意不用 `forEachIndexed { i, (name, aliases) -> }` 的解构写法：
                 // 在这个 lambda 里对 Map.Entry 做解构会让 Kotlin 报
@@ -204,7 +204,7 @@ private fun AliasRow(
             )
         }
         Text(
-            text = "编辑",
+            text = tr("编辑", "Edit"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -246,31 +246,31 @@ private fun AliasEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initialName.isBlank()) "添加歌手别名" else "编辑歌手别名") },
+        title = { Text(if (initialName.isBlank()) tr("添加歌手别名", "Add artist alias") else tr("编辑歌手别名", "Edit artist alias")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("播报里的歌手名") },
+                    label = { Text(tr("播报里的歌手名", "Artist name as reported")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = aliasesText,
                     onValueChange = { aliasesText = it },
-                    label = { Text("其他平台的叫法") },
-                    placeholder = { Text("用逗号分隔，可填多个") },
+                    label = { Text(tr("其他平台的叫法", "Names used elsewhere")) },
+                    placeholder = { Text(tr("用逗号分隔，可填多个", "Comma-separated; multiple allowed")) },
                     supportingText = {
                         Text(
-                            if (parsedAliases.isEmpty()) "至少填一个"
+                            if (parsedAliases.isEmpty()) tr("至少填一个", "Fill in at least one")
                             else "将额外搜索：${parsedAliases.joinToString("、")}",
                         )
                     },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                HintText("别名只用于「多搜几遍」，不会影响选歌判断，所以填错不会导致选错歌。")
+                HintText(tr("别名只用于「多搜几遍」，不会影响选歌判断，所以填错不会导致选错歌。", "Aliases only widen the search — they never affect which candidate is chosen, so a mistake cannot pick the wrong song."))
             }
         },
         confirmButton = {

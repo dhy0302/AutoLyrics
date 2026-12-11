@@ -296,6 +296,39 @@ data class Settings(
      */
     val language: AppLanguage = AppLanguage.AUTO,
 
+    // ---------------- v1.19.58：缓存规则（高级页可调） ----------------
+    //
+    // 全部用「0 = 无限」的约定，而不是 Int.MAX_VALUE：
+    //  - 滑条上「无限」是独立的一档刻度，写 0 便于在 UI 里单独识别并显示「无限」；
+    //  - 计算时统一走 [CachePolicy]，由它把 0 翻译成 Long.MAX_VALUE，
+    //    避免每处调用点各写一遍判断。
+
+    /**
+     * 正缓存（成功取到歌词）的有效期，**单位：天**。0 = 永不过期（默认）。
+     *
+     * 用户要求把原来的 30 天默认改成无限：歌词不会因为时间而变得不正确，
+     * 过期只会造成无谓的重新联网。想省流量/省空间的人可以自己调小。
+     */
+    val cacheTtlDays: Int = 0,
+
+    /**
+     * 负缓存（确认没有这首歌的歌词）的有效期，**单位：天**。0 = 永不过期。
+     *
+     * 默认 3 天（保留原行为）：负缓存过期太快会反复查同一首不存在的歌，
+     * 太慢则新上架的歌词要等很久才被发现。
+     */
+    val cacheNegativeTtlDays: Int = 3,
+
+    /**
+     * 磁盘缓存文件数上限。0 = 不限。
+     *
+     * 默认 500。数量与体积是独立的两道闸门，任一越界都会按 mtime 淘汰最旧的。
+     */
+    val cacheMaxFiles: Int = 500,
+
+    /** 磁盘缓存体积上限，**单位：MB**。0 = 不限。默认 20。 */
+    val cacheMaxMegabytes: Int = 20,
+
     /**
      * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
      * 跟随系统壁纸（`dynamicLight/DarkColorScheme`，Android 12+ 才有此 API；
@@ -596,6 +629,13 @@ object SettingsStore {
                 lyricCentered = jo.optBoolean("lyricCentered", false),
                 darkModeFollowSystem = jo.optBoolean("darkFollowSystem", true),
                 language = AppLanguage.fromId(jo.optString("language")),
+                // v1.19.58：缓存规则。缺省值与 Settings 的默认值保持一致，
+                // 老版本升级上来没有这几个键，必须落到同样的默认
+                // （正缓存无限、负缓存 3 天、500 文件、20MB）。
+                cacheTtlDays = jo.optInt("cacheTtlDays", 0),
+                cacheNegativeTtlDays = jo.optInt("cacheNegativeTtlDays", 3),
+                cacheMaxFiles = jo.optInt("cacheMaxFiles", 500),
+                cacheMaxMegabytes = jo.optInt("cacheMaxMegabytes", 20),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -658,6 +698,10 @@ object SettingsStore {
         jo.put("lyricCentered", s.lyricCentered)
         jo.put("darkFollowSystem", s.darkModeFollowSystem)
         jo.put("language", s.language.id)
+        jo.put("cacheTtlDays", s.cacheTtlDays)
+        jo.put("cacheNegativeTtlDays", s.cacheNegativeTtlDays)
+        jo.put("cacheMaxFiles", s.cacheMaxFiles)
+        jo.put("cacheMaxMegabytes", s.cacheMaxMegabytes)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

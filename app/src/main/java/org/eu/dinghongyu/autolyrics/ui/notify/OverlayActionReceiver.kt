@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.ui.notify
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -54,7 +56,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
         val wasOn = SettingsStore.current().overlayEnabled
         if (wasOn) {
             SettingsStore.update { it.copy(overlayEnabled = false) }
-            Toast.makeText(app, "桌面歌词已关闭", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, tr("桌面歌词已关闭", "Overlay lyrics turned off"), Toast.LENGTH_SHORT).show()
         } else {
             // v1.18.7：开启时把样式也归零——「锁定」与「透明背景」都恢复默认。
             //
@@ -69,7 +71,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
                     overlayTransparentBg = false,
                 )
             }
-            Toast.makeText(app, "桌面歌词已打开", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, tr("桌面歌词已打开", "Overlay lyrics turned on"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -87,7 +89,7 @@ class OverlayActionReceiver : BroadcastReceiver() {
         SettingsStore.update { it.copy(overlayLocked = !was) }
         Toast.makeText(
             app,
-            if (was) "桌面歌词已解锁" else "桌面歌词已锁定",
+            if (was) tr("桌面歌词已解锁", "Overlay lyrics unlocked") else tr("桌面歌词已锁定", "Overlay lyrics locked"),
             Toast.LENGTH_SHORT,
         ).show()
     }

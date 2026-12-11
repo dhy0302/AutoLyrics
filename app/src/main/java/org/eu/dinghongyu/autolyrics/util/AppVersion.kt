@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.util
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import android.content.Context
 import org.json.JSONObject
 
@@ -123,10 +125,10 @@ fun compareVersion(local: AppVersion, remote: AppVersion): UpdateResult = when {
  */
 suspend fun checkUpdate(repoUrl: String, local: AppVersion): UpdateResult {
     val apiUrl = releasesApiUrl(repoUrl)
-        ?: return UpdateResult.Failed("检测失败，请稍后再试")
+        ?: return UpdateResult.Failed(tr("检测失败，请稍后再试", "Check failed, try again later"))
 
     val body = Http.getOrNull(apiUrl, mapOf("Accept" to "application/vnd.github+json"))
-        ?: return UpdateResult.Failed("检测失败，请检查网络后重试")
+        ?: return UpdateResult.Failed(tr("检测失败，请检查网络后重试", "Check failed; check your network and retry"))
 
     val tag = try {
         JSONObject(body).optString("tag_name")
@@ -134,7 +136,7 @@ suspend fun checkUpdate(repoUrl: String, local: AppVersion): UpdateResult {
         ""
     }
     val remote = parseTag(tag)
-        ?: return UpdateResult.Failed("检测失败（服务端返回异常）")
+        ?: return UpdateResult.Failed(tr("检测失败（服务端返回异常）", "Check failed (unexpected server response)"))
 
     return compareVersion(local, remote)
 }

@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.lyric.source
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.Candidate
 import org.eu.dinghongyu.autolyrics.lyric.FetchOutcome
@@ -35,7 +37,8 @@ import org.json.JSONObject
 object LrclibSource : LyricSource {
 
     override val id = "lrclib"
-    override val displayName = "Lrclib（海外兜底）"
+    override val displayName: String
+        get() = tr("Lrclib（海外兜底）", "Lrclib (overseas fallback)")
 
     private const val MAX_RESULTS = 10
 

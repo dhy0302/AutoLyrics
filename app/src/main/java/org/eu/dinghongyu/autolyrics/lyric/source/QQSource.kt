@@ -8,6 +8,8 @@
 
 package org.eu.dinghongyu.autolyrics.lyric.source
 
+import org.eu.dinghongyu.autolyrics.i18n.tr
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +45,8 @@ import java.util.Base64
 object QQSource : LyricSource {
 
     override val id = "qq"
-    override val displayName = "QQ 音乐"
+    override val displayName: String
+        get() = tr("QQ 音乐", "QQ Music")
 
     private const val SEARCH_URL = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp"
     private const val LYRIC_URL = "https://shu6.y.qq.com/cgi-bin/musicu.fcg"

@@ -284,6 +284,14 @@ fun SliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
     steps: Int = 0,
+    /**
+     * v1.19.58：可选副说明。
+     *
+     * 高级页的缓存滑条需要解释「这个数字到底管什么」，而原来的 SliderRow
+     * 只有 label + 值。加成可选参数而不是再写一个组件：两套 UI 风格
+     * （M3E / Miuix）的滑条实现已经在这里，复制一份必然日后分叉。
+     */
+    subtitle: String? = null,
     onValueChange: (Float) -> Unit,
 ) {
     Column(
@@ -303,6 +311,14 @@ fun SliderRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        subtitle?.let {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             )
         }
         Spacer(Modifier.height(2.dp))

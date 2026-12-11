@@ -383,7 +383,7 @@ fun SourceSettings() {
                 )
             }
         }
-        HintText("至少保留一个源，全部禁用将拿不到任何歌词。")
+        HintText(tr("至少保留一个源，全部禁用将拿不到任何歌词。", "Keep at least one source enabled; disabling all means no lyrics at all."))
     }
 }
 
@@ -411,7 +411,7 @@ private fun SourceRow(
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             )
             Text(
-                text = if (enabled) "已启用" else "已禁用",
+                text = if (enabled) tr("已启用", "On") else tr("已禁用", "Off"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )
@@ -467,7 +467,7 @@ fun BlockedAppsPage(permTick: Int) {
         if (detected.isEmpty()) {
             SettingCard {
                 Text(
-                    "暂未检测到任何播放中的应用",
+                    tr("暂未检测到任何播放中的应用", "No apps currently playing detected"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -529,7 +529,7 @@ fun BlockedAppsPage(permTick: Int) {
         }
 
         Spacer(Modifier.height(10.dp))
-        SecondaryButton("重新检测播放中的应用") { refreshKey++ }
+        SecondaryButton(tr("重新检测播放中的应用", "Rescan for playing apps")) { refreshKey++ }
     }
 }
 
@@ -537,12 +537,12 @@ private fun friendlyAppName(pkg: String): String = when (pkg) {
     "com.spotify.music" -> "Spotify"
     "com.apple.android.music" -> "Apple Music"
     "com.google.android.apps.youtube.music" -> "YouTube Music"
-    "com.netease.cloudmusic" -> "网易云音乐"
-    "com.tencent.qqmusic" -> "QQ 音乐"
-    "com.kugou.android", "com.kugou.android.lite" -> "酷狗音乐"
-    "cn.kuwo.player" -> "酷我音乐"
-    "com.tencent.qqmusiccar" -> "QQ 音乐（车机）"
-    "com.music.163.mobile" -> "网易云音乐（旧版）"
+    "com.netease.cloudmusic" -> tr("网易云音乐", "NetEase Music")
+    "com.tencent.qqmusic" -> tr("QQ 音乐", "QQ Music")
+    "com.kugou.android", "com.kugou.android.lite" -> tr("酷狗音乐", "Kugou Music")
+    "cn.kuwo.player" -> tr("酷我音乐", "Kuwo Music")
+    "com.tencent.qqmusiccar" -> tr("QQ 音乐（车机）", "QQ Music (car)")
+    "com.music.163.mobile" -> tr("网易云音乐（旧版）", "NetEase Music (legacy)")
     else -> pkg.substringAfterLast('.')
 }
 

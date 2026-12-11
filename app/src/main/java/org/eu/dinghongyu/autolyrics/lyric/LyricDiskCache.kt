@@ -14,6 +14,9 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import org.eu.dinghongyu.autolyrics.util.CachePolicy
+import org.eu.dinghongyu.autolyrics.util.Settings
+import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -36,7 +39,17 @@ import java.security.MessageDigest
  * [LyricResult.networkFailed] 的过滤仍留在 LyricRepository —— 那是
  * **业务规则**（「一次网络抖动不该锁死某首歌 3 天」），不是缓存机制的一部分。
  */
-internal class LyricDiskCache(private val context: Context) {
+internal class LyricDiskCache(
+    private val context: Context,
+    /**
+     * v1.19.58：读当前缓存规则（用户在「高级」页可调）。
+     *
+     * 用 lambda 而不是构造时传一个 Settings 快照：缓存对象生命周期很长
+     * （跟随 Repository），而用户在设置页改完滑条应当**立刻生效**。
+     * 传快照会导致「改了设置但这一轮还是旧规则」。
+     */
+    private val policy: () -> Settings = { SettingsStore.current() },
+) {
 
     private fun fileFor(key: String) = File(context.cacheDir, "lyrics/${md5(key)}.json")
 
@@ -62,13 +75,19 @@ internal class LyricDiskCache(private val context: Context) {
      * 文件名是 `md5(key)`，与时间无关，没法排序。
      */
     fun prune() {
+        val s = policy()
+        // v1.19.58：两项都不限时直接跳过——省掉一次目录扫描。
+        if (!CachePolicy.hasCapacityLimit(s)) return
+        val maxFiles = CachePolicy.maxFiles(s)
+        val maxBytes = CachePolicy.maxBytes(s)
+
         val dir = File(context.cacheDir, "lyrics")
         val files = dir.listFiles { f -> f.isFile } ?: return
         // 数量通常远低于上限，直接返回是最常见路径
-        if (files.size <= DISK_CACHE_MAX_FILES) {
+        if (files.size <= maxFiles) {
             var total = 0L
             files.forEach { total += it.length() }
-            if (total <= DISK_CACHE_MAX_BYTES) return
+            if (total <= maxBytes) return
         }
         // 最新在前 —— lastModified 拿不到时的文件（少见）排最后
         val byNewest = files.sortedByDescending { it.lastModified() }
@@ -77,7 +96,7 @@ internal class LyricDiskCache(private val context: Context) {
         byNewest.forEach { f ->
             val len = f.length()
             // 超出任一上限就删
-            if (kept >= DISK_CACHE_MAX_FILES || totalBytes + len > DISK_CACHE_MAX_BYTES) {
+            if (kept >= maxFiles || totalBytes + len > maxBytes) {
                 f.delete()
             } else {
                 kept++
@@ -89,6 +108,9 @@ internal class LyricDiskCache(private val context: Context) {
     fun read(key: String): LyricResult? {
         val file = fileFor(key)
         if (!file.exists()) return null
+        val s = policy()
+        val posTtl = CachePolicy.positiveTtlMs(s)
+        val negTtl = CachePolicy.negativeTtlMs(s)
         // v1.12.1：**先用文件修改时间粗筛，过期直接返回，连读都不读。**
         //
         // 旧版先 file.readText() 把整个 JSON 读进内存、JSONObject 解析、
@@ -100,7 +122,13 @@ internal class LyricDiskCache(private val context: Context) {
         // 它超期后仍会被下面 ts 那一层的判定拦住。
         // 反过来若用 3 天粗筛，就会把 3~30 天之间本来有效的正缓存**误杀**——
         // 那是更糟的错（每次切歌都重新联网，流量费又回来了）。
-        if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null
+        //
+        // v1.19.58：正缓存 TTL 改为用户可配置（默认无限）。
+        // 这里用正缓存 TTL 做粗筛有个前提：负缓存 TTL 必须 ≤ 正缓存 TTL。
+        // 用户可能把负缓存调得比正缓存还长（比如正 3 天、负 30 天），
+        // 那样粗筛会误杀还没过期的负缓存 —— 所以粗筛取两者较大值。
+        val coarseTtl = maxOf(posTtl, negTtl)
+        if (System.currentTimeMillis() - file.lastModified() > coarseTtl) return null
         return try {
             val jo = JSONObject(file.readText())
             // 版本不匹配 → 当作无缓存（见 CACHE_FORMAT 的说明）。
@@ -109,9 +137,9 @@ internal class LyricDiskCache(private val context: Context) {
             val from = jo.optString("from").takeIf { it.isNotBlank() }
             if (from == null) {
                 // 负缓存：短期内不再重复请求
-                if (age > NEGATIVE_TTL_MS) null else LyricResult(null, null)
+                if (age > negTtl) null else LyricResult(null, null)
             } else {
-                if (age > CACHE_TTL_MS) null
+                if (age > posTtl) null
                 else {
                     val lyric = parseCachedFormat(
                         jo.optString("fmt"),
@@ -198,12 +226,8 @@ internal class LyricDiskCache(private val context: Context) {
         MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object {
-        private const val CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
-        private const val NEGATIVE_TTL_MS = 3L * 24 * 60 * 60 * 1000
-
-        /** 磁盘缓存容量上限：数量 + 字节数，任一越界就按 mtime 淘汰最旧的。 */
-        private const val DISK_CACHE_MAX_FILES = 500
-        private const val DISK_CACHE_MAX_BYTES = 20L * 1024 * 1024
+        // v1.19.58：TTL 与容量上限不再是常量 —— 全部改由用户在「高级」页
+        // 自定义，取值见 [org.eu.dinghongyu.autolyrics.util.CachePolicy]。
 
         /**
          * 缓存格式版本号。改动序列化格式时必须 +1，
