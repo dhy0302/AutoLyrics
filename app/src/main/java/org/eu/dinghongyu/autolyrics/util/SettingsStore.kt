@@ -14,6 +14,7 @@
 package org.eu.dinghongyu.autolyrics.util
 
 import android.content.Context
+import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -188,15 +189,21 @@ data class Settings(
     /**
      * **歌词页**高亮色（已唱歌词/ 逐字擦亮的亮色）；未唱色由它按比例派生。
      *
-     * v1.19.31：歌词页改成白天/夜间两套配色（对齐 SaltPlayer 的做法），
-     * 这两个字段分别对应白天与夜间，随 [darkMode] 自动选。
-     * 默认值取自 SaltUI 的 lightSaltColors.text / darkSaltColors.text：
-     * 白天近黑 0xFF1E1715、夜间近白 0xFFEBEEF1。
+     * v1.19.32：改回**单一自选色**。v1.19.31 曾按全局白天/夜间分成两套，
+     * 但那不是 Salt 的做法 —— Salt 是播放页主题自带字色（见 [PlayerTheme]），
+     * 与全局深浅色无关，字色跟着播放页主题走，用户只在这一处调色。
+     * 取值 0 表示「不覆盖，用主题自带的字色」。
      *
      * 注意 [overlayTextColor]（悬浮窗）不在本次范围内，仍是独立的单一自选色。
      */
-    val inAppTextColorLight: Int = 0xFF1E1715.toInt(),
-    val inAppTextColorDark: Int = 0xFFEBEEF1.toInt(),
+    val inAppTextColor: Int = 0,
+    /**
+     * **歌词页主题**（深色流光 / 浅色流光）。
+     *
+     * 决定歌词字色与背景蒙层，两者成套绑定 —— 对齐 SaltPlayer 的播放页
+     * 「分控主题」。与全局白天/夜间开关**无关**。
+     */
+    val playerTheme: PlayerTheme = PlayerTheme.DARK,
     /** **歌词页**歌词字号（sp） */
     val inAppFontSizeSp: Float = 21f,
     /** 歌词页精简模式：隐藏封面/歌名/歌手/进度条，只留歌词 */
@@ -456,21 +463,28 @@ object SettingsStore {
                 fluidBackground = jo.optBoolean("fluid", true),
                 freezeBackdropOnPause = jo.optBoolean("freezeBackdrop", true),
                 keepScreenOn = jo.optBoolean("keepScreenOn", false),
-                // v1.19.31：旧版只有一个歌词色 inAppTextColor。迁移规则：
-                // 用户自定义过（非默认白）→ 两套都沿用旧值，不突兀改掉；
-                // 仍是默认白（没调过）→ 用 Salt 的白天近黑/夜间近白两套。
-                inAppTextColorLight = jo.optInt(
-                    "inAppTextColorLight",
-                    jo.optInt("inAppTextColor", 0xFF1E1715.toInt()).let {
-                        if (it == 0xFFFFFFFF.toInt()) 0xFF1E1715.toInt() else it
+                // v1.19.32：恢复单一自选色。
+                // 迁移链：v1.19.30 的单色 inAppTextColor → v1.19.31 的两套
+                // (inAppTextColorLight/Dark) → 现在回到单色。
+                // 取值 0 = 「用播放页主题自带的字色」（新默认）。
+                // 若用户从 v1.19.31 升上来且改过色，取「夜间那套」（当时生效的
+                // 那一套），避免丢掉他的自定义；没改过就交给主题自带。
+                inAppTextColor = jo.optInt("inAppTextColor", 0).let { legacy ->
+                    if (legacy != 0) {
+                        legacy
+                    } else {
+                        val darkCustom = jo.optInt("inAppTextColorDark", 0)
+                        val lightCustom = jo.optInt("inAppTextColorLight", 0)
+                        // v1.19.31 的默认值是 SaltUI 的 0xFFEBEEF1 / 0xFF1E1715，
+                        // 那是「跟随主题的默认」，不算用户自定义 → 丢弃，用主题自带。
+                        if (darkCustom != 0 && darkCustom != 0xFFEBEEF1.toInt()) darkCustom
+                        else if (lightCustom != 0 && lightCustom != 0xFF1E1715.toInt()) lightCustom
+                        else 0
                     }
-                ),
-                inAppTextColorDark = jo.optInt(
-                    "inAppTextColorDark",
-                    jo.optInt("inAppTextColor", 0xFFEBEEF1.toInt()).let {
-                        if (it == 0xFFFFFFFF.toInt()) 0xFFEBEEF1.toInt() else it
-                    }
-                ),
+                },
+                playerTheme = PlayerTheme.entries.getOrNull(
+                    jo.optInt("playerTheme", PlayerTheme.DARK.ordinal)
+                ) ?: PlayerTheme.DARK,
                 inAppFontSizeSp = jo.optDouble("inAppFont", 21.0).toFloat().coerceIn(12f, 40f),
                 inAppMinimal = jo.optBoolean("inAppMinimal", false),
                 hideOverlayInLyricsPage = jo.optBoolean("hideOverlayInLyrics", true),
@@ -522,8 +536,8 @@ object SettingsStore {
         jo.put("wordByWord", s.wordByWordEnabled)
         jo.put("fluid", s.fluidBackground)
         jo.put("freezeBackdrop", s.freezeBackdropOnPause)
-        jo.put("inAppTextColorLight", s.inAppTextColorLight)
-        jo.put("inAppTextColorDark", s.inAppTextColorDark)
+        jo.put("inAppTextColor", s.inAppTextColor)
+        jo.put("playerTheme", s.playerTheme.ordinal)
         jo.put("inAppFont", s.inAppFontSizeSp.toDouble())
         jo.put("inAppMinimal", s.inAppMinimal)
         jo.put("keepScreenOn", s.keepScreenOn)

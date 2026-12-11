@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
@@ -122,6 +123,35 @@ fun LyricPageSettings() {
     Column {
         GroupHeader("外观")
         SettingCard {
+            // v1.19.32：歌词页主题（深色/浅色流光）。
+            // 对齐 SaltPlayer 的播放页「分控主题」：主题同时决定背景蒙层与
+            // 歌词字色，两者成套绑定，与全局白天/夜间开关无关。
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text(
+                    "歌词页主题",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "主题同时决定背景蒙层与歌词字色，两者成套绑定（与全局白天/夜间无关）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+            OptionGroup(
+                options = PlayerTheme.entries.map { it.label to it.name },
+                selected = s.playerTheme.name,
+                // 注意：这里**不能**写 `?: return@OptionGroup` —— 标签指向的是
+                // OptionGroup(...) 调用表达式，而 lambda 实际传给 onSelect 参数，
+                // 编译期会报「标签不指向函数」。用 let 表达「取不到就什么都不做」。
+                onSelect = { name ->
+                    PlayerTheme.entries.firstOrNull { it.name == name }?.let { theme ->
+                        SettingsStore.update { st -> st.copy(playerTheme = theme) }
+                    }
+                },
+            )
+            SettingDivider()
             SliderRow(
                 label = "歌词字号",
                 valueLabel = "${s.inAppFontSizeSp.toInt()} sp",
@@ -131,56 +161,46 @@ fun LyricPageSettings() {
             SettingDivider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    "歌词颜色（白天 / 夜间各一套）",
+                    "歌词颜色",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "随白天/夜间主题自动切换；只影响 App 内歌词页，桌面悬浮歌词不受影响。未唱部分自动降低亮度。",
+                    if (s.inAppTextColor == 0) {
+                        "当前用「${s.playerTheme.label}」自带的字色（${colorLabel(Color(s.playerTheme.lyricColor), s.playerTheme.lyricColor)}）。" +
+                            "在这里改色会覆盖它；未唱部分会自动降低亮度。"
+                    } else {
+                        "已自定义为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
+                            "覆盖了「${s.playerTheme.label}」自带的字色。未唱部分自动降低亮度。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
                 Spacer(Modifier.height(12.dp))
-                // 白天色（Salt 默认近黑 0xFF1E1715）。当前生效时加标记。
-                Text(
-                    if (s.darkMode) "白天色（夜间模式中，暂未生效）" else "白天色（当前生效）",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ColorWheel(
-                        initial = s.inAppTextColorLight,
-                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorLight = argb) } },
+                        initial = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor,
+                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                         onCancel = {},
                         size = 150.dp,
                     )
                     Spacer(Modifier.width(16.dp))
                     QuickColorRow(
-                        current = s.inAppTextColorLight,
-                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorLight = argb) } },
+                        current = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor,
+                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                // 夜间色（Salt 默认近白 0xFFEBEEF1）
-                Text(
-                    if (s.darkMode) "夜间色（当前生效）" else "夜间色（白天模式中，暂未生效）",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorWheel(
-                        initial = s.inAppTextColorDark,
-                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorDark = argb) } },
-                        onCancel = {},
-                        size = 150.dp,
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    QuickColorRow(
-                        current = s.inAppTextColorDark,
-                        onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColorDark = argb) } },
+                // 「恢复主题自带色」：把自定义清掉，回到主题的配套字色。
+                if (s.inAppTextColor != 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "恢复「${s.playerTheme.label}」自带字色",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable {
+                            SettingsStore.updateNow { st -> st.copy(inAppTextColor = 0) }
+                        },
                     )
                 }
             }
@@ -239,10 +259,11 @@ fun LyricPageSettings() {
             ) { v -> SettingsStore.update { it.copy(freezeBackdropOnPause = v) } }
         }
 
-        val modeLabel = if (s.darkMode) "夜间" else "白天"
-        GroupHeader("当前生效（$modeLabel）")
+        GroupHeader("当前生效")
         SettingCard {
-            val activeColor = if (s.darkMode) s.inAppTextColorDark else s.inAppTextColorLight
+            val activeColor = if (s.inAppTextColor != 0) s.inAppTextColor else s.playerTheme.lyricColor
+            InfoRow("歌词页主题", s.playerTheme.label)
+            SettingDivider()
             InfoRow("已唱 / 逐字擦亮色", colorLabel(Color(activeColor), activeColor))
             SettingDivider()
             InfoRow("未唱部分", colorLabel(Color(activeColor).copy(alpha = 0.45f), activeColor))

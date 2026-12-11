@@ -71,6 +71,13 @@ fun PlayerBar(
     isPlaying: Boolean,
     capabilities: TransportCapabilities,
     accent: Color,
+    /**
+     * v1.19.32：时间与控制按钮的基色。
+     *
+     * 原先固定白色，但歌词页有浅色主题（白底深字），白字压亮底会看不清。
+     * 由调用方按主题给：深色主题白、浅色主题深灰。
+     */
+    onTextColor: Color = Color.White,
     onSeek: (Long) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -110,7 +117,7 @@ fun PlayerBar(
             Text(
                 text = formatClock(shownNow.toLong()),
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.75f),
+                color = onTextColor.copy(alpha = 0.75f),
                 modifier = Modifier.width(44.dp),
             )
             Slider(
@@ -130,13 +137,13 @@ fun PlayerBar(
                 colors = SliderDefaults.colors(
                     thumbColor = accent,
                     activeTrackColor = accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                    inactiveTrackColor = onTextColor.copy(alpha = 0.25f),
                 ),
             )
             Text(
                 text = formatClock((max).toLong()),
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.75f),
+                color = onTextColor.copy(alpha = 0.75f),
                 modifier = Modifier.width(44.dp),
             )
         }
@@ -145,7 +152,7 @@ fun PlayerBar(
             Text(
                 text = "该播放器不支持拖动进度",
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.5f),
+                color = onTextColor.copy(alpha = 0.5f),
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
         }
@@ -161,6 +168,7 @@ fun PlayerBar(
                 icon = R.drawable.ic_skip_previous,
                 desc = "上一首",
                 enabled = capabilities.canSkipPrev,
+                tint = onTextColor,
                 onClick = onPrevious,
             )
             ControlButton(
@@ -175,6 +183,7 @@ fun PlayerBar(
                 icon = R.drawable.ic_skip_next,
                 desc = "下一首",
                 enabled = capabilities.canSkipNext,
+                tint = onTextColor,
                 onClick = onNext,
             )
         }
@@ -188,13 +197,13 @@ private fun ControlButton(
     enabled: Boolean,
     onClick: () -> Unit,
     size: androidx.compose.ui.unit.Dp = 32.dp,
-    tint: Color = Color.White,
+    tint: Color,
 ) {
     IconButton(onClick = onClick, enabled = enabled) {
         Icon(
             painter = painterResource(icon),
             contentDescription = desc,
-            tint = if (enabled) tint else Color.White.copy(alpha = 0.3f),
+            tint = if (enabled) tint else tint.copy(alpha = 0.3f),
             modifier = Modifier.size(size),
         )
     }

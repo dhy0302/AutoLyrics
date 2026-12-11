@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.eu.dinghongyu.autolyrics.data.LyricLine
+import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
@@ -212,14 +213,27 @@ fun HomeScreen(
     // 点击歌词行要反算回播放器的时间轴：加上全局偏移与歌词自带偏移
     val timeOffset = settings.globalOffsetMs + (state.lyric?.offsetMs ?: 0L)
 
-    // 歌词页高亮色：v1.19.31 起白天/夜间两套，随 darkMode 自动切。
-    // 两套都由用户在设置里各自选（默认 Salt 的白天近黑 / 夜间近白）。
+    // 歌词页主题（深色流光 / 浅色流光）。
+    // v1.19.32：跟 Salt 的播放页「分控主题」一致 —— 主题同时决定
+    // 「背景蒙层色」与「歌词字色」，两者成套绑定，与全局白天/夜间无关。
+    // 背景蒙层由 FluidBackdrop/AlbumBackdrop 按 theme 施加。
+    val playerTheme = settings.playerTheme
+
+    // 歌词高亮色：主题自带字色；用户在设置里自选过则用用户的。
     // 未唱色由它按 0.45 透明度自动派生，保证配色协调。
     // 注意：悬浮窗歌词色是独立的 overlayTextColor，不受这里影响。
     val lyricColor = Color(
-        if (settings.darkMode) settings.inAppTextColorDark else settings.inAppTextColorLight
+        if (settings.inAppTextColor != 0) settings.inAppTextColor else playerTheme.lyricColor
     )
     val lyricDim = lyricColor.copy(alpha = 0.45f)
+
+    // v1.19.32：歌词页上的玻璃片底色（按钮、权限卡片等半透明块）。
+    // 跟随主题：深色主题压黑、浅色主题提白，否则浅底上会留下突兀黑斑。
+    val glassColor = if (playerTheme.isDarkTheme) {
+        Color.Black.copy(alpha = 0.22f)
+    } else {
+        Color.White.copy(alpha = 0.34f)
+    }
     val lyricFontSize = settings.inAppFontSizeSp.sp
 
     // 精简模式：点封面也能切进来（与设置项互为入口）。
@@ -270,10 +284,11 @@ fun HomeScreen(
         FluidBackdrop(
             cover = cover,
             colors = albumColors,
+            theme = playerTheme,
             animationScale = animScale,
         )
     } else {
-        AlbumBackdrop(cover = cover)
+        AlbumBackdrop(cover = cover, theme = playerTheme)
     }
 
     Column(
@@ -305,7 +320,7 @@ fun HomeScreen(
         // 权限卡片与重试提示全部隐藏——它们也是"按钮"，会破坏极简。
         if (!minimalRaw && (!listenerOk || !overlayOk || !notifyOk)) {
             PermissionCard(
-                listenerOk, overlayOk, notifyOk, lyricColor,
+                listenerOk, overlayOk, notifyOk, lyricColor, glassColor,
                 onGrantNotifications, onOpenListenerSettings, onOpenOverlaySettings,
             )
             Spacer(Modifier.height(8.dp))
@@ -315,6 +330,8 @@ fun HomeScreen(
         if (!minimalRaw && listenerOk && !linked) {
             RebindHint(
                 lyricColor = lyricColor,
+                glassColor = glassColor,
+                theme = playerTheme,
                 onRetry = {
                     MediaSessionWatcher.ensureStarted(context)
                     linked = MediaSessionWatcher.isLinked
@@ -419,7 +436,7 @@ fun HomeScreen(
                         onOpenListenerSettings = onOpenListenerSettings,
                     )
                     // 与精简模式里的「显示全部」互为镜像的入口
-                    MinimalToggle(expand = false, color = lyricColor) { minimal = true }
+                    MinimalToggle(expand = false, color = lyricColor, glassColor = glassColor) { minimal = true }
                 }
             }
 
@@ -431,7 +448,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.End,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                MinimalToggle(expand = true, color = lyricColor) { minimal = false }
+                MinimalToggle(expand = true, color = lyricColor, glassColor = glassColor) { minimal = false }
             }
         }
 
@@ -450,6 +467,8 @@ fun HomeScreen(
                     showTranslation = settings.showTranslation,
                     highlight = lyricColor,
                     dim = lyricDim,
+                    // 渐隐遮罩挖的是背景色，跟随主题（深色挖黑、浅色挖白）。
+                    fadeColor = if (playerTheme.isDarkTheme) Color.Black else Color.White,
                     fontSize = lyricFontSize,
                     onSeekTo = { timeMs -> PlaybackMonitor.seek(timeMs + timeOffset) },
                     // v1.8.2：底栏已删，只需给右下角那两枚小图标留出高度，
@@ -492,6 +511,7 @@ fun HomeScreen(
                 // 上层：两枚入口圆钮，右对齐
                 CornerActions(
                     lyricColor = lyricColor,
+                    glassColor = glassColor,
                     onOpenSources = onOpenSources,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(end = 14.dp, bottom = 10.dp),
@@ -501,6 +521,8 @@ fun HomeScreen(
                     isPlaying = playing,
                     capabilities = capabilities,
                     accent = accent,
+                    // v1.19.32：跟随歌词页主题（浅色主题下白字压亮底看不清）。
+                    onTextColor = if (playerTheme.isDarkTheme) Color.White else Color(0xFF282828),
                     onSeek = { PlaybackMonitor.seek(it) },
                     onPrevious = { PlaybackMonitor.skipToPrevious() },
                     onNext = { PlaybackMonitor.skipToNext() },
@@ -546,25 +568,29 @@ fun HomeScreen(
 @Composable
 private fun CornerActions(
 lyricColor: Color,
-onOpenSources: () -> Unit,
-onOpenSettings: () -> Unit,
-modifier: Modifier = Modifier,
+    /** v1.19.32：玻璃片底色，跟随歌词页主题（深色压黑 / 浅色提白）。 */
+    glassColor: Color,
+    onOpenSources: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-    modifier = modifier,
-) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier,
+    ) {
     CornerIcon(
         icon = R.drawable.ic_corner_sources,
         description = "歌词源",
         tint = lyricColor,
+            glassColor = glassColor,
         onClick = onOpenSources,
     )
     CornerIcon(
         icon = R.drawable.ic_corner_settings,
         description = "设置",
         tint = lyricColor,
+            glassColor = glassColor,
         onClick = onOpenSettings,
     )
 }
@@ -575,14 +601,16 @@ private fun CornerIcon(
 icon: Int,
 description: String,
 tint: Color,
+    /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
+    glassColor: Color,
 onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            // 半透明黑底：任何背景下都能撑住图标，同时不切断背景
-            .background(Color.Black.copy(alpha = 0.22f))
+            // 半透明底：任何背景下都能撑住图标，同时不切断背景
+            .background(glassColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -622,10 +650,17 @@ private fun AppleLyricList(
     playing: Boolean,
 wordByWord: Boolean,
 showTranslation: Boolean,
-/** 已唱/当前行的高亮色（用户可自定义） */
-highlight: Color,
-/** 未唱部分的颜色，由高亮色派生 */
-dim: Color,
+    /** 已唱/当前行的高亮色（用户可自定义） */
+    highlight: Color,
+    /** 未唱部分的颜色，由高亮色派生 */
+    dim: Color,
+    /**
+     * v1.19.32：两端渐隐用的遮罩色。
+     *
+     * 它是 DstIn 遮罩（把两端挖掉），所以填**背景色**才对：深色主题挖黑、
+     * 浅色主题挖白。原先固定黑色，浅色主题下会在浅底上挖出两条黑带。
+     */
+    fadeColor: Color,
 fontSize: androidx.compose.ui.unit.TextUnit,
 onSeekTo: (Long) -> Unit,
     /** 列表底部内边距。精简模式下底部只剩 TabBar，需要多留一些。 */
@@ -789,8 +824,8 @@ BoxWithConstraints(
             drawRect(
                 brush = Brush.verticalGradient(
                     0f to Color.Transparent,
-                    (centerFrac - fade).coerceAtLeast(0f) to Color.Black,
-                    (centerFrac + fade).coerceAtMost(1f) to Color.Black,
+                    (centerFrac - fade).coerceAtLeast(0f) to fadeColor,
+                    (centerFrac + fade).coerceAtMost(1f) to fadeColor,
                     1f to Color.Transparent,
                 ),
                 blendMode = BlendMode.DstIn,
@@ -1269,13 +1304,15 @@ private fun RightTopAction(
 private fun MinimalToggle(
 expand: Boolean,
 color: Color,
+    /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
+    glassColor: Color,
 onClick: () -> Unit,
 ) {
 Box(
     modifier = Modifier
         .then(if (expand) Modifier.width(64.dp).height(28.dp) else Modifier.size(32.dp))
         .clip(RoundedCornerShape(10.dp))
-        .background(Color.Black.copy(alpha = 0.22f))
+        .background(glassColor)
         .clickable(onClick = onClick),
     contentAlignment = Alignment.Center,
 ) {
@@ -1301,6 +1338,8 @@ listenerOk: Boolean,
 overlayOk: Boolean,
 notifyOk: Boolean,
 lyricColor: Color,
+    /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
+    glassColor: Color,
 onGrantNotifications: () -> Unit,
 onOpenListenerSettings: () -> Unit,
 onOpenOverlaySettings: () -> Unit,
@@ -1309,7 +1348,7 @@ onOpenOverlaySettings: () -> Unit,
         Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
-            .background(Color.Black.copy(alpha = 0.34f))
+            .background(glassColor)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1358,6 +1397,10 @@ Row(
 @Composable
 private fun RebindHint(
 lyricColor: Color,
+    /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
+    glassColor: Color,
+    /** v1.19.32：主题，用于「重试」按钮的反色底。 */
+    theme: PlayerTheme,
 onRetry: () -> Unit,
 onOpenListenerSettings: () -> Unit,
 ) {
@@ -1368,7 +1411,7 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
         Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
-            .background(Color.Black.copy(alpha = 0.34f))
+            .background(glassColor)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1399,7 +1442,14 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
                 color = lyricColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
+                    // v1.19.32：按钮底与卡片底要反色，否则浅色主题下白底压白底看不见。
+                    .background(
+                        if (theme.isDarkTheme) {
+                            Color.White.copy(alpha = 0.12f)
+                        } else {
+                            Color.Black.copy(alpha = 0.10f)
+                        }
+                    )
                     .clickable(onClick = onRetry)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )

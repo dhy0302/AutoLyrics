@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.31-build109`。
+每个版本一个独立 Release，tag 形如 `v1.19.32-build110`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.31-build109-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.31-build109-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.32-build110-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.32-build110-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 109 / versionName 1.19.31
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 110 / versionName 1.19.32
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3175,3 +3175,53 @@ darkSaltColors.text  = Color(0xFFEBEEF1)   // 夜间近白
 2. 设置页能分别改两套颜色，改完对应模式下歌词跟着变；
 3. 桌面悬浮歌词颜色不受影响；
 4. 从旧版本升级（配置里只有 inAppTextColor）不崩溃、颜色不突兀跳变。
+
+## v1.19.32 build110：按 Salt「分控主题」重做歌词页配色
+
+### 反编译取得源码级依据
+
+SaltPlayer 12.9.0 的播放页主题类 `com.salt.music.ui.player.PlayerTheme`
+（数据类：name / nameResId / playerActivityMainColor / flowingLightAdditionalColors），
+主题预设表在 `androidx.media3.qj3.<clinit>`：
+
+```java
+new PlayerTheme("✨深色流光✨…", 2131887080, -1,
+                new Integer[]{ #52000000, #1A000000 });   // 主色 -1 = 白
+new PlayerTheme("🍉浅色流光（2021 💕 夏日留念）", 2131887081, rgb(40,40,40),
+                new Integer[]{ #95FFFFFF, #2AFFFFFF });   // 主色 0xFF282828
+```
+
+机制：**主题同时决定「背景蒙层色」与「歌词字色」**。蒙层先叠在流光背景上
+（Salt 的 `c10.onDraw` 里用 `drawPaint` 循环整屏画每个附加色），把封面压成
+暗底或亮底，字色再配套 —— 这样任何深浅封面都看得清。
+与全局白天/夜间**无关**，是播放页单独可选的主题（官网称「分控主题」）。
+
+### v1.19.31 错在哪
+
+那一版把歌词字色按**全局白天/夜间**分成两套。但：
+1. Salt 根本不看全局深浅色，看的是播放页主题；
+2. 歌词页背景是封面流光图，**不随全局开关变化** —— 白天模式下近黑字压深色
+   封面，直接看不清；
+3. 只换字色不换蒙层，而 Salt 的「看得清」正是靠两者绑定。
+
+### 本次改动
+
+- 新增 `data/PlayerTheme.kt`：枚举 DARK / LIGHT，各带字色与两层蒙层色。
+- `SettingsStore`：`playerTheme` 字段 + 序列化；歌词色回到**单一自选色**
+  （0 = 用主题自带色）。迁移：v1.19.30 单色 → v1.19.31 两套 → 现在单色，
+  用户改过色则保留，没改过则交给主题自带。
+- `AlbumBackdrop.kt`：FluidBackdrop / AlbumBackdrop 接受 theme，叠加对应
+  两层纯色蒙层；上下渐变改用主题同色系；无封面兜底底色也分深浅。
+- `HomeScreen.kt`：字色按 theme 取（可被用户覆盖）；渐隐遮罩挖色跟随主题；
+  玻璃片按钮 / 权限卡片 / 重试卡片底色跟随主题。
+- `PlayerBar.kt`：新增 `onTextColor` 参数，时间与控制按钮不再固定白色。
+- `SettingsPages.kt`：新增「歌词页主题」选择器（OptionGroup）；歌词颜色改回
+  单一取色盘，显示当前用的是主题自带还是自定义，并提供「恢复主题自带字色」。
+
+### 验证标准
+
+1. 设置里切「深色流光 / 浅色流光」，背景明暗与歌词字色**同时**改变；
+2. 浅色主题下歌词是深灰字压在亮底上，两端渐隐处没有黑带；
+3. 播放条时间、按钮、权限卡片在浅色主题下都看得清；
+4. 自定义歌词色后仍生效，能一键恢复主题自带；
+5. 桌面悬浮歌词颜色不受影响。

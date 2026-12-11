@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 import org.eu.dinghongyu.autolyrics.util.BitmapBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -446,6 +447,13 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
  * 模糊、最后只画一张；本实现用「放大到不露角 + 大模糊」达到同样的柔和观感，
  * 且全程纯 CPU + Compose，绕开会产出纯黑图的软件 Canvas / mesh / RenderScript。
  *
+ * ## 主题蒙层（v1.19.32）
+ *
+ * Salt 的播放页主题把「背景蒙层」与「歌词字色」**成套绑定**（见 [PlayerTheme]）：
+ * 深色主题压黑 + 白字，浅色主题压白 + 深灰字。蒙层先叠在流光上把封面
+ * 压成暗底/亮底，字色再配套 —— 这样任何封面都看得清。
+ * 本实现按同样语义叠两层纯色（对应 Salt 的 drawPaint 循环）。
+ *
  * ## 暂停
  * animationScale<=0 时三个 Animatable 停止累加，画面停在原处。
  */
@@ -453,6 +461,7 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
 fun FluidBackdrop(
     cover: Bitmap?,
     colors: AlbumColors,
+    theme: PlayerTheme,
     modifier: Modifier = Modifier,
     animationScale: Float = 1f,
 ) {
@@ -557,28 +566,47 @@ fun FluidBackdrop(
                     },
             )
         } else {
+            // 无封面时的兜底底色：跟着主题走。浅色主题用浅底，深灰字才看得清；
+            // 深色主题用深底。
+            val fallback = if (theme.isDarkTheme) {
+                listOf(colors.primary, colors.secondary, colors.tertiary)
+            } else {
+                listOf(
+                    Color(0xFFF2F4F7),
+                    Color(0xFFE8EBF0),
+                    Color(0xFFDEE3EA),
+                )
+            }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(colors.primary, colors.secondary, colors.tertiary)
-                        )
-                    )
+                    .background(Brush.verticalGradient(fallback))
             )
         }
 
-        // 可读性遮罩
+        // 主题蒙层（v1.19.32，对齐 Salt 的 flowingLightAdditionalColors）。
+        //
+        // Salt 在 onDraw 里用 drawPaint 循环把每个附加色整屏画一遍：
+        // 深色主题两层黑（#52000000 + #1A000000），浅色主题两层白
+        // （#95FFFFFF + #2AFFFFFF）。这里照搬这个语义 —— 先把封面压成
+        // 暗底/亮底，歌词字色再与之配套，任何封面都看得清。
+        theme.overlayColors.forEach { overlay ->
+            Box(Modifier.fillMaxSize().background(Color(overlay)))
+        }
+
+        // 上下渐变：顶部接状态栏、底部接播放条。用主题同色系（深色主题压黑、
+        // 浅色主题提白），否则浅色主题下会留下难看的黑色暗角。
+        val edgeColor = if (theme.isDarkTheme) Color.Black else Color.White
         Box(
             Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.35f),
+                            edgeColor.copy(alpha = 0.35f),
                             Color.Transparent,
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
+                            edgeColor.copy(alpha = 0.55f),
                         )
                     )
                 )
@@ -644,10 +672,14 @@ private object FlowingArtwork {
  * Apple Music 风格背景：静态磨砂专辑封面 + 暗色压暗 + 上下渐变。
  *
  * 保留它作为「流体渐变背景」开关关闭时的静态选项。
+ *
+ * v1.19.32：压暗层与上下渐变改为跟随 [theme]（深色主题压黑、浅色主题提白），
+ * 与流动背景的蒙层语义保持一致。
  */
 @Composable
 fun AlbumBackdrop(
     cover: Bitmap?,
+    theme: PlayerTheme,
     modifier: Modifier = Modifier,
 ) {
     // 64px 小图做两趟盒式模糊，再靠 Compose 放大插值得到柔和的大模糊
@@ -667,23 +699,28 @@ fun AlbumBackdrop(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF16213E), Color(0xFF0F3460), Color(0xFF0B1020))
+                            listOf(
+                                if (theme.isDarkTheme) Color(0xFF16213E) else Color(0xFFF2F4F7),
+                                if (theme.isDarkTheme) Color(0xFF0F3460) else Color(0xFFE8EBF0),
+                                if (theme.isDarkTheme) Color(0xFF0B1020) else Color(0xFFDEE3EA),
+                            )
                         )
                     )
             )
         }
 
-        // 整体压暗，保证亮色封面也不会晃眼、歌词可读
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+        // 整体压暗/提亮，保证亮色封面也不会晃眼、歌词可读
+        val edgeColor = if (theme.isDarkTheme) Color.Black else Color.White
+        Box(Modifier.fillMaxSize().background(edgeColor.copy(alpha = 0.5f)))
         // 上下渐变：顶部接状态栏、底部接播放条，过渡更自然
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.Black.copy(alpha = 0.55f),
+                        edgeColor.copy(alpha = 0.55f),
                         Color.Transparent,
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.82f),
+                        edgeColor.copy(alpha = 0.82f),
                     )
                 )
             )

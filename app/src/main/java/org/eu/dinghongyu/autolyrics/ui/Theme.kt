@@ -321,10 +321,9 @@ private val AutoLyricsShapes = Shapes(
  * AlertDialog / Card）直接吃 M3 的 token，砍掉会全线崩。
  * 两层共存不冲突——M3 的 ColorScheme/ Shapes 已经向 SaltUI 对齐过了。
  *
- * 歌词页的背景是**封面驱动的彩色流体渐变**，不随主题变化。
- * 但 v1.19.31 起文字色分成白天/夜间两套（[Settings.inAppTextColorLight] /
- * [Settings.inAppTextColorDark]，对齐 SaltPlayer），随主题切换——
- * 所以歌词页现在也会因白天/夜间切换而改变文字配色。
+ * 歌词页的背景是**封面驱动的彩色流体渐变**，不随全局主题变化。
+ * 但歌词页有**自己的主题**（深色流光 / 浅色流光，见 [PlayerTheme]），
+ * 由它决定背景蒙层与歌词字色 —— 与全局白天/夜间开关**无关**。
  */
 @Composable
 fun AutoLyricsTheme(
