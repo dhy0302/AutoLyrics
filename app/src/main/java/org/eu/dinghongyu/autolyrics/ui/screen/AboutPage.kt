@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import androidx.compose.runtime.LaunchedEffect
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import android.content.ActivityNotFoundException
 import android.content.ClipData

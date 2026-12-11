@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
