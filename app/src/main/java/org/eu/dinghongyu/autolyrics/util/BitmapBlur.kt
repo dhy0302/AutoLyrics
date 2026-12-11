@@ -14,6 +14,7 @@
 package org.eu.dinghongyu.autolyrics.util
 
 import android.graphics.Bitmap
+import kotlin.math.max
 
 /**
  * 专辑封面的「大模糊」处理。
