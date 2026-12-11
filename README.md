@@ -1,11 +1,22 @@
-# AutoLyrics — 安卓自动歌词
+<p align="center">
+  <img src="assets/logo-192.png" alt="AutoLyrics logo" width="96">
+</p>
 
-读系统播放状态，自动抓取歌词并在桌面悬浮窗 / App 内实时逐字高亮。
-不指定播放器：任何暴露 MediaSession 的播放器（Spotify、Apple Music、YouTube Music、本地播放器等）都能用。
+<h1 align="center">AutoLyrics</h1>
 
 <p align="center">
-  <img src="assets/logo-192.png" alt="logo" width="96">
+  读取系统播放状态，自动匹配歌词源，在桌面悬浮窗 / App 内实时<b>逐字</b>高亮<br>
+  不绑定任何播放器 —— 凡是走 MediaSession 的都能用
 </p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a>
+</p>
+
+---
+
+> **一句话说明它做什么**：你在任何 App 里听歌，它就把歌词找出来贴在桌面上，
+> 还能跟着歌逐字染色。不用切歌、不用复制粘贴、不用换播放器。
 
 ---
 
@@ -17,7 +28,7 @@
 | --- | --- |
 | 系统要求 | Android 8.0（API 26）+ |
 | 架构 | 通用单包，无 native 库，全平台可装 |
-| 体积 | release 约 2.9 MB / debug 约 14.7 MB |
+| 体积 | release 约 2.8 MB / debug 约 13.9 MB |
 
 首次安装需允许「安装未知来源应用」。仓库采用 GitHub Actions 自动构建：推送代码即自动编译并发布，无需本地打包。
 
@@ -86,6 +97,7 @@ App 首页会逐个检测并给出跳转入口，授权后返回 App 立即生�
 | 能力 | 说明 |
 | --- | --- |
 | 会话扫描 | `MediaSessionManager` 读取所有活跃会话：标题 / 歌手 / 专辑 / 时长 / 实时进度 / 封面 / 播放状态 |
+| 封面归属 | 封面与其**所属曲目**一起下发（`TrackCover`）。切歌那一瞬新旧元数据错位到达，归属对不上的封面直接丢弃 —— 不会把上一首的图错安到新歌上 |
 | 会话选择 | 多会话并存时**粘滞选择**，不会来回跳（同优先级：上次选中且在播 → 首个在播 → 上次选中 → 首个） |
 | 通知兜底 | 个别 App 不暴露 MediaSession 时，从媒体通知解析歌名歌手（进度靠墙钟估算） |
 | 黑名单 | 指定包名不监听 |
@@ -107,11 +119,11 @@ search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
 
 | 源 | 格式 | 逐字 | 备注 |
 | --- | --- | --- | --- |
-| **酷狗音乐** | KRC | ✅ 真逐字 | 默认首位。每字带起止时间，逐字体验最好；匿名取词稳定 |
+| **酷狗音乐** | KRC | ✅ 真逐字 | 每字带起止时间，逐字体验最好；匿名取词稳定 |
 | **网易云音乐** | LRC / QRC / YRC-JSON | ✅ 逐字 | v1.18.20 起识别 `yrc` 里的 QRC 正文行（此前被误判成元信息而整段丢弃） |
 | **Lrclib** | LRC | ❌ | 社区开源库，海外兜底 |
 | **酷我音乐** | KRC / LRC | ✅ 逐字 | v1.18.19 起走加密通道取逐字；通道不通时回退移动端明文（整行）。排在末尾兜底 |
-| **QQ 音乐** | QRC / LRC | ✅ 逐字 | v1.18.19 起解密 3DES+QRC 取逐字；解密不通时回退明文 LRC。排在末尾兜底 |
+| **QQ 音乐** | QRC / LRC | ✅ 逐字 | v1.18.19 起解密 3DES+QRC 取逐字；解密不通时回退明文 LRC。**默认首位**（逐字覆盖最好） |
 
 > QQ 曾在 v1.6.0 因匿名限流被移除。这次改用明文接口并放在末尾兜底，
 > 失败会自动回退到其它源，不会拖垮主链路。
@@ -203,7 +215,7 @@ search → 打分选最佳候选 → fetch → 按格式选解析器 → 校验
 连续改动设计的，选色用它会留下「改完立刻被杀就丢」的窗口。
 
 | 通知栏 | **只显示当前歌曲信息**（v1.18.7 起不再显示歌词）；点通知直接跳歌词页；展开后只有一个「开启/关闭桌面歌词」按钮 |
-| App 内歌词页 | 全屏歌词 + 专辑封面流光背景（小 buffer 三层错位旋转合成 + 整张大模糊 + 饱和度提升，对齐 SaltPlayer 流光）+ 深色/浅色流光两套主题（主题同时决定背景蒙层与歌词字色）+ 精简模式 + 夜间/白天主题 |
+| App 内歌词页 | 全屏歌词 + 专辑封面流光背景（纯 CPU 逐像素合成：小 buffer 三层错位旋转 → mesh 网格形变 → 整张大模糊 → 放大铺屏，对齐 SaltPlayer 流光管线）+ 深色/浅色流光两套主题 + 精简模式 + 夜间/白天主题 |
 | 歌词页顶部 | 封面 + 歌名/歌手/歌词源，右上角「重取」与精简切换 |
 
 歌词页的**高亮行固定在屏幕从上往下 7/16 处**（约 43.8%），不是垂直居中：
@@ -380,6 +392,8 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 │   ├── MainActivity.kt             Compose 外壳 + 权限引导
 │   ├── Theme.kt                    夜间/白天主题
 │   ├── components/                 AlbumBackdrop / LyricText / ColorWheel / KaraokeClock / PlayerBar
+│   │   ├── AlbumBackdrop.kt        流光背景（CPU 合成 + mesh 形变 + 交叉淡化）
+│   │   └── FlowingLightFrames.kt   逐帧合成循环（24fps，角度自算、暂停冻结）
 │   ├── notify/NotifyLyrics.kt      通知栏播放信息 + 桌面歌词开关 + 点通知跳歌词页
 │   ├── overlay/                    OverlayController / OverlayWindow / OverlayContent
 │   └── screen/                     HomeScreen / SettingsScreen / SettingsPages / AboutPage / DebugScreen
@@ -388,6 +402,9 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
     ├── TextMatch.kt                归一化 + 编辑距离 + token 重合 + 时长校验
     ├── ChineseConverter.kt         繁简折叠
     ├── BitmapBlur.kt               封面降采样与模糊
+    ├── ContrastColor.kt            按背景明暗取前景色（WCAG 对比度二分）
+    ├── MeshWarp.kt                 mesh 网格形变（纯 CPU 光栅化）
+    ├── FlowingLightSynthesizer.kt  流光三层旋转合成
     └── Http.kt                     网络封装
 ```
 
