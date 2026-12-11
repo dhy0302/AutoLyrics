@@ -693,6 +693,38 @@ manifest 已开启 `enableOnBackInvokedCallback`，覆盖页返回不受影响
 
 ## v1.19.50 · build128
 
+### Removed the Emil and Glasmio styles: APK drops from 74.9 MB back to ~3 MB / 删除两套风格
+
+**English**
+
+After Glasmio landed the release APK **ballooned from 2.8 MB to 74.9 MB**
+(debug: 102 MB) — its dependency chain pulls in multi-ABI native rendering
+libraries (.so), the full SF Symbols icon set and navigation3. R8 cannot strip
+native libraries or resources, so the size could not be recovered. Decision:
+**remove both the Emil motion and Glasmio glass styles entirely**, along with
+their dependencies, manifest exemptions, lint config and motion tokens.
+
+The interface style is back to **two options**:
+
+- **Salt Classic** (default): the original interface language;
+- **Miuix style**: MIUI/HyperOS look (miuix itself is ~1 MB, so it stays).
+
+Users who had picked Emil/Glass fall back to Salt Classic automatically (the old
+value matches no enum entry and is safely ignored on read — no migration
+needed). The v1.19.47 toolchain upgrade (Gradle 9.6 / AGP 9.4 / Kotlin 2.4 /
+compileSdk 37.1) **stays** — it costs no size and is the necessary foundation
+for Miuix and future component libraries.
+
+### Size comparison
+
+| Version | release | debug |
+| --- | --- | --- |
+| v1.19.46 (before) | 2.8 MB | 14.0 MB |
+| v1.19.48–49 (with Glasmio) | 74.9 MB | 102.6 MB |
+| v1.19.50 (after removal) | **2.18 MB** | 18.1 MB |
+
+**中文**
+
 ### 删除 Emil 与 Glasmio 两套风格：安装包从 74.9MB 回落到 3MB 级（用户拍板）
 
 Glasmio 引入后 release APK **从 2.8MB 暴涨到 74.9MB**（debug 102MB）——
@@ -723,6 +755,30 @@ Miuix 与未来组件库的必要地基。
 
 ## v1.19.49 · build127
 
+### Fourth interface style: Miuix (MIUI/HyperOS look) / 第四套界面风格：Miuix
+
+**English**
+
+The interface style card went from three options to **four**, adding **Miuix
+style** — [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix),
+a Compose reproduction of MIUI/HyperOS: MIUI's large-corner cards, switches with
+drag gestures and haptic feedback, springy press feedback, and spring-driven
+page transitions.
+
+- version 0.9.3 is exactly the transitive dependency Glasmio already used, so no
+  second copy of miuix is introduced — the runtime dependency is simply promoted
+  to a direct one;
+- miuix has no minSdk floor, so **every device can pick it** (unlike Glasmio,
+  which needed Android 12+);
+- MiuixTheme is independent of MaterialTheme: text colours still follow the
+  app's light/dark theme, while cards and switches use MIUI's own palette.
+
+The four styles: **Salt Classic** (default) / **Emil motion** (same look, new
+motion) / **Glasmio glass** (Android 12+) / **Miuix style** (all devices). Scope
+is unchanged: in-app screens only; the lyrics page and overlay are unaffected.
+
+**中文**
+
 ### 第四套界面风格：Miuix（MIUI/HyperOS 观感，用户指定）
 
 「界面风格」卡片从三选一扩为**四选一**，新增
@@ -743,6 +799,38 @@ MIUI 开关、弹性按压反馈、页面转场为弹簧推入。
 ---
 
 ## v1.19.48 · build126
+
+### Three interface styles: Salt Classic / Emil motion / Glasmio glass / 三套界面风格
+
+**English**
+
+The settings home gained an *Interface style* card with three options, applied
+immediately:
+
+- **Salt Classic** (default): the current interface language, no extra motion;
+- **Emil motion**: applies Emil Kowalski's (emilkowalski/skills) motion
+  engineering principles — EASE_OUT curves, press-scale (0.97), asymmetric
+  enter/exit transitions (250 ms in / 160 ms out), staggered list entry. Same
+  look, different *feel*;
+- **Glasmio glass**: brings in [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio)
+  (a 1:1 Compose reproduction of iOS 27 Liquid Glass, Apache-2.0) — glass-material
+  settings cards (background sampling blur + refraction + specular highlight),
+  GlasmioSwitch with the iOS-native look, iOS spring page transitions, and iOS
+  colours.
+
+**Scope**: in-app screens only. The lyrics page's Salt flowing background and
+translucent text, and the overlay, are **unaffected by any style**. Glasmio
+requires Android 12 (API 31+), so the option is hidden on older devices and
+falls back to Salt Classic when config migrates to one.
+
+### Supporting changes
+
+- Settings rows, switch rows and option rows gained press-scale feedback under
+  Emil/Glass (SALT keeps native ripple — zero behaviour change);
+- the build-chain upgrade from the previous build (build125) is fully in use:
+  Glasmio's AAR is shrunk by R8, keeping release growth in check.
+
+**中文**
 
 ### 三套界面风格：Salt 经典 / Emil 动效 / Glasmio 玻璃（用户指定）
 
@@ -773,6 +861,31 @@ MIUI 开关、弹性按压反馈、页面转场为弹簧推入。
 
 ## v1.19.47 · build125
 
+### Toolchain upgrade (groundwork for the next UI change) / 构建链整体升级
+
+**English**
+
+**No user-visible change** — this release replaces the foundation only. The next
+version introduces Glasmio (a Compose reproduction of iOS 27 Liquid Glass) as a
+third optional interface style, and its AAR requires the compileSdk 37.1 /
+Kotlin 2.4 / Compose 1.12 toolchain; the old one simply would not compile it. The
+version combination below mirrors Glasmio's own build config — the fact that it
+compiles there is proof the combination works:
+
+- Gradle 8.7 → 9.6.0, AGP 8.6.1 → 9.4.1, Kotlin 2.0.21 → 2.4.21;
+- compileSdk 34 → 37.1 (AGP 9 DSL: `release(37) { minorApiLevel = 1 }`);
+- JDK 17 → 21 (CI updated too);
+- Compose BOM 2024.10.01 → 2026.09.00, activity-compose → 1.13.0;
+- AGP 9 bundles Kotlin: the `org.jetbrains.kotlin.android` plugin is removed and
+  Kotlin compilation comes from the com.android plugin, with jvmTarget aligned to
+  compileOptions.
+
+minSdk stays 26 (Android 8.0+ still supported), targetSdk stays 34 (no
+behavioural difference). SaltUI stays at 2.0.10; compatibility with Compose 1.12
+is verified by this release's CI.
+
+**中文**
+
 ### 构建链整体升级（为下一版 UI 改造铺路）
 
 本版**没有任何用户可见的功能变化**，纯粹是换地基——下一版将引入
@@ -795,6 +908,29 @@ SaltUI 保持 2.0.10，与 Compose 1.12 的兼容性由本版 CI 验证。
 
 ## v1.19.46 · build124
 
+### Faster cover re-check: every 0.2 s / 封面重比对提速
+
+**English**
+
+The content-fingerprint comparison inside the observation window is shortened
+from 0.5 s to **0.2 s**, so the placeholder-to-real-artwork swap keeps up
+better. The power-saving gate is unchanged: once a song's cover has **changed
+once** (typically placeholder → real), re-checking stops for that song
+permanently; the high frequency only applies during the window where it has not
+changed yet. The flag resets on track change, so previous/next track still fetch
+their own artwork.
+
+### New notification button: lock/unlock overlay lyrics / 通知栏新增锁定按钮
+
+**English**
+
+When locked, the overlay passes all taps through, and the in-app unlock chip was
+removed back in v1.18.8, so unlocking previously meant returning to settings. The
+notification now carries a second persistent button: "Lock overlay lyrics" when
+unlocked, "Unlock overlay lyrics" when locked — no need to leave the current app.
+
+**中文**
+
 ### 封面重比对提速：0.2 秒一次（用户拍板）
 
 观察窗内的内容指纹比对间隔从 0.5 秒缩短到 **0.2 秒**——占位图换真图
@@ -811,6 +947,33 @@ SaltUI 保持 2.0.10，与 Compose 1.12 的兼容性由本版 CI 验证。
 ---
 
 ## v1.19.45 · build123
+
+### Cover re-check strategy adjusted / 封面重比对策略调整
+
+**English**
+
+- Within the 30-second observation window after artwork arrives, the
+  fingerprint comparison interval goes from 3 s to **0.5 s** (the placeholder
+  should be replaced as soon as possible);
+- **comparison stops for a song once its cover has changed once** — real artwork
+  rarely changes again, and calling getBitmap/downsample every 0.5 s is wasted
+  CPU;
+- track changes are unaffected: the cache entry is rebuilt wholesale (different
+  fingerprint), so a new song still runs the full "retry without artwork, then
+  observe with artwork" flow and never inherits the previous cover.
+
+### Other sources checked for missing translations / 其他源译文排查
+
+**English**
+
+Checked the translation path for NetEase / Kugou / Kuwo / Lrclib one by one —
+**none has the QQ bug**: NetEase's `tlyric` plus transliteration fallback,
+Kugou's `[language:]` tag extraction from KRC, Kuwo's `<0,0>` translation-line
+collection all extract and pass translations correctly. Lrclib's API does not
+offer translations at all (only synced/plain originals), so there is nothing to
+fetch.
+
+**中文**
 
 ### 封面重比对策略调整（用户拍板）
 
@@ -831,6 +994,39 @@ bug**：网易 `tlyric` + 音译兜底、酷狗 KRC `[language:]` 标签提取�
 ---
 
 ## v1.19.44 · build122
+
+### Fix: QQ Music silently dropped translations for foreign songs / 修复：QQ 译文被丢弃
+
+**English**
+
+Measured with `scripts/qq_qrc_probe.py`, two things were confirmed:
+
+1. **Chinese songs never had translations** — the QQ API simply does not return
+   a `trans` field for them (verified with a mainland track), so that was never
+   our bug;
+2. **foreign songs do have translations, but our code dropped them** — QQ's
+   decrypted `trans` is a **ready-made LRC** (`[00:01.54]...`), not QRC, and it
+   was being fed into `qrcToLrc`, which only understands `[number,number]` lines.
+   Nothing matched, it returned null, and the translation was empty.
+
+Now the form is detected: LRC goes straight to the parser (`//` placeholder lines
+are filtered so the first line does not receive a "/" translation), the QRC form
+keeps the old path defensively, and the plaintext fallback channel now also
+carries the translation that was previously never fetched.
+
+### Colour picker: default thumb position and visibility / 调色盘滑条
+
+**English**
+
+In every colour panel (lyrics page / overlay settings, overlay popup) the
+brightness and opacity thumbs **now start at the far right** when their value was
+at the far left (brightest / fully opaque), instead of opening in the invisible
+"black thumb on black bar" state. The thumb itself is white with a black outline
+so it reads at both ends. Note this changes the initial colour when a panel opens
+at pure black / fully transparent (black → white, transparent → opaque); only
+confirming commits, and cancelling writes nothing.
+
+**中文**
 
 ### 修复：QQ 音乐外语歌译文被静默丢弃
 
