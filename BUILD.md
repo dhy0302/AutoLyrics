@@ -27,25 +27,25 @@ rather than duplicated.
 
 Every release is published as its own Release on the
 [Releases page](https://github.com/dhy0302/AutoLyrics/releases), tagged
-`v1.19.60-build138`. **All historical builds are kept** — scroll down to grab
+`v1.19.61-build139`. **All historical builds are kept** — scroll down to grab
 any older APK.
 
 Products live on the [Releases page](https://github.com/dhy0302/AutoLyrics/releases),
-one Release per version, tag format `v1.19.60-build138`.
+one Release per version, tag format `v1.19.61-build139`.
 **Every historical version is retained** — scroll down to download any old build.
 
 | File | Type | Size | Notes |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.60-build138-*-release.apk` | Release | ~2.2 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
-| `AutoLyrics-1.19.60-build138-*-debug.apk` | Debug | ~18.1 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
+| `AutoLyrics-1.19.61-build139-*-release.apk` | Release | ~2.2 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
+| `AutoLyrics-1.19.61-build139-*-debug.apk` | Debug | ~18.1 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
 
 Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signingType}.apk`
 (`*` is the short commit SHA, which changes every build).
 
-- Package `org.eu.dinghongyu.autolyrics`, current versionCode 138 / versionName 1.19.60
-- `minSdk 26` (Android 8.0+) / `targetSdk 34`, universal dex (no native libs)
+- Package `org.eu.dinghongyu.autolyrics`, current versionCode 139 / versionName 1.19.61
+- `minSdk 26` (Android 8.0+) / `targetSdk 35`, universal dex (no native libs)
 - **Ships a foreground service** `LyricsForegroundService` (added in v1.18.2).
-  Under `targetSdk 34` `foregroundServiceType` is mandatory — omitting it throws
+  Under `targetSdk 34+` `foregroundServiceType` is mandatory — omitting it throws
   at runtime; both `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC`
   permissions must be declared.
 - **Release builds enable R8 and resource shrinking**
@@ -61,11 +61,11 @@ Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signin
 - Signing: release APKs need the repo key (`*.jks`, **not checked in**). Without
   it CI only produces a debug APK and says so on the Release page.
 
-中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.60-build138`，
+中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.61-build139`，
 历史版本全部保留；`release` 约 2.2 MB（R8 + 资源裁剪，无 native 库，
 全平台可装），`debug` 约 18.1 MB（不混淆、不裁剪、带调试符号）；
-包名 `org.eu.dinghongyu.autolyrics`，`minSdk 26` / `targetSdk 34`；
-含前台服务 `LyricsForegroundService`，`targetSdk 34` 下
+包名 `org.eu.dinghongyu.autolyrics`，`minSdk 26` / `targetSdk 35`；
+含前台服务 `LyricsForegroundService`，`targetSdk 34+` 下
 `foregroundServiceType` 必填且需两个权限；release 开 R8 与资源裁剪、
 debug 完全不混淆；**mapping.txt 不进 git、不公开到 Release**，但每次构建会作为私有 Actions artifact 归档（`mapping-<版本>-<SHA>`，保留 90 天），需仓库权限从工作流页面下载，用于还原 `a.b.c` 这类混淆堆栈；
 未内置签名密钥时 CI 只产出 debug 包。

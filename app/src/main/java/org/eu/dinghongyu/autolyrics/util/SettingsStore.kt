@@ -495,7 +495,13 @@ object SettingsStore {
      */
     fun toggleDarkMode() {
         prefs.edit().putBoolean(KEY_DARK_TOUCHED, true).apply()
-        update { s -> s.copy(darkMode = !s.darkMode) }
+        update { s ->
+            // v1.19.61（用户实测）：跟随系统打开时，主题实际由 darkModeFollowSystem
+            // 决定，只翻转 darkMode 界面毫无反应——右上角那个按钮看起来是坏的。
+            // 手动切明暗本身就是「我要自己决定」的明确信号，顺手关掉跟随，
+            // 与外观页那个开关的行为保持一致。
+            s.copy(darkMode = !s.darkMode, darkModeFollowSystem = false)
+        }
     }
 
     /**

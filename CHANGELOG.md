@@ -29,6 +29,83 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.61 · build139
+
+### Fix: tap-to-type on the Advanced sliders never opened the keyboard / 修复：高级页点数字唤不出输入法
+
+**English**
+
+The value was tappable and turned into a text field, but `onFocusChanged` fired
+once with `isFocused=false` the moment the field entered composition (before focus
+was established), which immediately called `commit()` and closed the field — the
+keyboard never had a chance to open.
+
+Now only "had focus, then lost it" commits (`hadFocus` flag), focus is requested
+one frame after entering edit mode so the field is actually in composition, and the
+keyboard is shown explicitly.
+
+### Fix: top-right light/dark button did nothing when "follow system" was on / 修跟随系统时右上角明暗开关失效
+
+**English**
+
+`toggleDarkMode()` flipped `darkMode` but left `darkModeFollowSystem` on, and the
+latter actually decides the theme — so the button looked broken. Manual toggling now
+turns "follow system" off as well (same behaviour as the Appearance page switch),
+and the button icon reflects the **effective** dark state (`systemDark` when
+following) instead of the stored preference.
+
+### Fix: duplicate category icons / 修设置页图标重复
+
+**English**
+
+Artist aliases and App scope both used `ic_cat_apps`; Lyric engine and Advanced both
+used `ic_cat_engine`. Added two dedicated icons: `ic_cat_alias` (tag) and
+`ic_cat_advanced` (sliders).
+
+### P2: extracted `CandidateMatcher` / P2：拆出候选匹配器
+
+**English**
+
+The pure scoring logic (`score` / `scoreMerged`, the eight-tier ladder and
+thresholds) moved out of `LyricRepository` into a standalone `CandidateMatcher`.
+Repository keeps its public `score()` entry as a delegating wrapper, so the debug
+page and existing callers are unchanged. Scoring is now a pure, single-purpose unit
+that can be reviewed and tested on its own.
+
+The search-pipeline half of the split is deliberately left in Repository for now —
+it owns mutable per-request state (`SourcePool.tried`, attempts) and is coupled to
+network concurrency; extracting it without a behaviour change needs its own pass.
+
+### P2: targetSdk 34 → 35 / targetSdk 升级
+
+**English**
+
+One step only, not jumping to 36/37: each level tightens foreground-service and
+notification behaviour, which are core to this app, and bundling several levels
+would make any regression impossible to attribute. The main Android 15 change
+(forced edge-to-edge) is already covered — the app has used `enableEdgeToEdge` plus
+status/navigation bar padding since v1.19.x.
+
+⚠️ Real-device verification needed: foreground service persistence on Android 15,
+notification buttons, and overlay display.
+
+**中文**
+
+只升一级、不直接跳 36/37：每升一级都会收紧前台服务与通知行为，而这两项是
+本 App 的核心；一次跨多级会让回归问题无法归因。Android 15 最主要的
+edge-to-edge 强制变化已被现有代码覆盖（v1.19.x 起已启用 enableEdgeToEdge
+与状态栏/导航栏 padding）。
+
+⚠️ 需真机验证：Android 15 上前台服务常驻、通知按钮、悬浮窗显示。
+
+**中文**
+
+修复高级页点数字唤不出输入法（焦点时序）、跟随系统时右上角明暗开关失效
+（手动切换现在会关掉跟随，图标显示实际明暗）、设置页四枚重复图标；
+拆出纯评分器 `CandidateMatcher`；targetSdk 34 → 35（保守一级）。
+
+---
+
 ## v1.19.60 · build138
 
 ### Fix: documentation version and size numbers were out of sync / 修复：文档版本号与体积数字不一致

@@ -29,7 +29,6 @@ import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
 import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.ChineseConverter
-import org.eu.dinghongyu.autolyrics.util.TextMatch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -96,7 +95,7 @@ object LyricRepository {
      * 而且因为候选只检索一次（见 [fetchFromNetwork]），
      * 空转一轮的代价只是几次内存比对，不产生任何网络请求。
      */
-    private val SCORE_LADDER = listOf(1.00, 0.97, 0.95, 0.90, 0.85, 0.80, 0.75, 0.70)
+    private val SCORE_LADDER: List<Double> get() = CandidateMatcher.SCORE_LADDER
 
     /**
      * 低于该得分认为匹配不可信。
@@ -105,7 +104,7 @@ object LyricRepository {
      * [SCORE_LADDER] 最后一项 0.70 承担。此常量只用于**筛选候选池**：
      * 低于它的候选连进池都不进，省得在八轮里被反复比对。
      */
-    private const val MIN_ACCEPT_SCORE = 0.70
+    private val MIN_ACCEPT_SCORE: Double get() = CandidateMatcher.MIN_ACCEPT_SCORE
 
     /**
      * 八轮阈值与候选池底线，供 UI（调试页）展示，避免文案里再硬编码一份数字。
@@ -123,7 +122,7 @@ object LyricRepository {
     private const val MIN_VALID_LINES = 2
 
     /** 单个源最多尝试的候选数（按匹配度降序），兼顾命中率与请求量。 */
-    private const val MAX_CANDIDATES_PER_SOURCE = 3
+    private val MAX_CANDIDATES_PER_SOURCE: Int get() = CandidateMatcher.MAX_CANDIDATES_PER_SOURCE
 
     /**
      * 内存缓存容量。
@@ -438,16 +437,13 @@ object LyricRepository {
         return SearchOutcome(merged, anyFailed)
     }
 
-    /** 综合匹配度：标题权重最高，歌手次之，时长做校验。 */
-    fun score(track: TrackInfo, c: Candidate): Double {
-        val title = TextMatch.similarity(TextMatch.normalize(track.title), TextMatch.normalize(c.title))
-        val artist = TextMatch.similarity(
-            TextMatch.normalize(track.artist, isArtist = true),
-            TextMatch.normalize(c.artist, isArtist = true),
-        )
-        val duration = TextMatch.durationScore(track.durationMs, c.durationMs)
-        return 0.55 * title + 0.25 * artist + 0.20 * duration
-    }
+    /**
+     * 综合匹配度：标题权重最高，歌手次之，时长做校验。
+     *
+     * v1.19.61：实现移到 [CandidateMatcher]（纯函数，便于单独验证），
+     * 这里保留公开入口，调试页与既有调用方不用改。
+     */
+    fun score(track: TrackInfo, c: Candidate): Double = CandidateMatcher.score(track, c)
 
     /**
      * 检索变体：现在有两类。
@@ -551,7 +547,7 @@ object LyricRepository {
      * 认定始终交给这里的原名比对。
      */
     private fun scoreMerged(track: TrackInfo, c: Candidate): Double =
-        maxOf(score(track, c), score(ChineseConverter.simplify(track), c))
+        CandidateMatcher.scoreMerged(track, c)
 
     /**
      * 一个源在本次取词里的检索成果：源本身 + 已按分数降序排好的候选。

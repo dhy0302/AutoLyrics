@@ -13,6 +13,8 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
+import androidx.compose.foundation.isSystemInDarkTheme
+
 import org.eu.dinghongyu.autolyrics.R
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -102,7 +104,7 @@ enum class SettingsPage(
     ALIASES(
         titleZh = "歌手别名",
         summaryZh = "各平台歌手名写法不一",
-        icon = R.drawable.ic_cat_apps,
+        icon = R.drawable.ic_cat_alias,
         titleEn = "Artist aliases",
         summaryEn = "Names differ across platforms",
     ),
@@ -117,7 +119,7 @@ enum class SettingsPage(
     ADVANCED(
         titleZh = "高级",
         summaryZh = "缓存有效期与容量",
-        icon = R.drawable.ic_cat_engine,
+        icon = R.drawable.ic_cat_advanced,
         titleEn = "Advanced",
         summaryEn = "Cache lifetime and size",
     ),
@@ -154,6 +156,10 @@ fun SettingsScreen(
 ) {
     val settings by SettingsStore.settings.collectAsState()
     val ctx = LocalContext.current
+    // v1.19.61：跟随系统打开时，按钮图标必须显示**实际生效**的明暗，
+    // 否则系统已切夜间而图标还是太阳，用户会以为按钮坏了。
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDark = if (settings.darkModeFollowSystem) systemDark else settings.darkMode
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -176,7 +182,7 @@ fun SettingsScreen(
                 // 权重占满剩余空间，把切换按钮顶到最右，与「设置」标题同一行
                 Box(Modifier.weight(1f))
                 ThemeToggleButton(
-                    dark = settings.darkMode,
+                    dark = effectiveDark,
                     onToggle = { SettingsStore.toggleDarkMode() },
                 )
             }

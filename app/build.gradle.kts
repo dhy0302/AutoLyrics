@@ -16,9 +16,23 @@ android {
     defaultConfig {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 138
-        versionName = "1.19.60"
+        // v1.19.61：targetSdk 34 → 35（截图审计 P2，兼容性规划）。
+        //
+        // 为什么只升一级、不直接到 36/37：
+        //  - compileSdk 已是 37.1，但 targetSdk 每升一级都会收紧前台服务、
+        //    通知与后台行为——这三项恰好是本 App 的核心（LyricsForegroundService、
+        //    通知栏入口、后台取词），一次跳多级会导致问题无法归因；
+        //  - Android 15 最主要的强制变化是 edge-to-edge，而项目在 v1.19.x
+        //    已经全面启用 enableEdgeToEdge + statusBarsPadding/navigationBarsPadding，
+        //    主要 UI 风险已覆盖。
+        //
+        // ⚠️ 需要在真机验证的点（用户负责）：
+        //  1. Android 15 设备上前台服务是否仍能常驻（锁屏切歌后取词是否继续）；
+        //  2. 通知栏三个按钮是否正常显示与点击；
+        //  3. 悬浮窗在 Android 15 上是否仍能显示（SYSTEM_ALERT_WINDOW 行为）。
+        targetSdk = 35
+        versionCode = 139
+        versionName = "1.19.61"
     }
 
     compileOptions {

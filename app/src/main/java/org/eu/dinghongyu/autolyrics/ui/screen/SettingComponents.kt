@@ -329,6 +329,15 @@ fun SliderRow(
     // 编辑态：null 表示未在编辑
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    /**
+     * v1.19.61：是否曾经拿到过焦点。
+     *
+     * 之前直接写 `onFocusChanged { if (!it.isFocused) commit() }`，
+     * 输入框刚进入 composition、焦点还没建立时会先收到一次 isFocused=false，
+     * 于是立刻 commit 把自己关掉 —— 输入框一闪就没，输入法根本来不及弹出。
+     * 只有「拿到过焦点之后又失去」才算用户真的点走了。
+     */
+    var hadFocus by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -373,7 +382,13 @@ fun SliderRow(
                     modifier = Modifier
                         .width(72.dp)
                         .focusRequester(focusRequester)
-                        .onFocusChanged { if (!it.isFocused && editing) commit() }
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                hadFocus = true
+                            } else if (hadFocus && editing) {
+                                commit()
+                            }
+                        }
                         .background(
                             MaterialTheme.colorScheme.surfaceContainerHighest,
                             RoundedCornerShape(6.dp),
@@ -409,8 +424,10 @@ fun SliderRow(
                         Modifier
                             .clickable {
                                 draft = editableValue.toInt().toString()
+                                hadFocus = false
                                 editing = true
-                                focusRequester.requestFocus()
+                                // 不在这里 requestFocus：此刻 BasicTextField 还没进 composition，
+                                // 焦点请求会丢。交给下面的 LaunchedEffect(editing)。
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     } else {
@@ -422,7 +439,12 @@ fun SliderRow(
         // 进入编辑态后请求焦点（放在 composition 之后，否则会报
         // "FocusRequester is not initialized"）
         LaunchedEffect(editing) {
-            if (editing) focusRequester.requestFocus()
+            if (editing) {
+                // 等一帧，确保 BasicTextField 已进 composition 并附加了 focusRequester
+                kotlinx.coroutines.yield()
+                focusRequester.requestFocus()
+                keyboard?.show()
+            }
         }
         subtitle?.let {
             Spacer(Modifier.height(2.dp))
