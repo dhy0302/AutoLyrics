@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.36-build114`。
+每个版本一个独立 Release，tag 形如 `v1.19.37-build115`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.36-build114-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.36-build114-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.37-build115-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.37-build115-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 114 / versionName 1.19.36
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 115 / versionName 1.19.37
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3425,3 +3425,31 @@ if (contrast(baseColor, background) >= ratio) {
 - `and` / `or` 在 Kotlin 里同为中缀函数且优先级相同，从左到右结合，
   写 `x and 0x00FFFFFF or 0xFF000000` 极易被后人改错；应拆成两步。
 - **返回半透明色给 UI 用之前，先问「调用方会不会再乘一次 alpha」**。
+
+
+## v1.19.37 build115：歌词字色随背景连续变化
+
+### 反编译的确切机制
+
+SaltPlayer 12.9.0 播放页的字色是：
+
+```
+le0.ޓ(基准色, 取色lambda) = 基准色.copy(alpha = lambda())
+```
+
+lambda 用 WCAG 对比度**二分**求 alpha。
+**没有「对比度够就直接用基准色」这条捷径 —— 总是二分。**
+
+### 本项目的偏差
+
+之前有两条捷径（`foregroundFor` 与 `solveMinAlpha` 各一条），
+导致浅色主题下 4 个不同背景返回**同一个** `#282828` —— 用户看到的「固定色」。
+
+### 改动
+
+- `util/ContrastColor.kt`：去掉两条捷径，统一走二分；仍返回合成后的不透明色。
+- `ui/components/FlowingLightFrames.kt`：取色只统计**歌词区域**（25%~75% 高度），
+  不用整张图的平均色。
+- `ui/screen/SettingsPages.kt`：色轮初值用当前实际生效的字色。
+
+实测：所有背景对比度 ≥ 5.5，字色连续变化。

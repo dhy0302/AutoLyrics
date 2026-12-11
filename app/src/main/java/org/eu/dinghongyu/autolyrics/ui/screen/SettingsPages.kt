@@ -51,6 +51,7 @@ import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.ui.components.ColorWheel
 import org.eu.dinghongyu.autolyrics.util.CacheCleaner
+import org.eu.dinghongyu.autolyrics.util.ContrastColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +123,17 @@ fun LyricPageSettings() {
     val s by SettingsStore.settings.collectAsState()
     // 实际生效的歌词页主题（跟随全局时由 darkMode 决定）。
     val activeTheme = s.playerThemeMode.resolve(s.darkMode)
+    // v1.19.37：自动取色的**参考色**。
+    //
+    // 设置页本身没有流光背景可采样，所以这里用「主题基准色 + 中性背景」
+    // 估算一个参考值，供色轮初值与预览使用。
+    // 真正的取色发生在歌词页（那里有实时背景色）。
+    val autoColor = remember(activeTheme) {
+        ContrastColor.foregroundFor(
+            background = if (activeTheme.isDarkTheme) 0xFF141210.toInt() else 0xFFF2EFEA.toInt(),
+            baseColor = activeTheme.lyricColor,
+        )
+    }
     Column {
         GroupHeader("外观")
         SettingCard {
@@ -170,8 +182,9 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        "默认按背景明暗自动取色：背景亮用深色字，背景暗用浅色字，" +
-                            "保证对比度达标。在这里改色会固定成你选的颜色。"
+                        "默认按背景明暗自动取色：字色随封面流光的明暗连续变化，" +
+                            "始终保证对比度达标（对齐 SaltPlayer 的取色机制）。" +
+                            "在这里改色会固定成你选的颜色。"
                     } else {
                         "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
                             "不再随背景自动取色。未唱部分自动降低亮度。"
@@ -182,14 +195,17 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ColorWheel(
-                        initial = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor,
+                        // v1.19.37：初值用**当前实际生效的字色**。
+                        // 自动取色时它随背景变化，不再是主题的固定基准色 ——
+                        // 用固定色当初值会让色轮显示的颜色与实际不符。
+                        initial = if (s.inAppTextColor != 0) s.inAppTextColor else autoColor,
                         onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                         onCancel = {},
                         size = 150.dp,
                     )
                     Spacer(Modifier.width(16.dp))
                     QuickColorRow(
-                        current = if (s.inAppTextColor != 0) s.inAppTextColor else activeTheme.lyricColor,
+                        current = if (s.inAppTextColor != 0) s.inAppTextColor else autoColor,
                         onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                     )
                 }

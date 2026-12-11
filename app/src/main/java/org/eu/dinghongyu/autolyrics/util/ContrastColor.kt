@@ -86,32 +86,47 @@ object ContrastColor {
             (background shr 8) and 0xFF,
             background and 0xFF,
         )
-        // 首选基准色；若它本身与背景的对比度就够，则直接用它。
+        // v1.19.37：**总是**走「二分求最小 alpha」这条路，**不要**因为
+        // 基准色与背景对比度已经够就直接返回基准色。
         //
-        // ⚠️ 这里**必须显式补上 alpha**。旧写法是 `baseColor and 0x00FFFFFF`，
-        // 注释写着「返回不透明的基准色」，实际却把 alpha 清成了 0 ——
-        // 返回的是**完全透明**的颜色。
+        // ## 为什么
         //
-        // 而这是**最常见的分支**（基准色与背景对比度本来就够），于是：
-        //   - 歌名（lyricColor）完全透明 → 看不见
-        //   - 上一首/下一首按钮：tint = onTextColor.copy(alpha = 0.3f)
-        //     ⇒ 仍是透明的 30% → 看不见（中间那个用 accent，所以看得见）
-        //   - 逐字歌词：highlightColor 透明、dimColor 0.45
-        //     ⇒ **高亮部分反而比已唱部分更淡**，看起来就是「逐字不亮」
+        // 那个「捷径」会让字色在绝大多数背景下**完全不变**：
         //
-        // Kotlin 里 `and` 与 `or` 同为中缀函数且优先级相同（从左到右结合），
-        // 写成 `baseColor and 0x00FFFFFF or 0xFF000000.toInt()` 虽然结果正确，
-        // 但极易被后人改错 —— 这里拆成两步写清楚。
-        if (contrast(baseColor, bg) >= ratio) {
-            val rgb = baseColor and 0x00FFFFFF
-            return 0xFF000000.toInt() or rgb
-        }
-        // 否则：二分找最小 alpha，使「基准色带该 alpha」与背景的对比度达标。
+        // | 浅色主题（基准 = 深灰 #282828） | 当前实现 | Salt 方式 |
+        // | --- | --- | --- |
+        // | 背景 (250,245,240) | `#282828` | `#646362` |
+        // | 背景 (230,220,210) | `#282828` | `#565452` |
+        // | 背景 (200,190,180) | `#282828` | `#434140` |
+        // | 背景 (170,160,150) | `#282828` | `#2B2B2B` |
+        //
+        // 前四行完全一样 —— 用户看到的正是「颜色是固定的」。
+        // 走二分之后，字色随背景明暗**连续变化**，这才是 Salt 的观感。
+        //
+        // ## 对齐的 Salt 机制
+        //
+        // 反编译 SaltPlayer 12.9.0：播放页的字色是
+        //
+        // ```
+        // le0.ޓ(基准色, 取色lambda) = 基准色.copy(alpha = lambda())
+        // ```
+        //
+        // 其中 lambda 用 WCAG 对比度**二分**求出 alpha。
+        // **它没有「对比度够就直接用基准色」这条捷径** —— 总是二分。
+        //
+        // ## 关于返回不透明色
+        //
+        // Salt 返回的是带 alpha 的半透明色。本项目返回**合成后的不透明色**
+        // （观感等价），这样 UI 可以安全地当实心色用、也能正常派生
+        // 0.45 / 0.3 这样的次级透明度 —— 否则 v1.19.36 那个「二次乘 alpha
+        // 导致歌名与按键不可见」的问题会重演。
+
+        // 二分找最小 alpha，使「基准色带该 alpha」与背景的对比度达标。
         val alpha = solveMinAlpha(baseColor, bg, ratio)
         if (alpha >= 0) {
             return compositeOver(baseColor, alpha, bg)
         }
-        // 基准色怎么都不行 → 换反色再来一遍。
+        // 基准色怎么都不行（背景与基准色太接近）→ 换反色再来一遍。
         val inverted = inverse(baseColor)
         val alpha2 = solveMinAlpha(inverted, bg, ratio)
         if (alpha2 >= 0) {
@@ -146,7 +161,11 @@ object ContrastColor {
      * @return alpha（0..255），无解返回 -1
      */
     private fun solveMinAlpha(base: Int, bg: IntArray, ratio: Float): Int {
-        if (contrast(base, bg) >= ratio) return 255
+        // ⚠️ 这里**不能**加「基准色本身对比度就够 ⇒ 直接返回 255」的捷径。
+        //
+        // 那样会让字色在绝大多数背景下完全不变（浅色主题实测 4 个不同背景
+        // 全返回同一个 #282828），用户看到的正是「颜色是固定的」。
+        // Salt 的算法是**总是二分**，字色随背景连续变化。
         var lo = 0
         var hi = 255
         var best = -1

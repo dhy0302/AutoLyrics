@@ -292,6 +292,19 @@ internal class FlowingLightFrames(
         val px = IntArray(w * h)
         blurred.getPixels(px, 0, w, 0, 0, w, h)
 
+        // v1.19.37：只统计**歌词所在区域**（画面中部偏上），
+        // 而不是整张图。
+        //
+        // 流光背景是有渐变的：上方压着歌曲信息、下方是控制条，
+        // 整张图的平均色和歌词那一块的实际明暗可能差不少。
+        // 用全局平均色会导致「明明歌词那块很亮，字却按暗色取」。
+        //
+        // 歌词高亮行固定在屏幕 7/16 处（HomeScreen.ANCHOR_FRACTION），
+        // 歌词块大致覆盖 1/4 ~ 3/4 高度，这里取中间那一段。
+        val top = (h * 0.25f).toInt().coerceIn(0, h - 1)
+        val bottom = (h * 0.75f).toInt().coerceIn(top, h - 1)
+        val rowStart = top * w
+
         // 蒙层：两层纯色（深色主题压黑、浅色主题提白），浓度与
         // PlayerTheme.overlayStrength 一致。合成时用 SRC_OVER 的公式。
         val overlayColor = if (theme.isDarkTheme) 0 else 0xFFFFFF
@@ -301,7 +314,11 @@ internal class FlowingLightFrames(
         var r = 0L
         var g = 0L
         var b = 0L
-        for (p in px) {
+        var n = 0L
+        var i = rowStart
+        val regionEnd = (bottom + 1) * w
+        while (i < regionEnd && i < px.size) {
+            val p = px[i]
             var cr = ((p shr 16) and 0xFF).toFloat()
             var cg = ((p shr 8) and 0xFF).toFloat()
             var cb = (p and 0xFF).toFloat()
@@ -316,8 +333,9 @@ internal class FlowingLightFrames(
             r += cr.toInt()
             g += cg.toInt()
             b += cb.toInt()
+            n++
+            i++
         }
-        val n = px.size.coerceAtLeast(1)
         return (0xFF shl 24) or
             ((r / n).toInt().coerceIn(0, 255) shl 16) or
             ((g / n).toInt().coerceIn(0, 255) shl 8) or
