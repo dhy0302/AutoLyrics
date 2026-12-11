@@ -2406,6 +2406,32 @@ Bitmap 全是黑的；切歌瞬间看到颜色，是旧图/占位图的残留。
 
 ## v1.19.22 · build100
 
+### Rewritten to follow SaltPlayer's real draw order / 按真实绘制顺序重写
+
+**English**
+
+Decompiling `onDraw` confirmed the previous order was completely wrong.
+SaltPlayer does:
+
+1. composite the three rotating layers into a buffer;
+2. run `drawBitmapMesh` on the composited buffer;
+3. **blur the whole mesh result**;
+4. overlay an alpha=64 crisp copy;
+5. finally draw the scrim.
+
+I had been blurring the cover first and drawing layers/mesh afterwards, so nothing
+blurred dynamically and sharp edges survived.
+
+Now `FlowingLightView` does this per frame:
+
+- draw the three layers (100/70/40 s angles) into a 512×512 scene;
+- apply a static 5×5 mesh to the scene;
+- `BitmapBlur` the mesh result (160 px / radius 5);
+- fill the screen with the blurred result, then overlay the alpha=64 crisp layer;
+- draw the top/bottom gradient.
+
+**中文**
+
 ### 按 SaltPlayer 的真实绘制顺序重写
 
 反编译 `onDraw` 后确认，之前顺序完全错了。SaltPlayer 是：
@@ -2428,6 +2454,27 @@ Bitmap 全是黑的；切歌瞬间看到颜色，是旧图/占位图的残留。
 
 ## v1.19.21 · build99
 
+### Two definite mistakes fixed / 修两处确定错误
+
+**English**
+
+1. **the final three bitmaps were never blurred twice** — `finalize()` only scaled
+   the 720 px mesh image down to 96/128/64 without blurring again, so when
+   RenderScript did not take effect the edges stayed sharp. A `BitmapBlur`
+   (radius=4) now runs after scaling, guaranteeing no sharp edges survive.
+
+2. **an extra `visible` term in the start condition** — SaltPlayer's `Ϳ()` only
+   checks `paused / allowDynamicRunning / dynamic`, expressing visibility through
+   `setPaused(true)`. The extra `visible` locked the animation on the first
+   `onVisibilityChanged`. It is now `visibilityPaused` and no longer blocks.
+
+3. **playback state wrongly freezing the background** — `freezeBackdropOnPause`
+   defaulted to true, so when an external player briefly stopped reporting PLAYING
+   the background froze. It now freezes on pause only when there is **no current
+   track**.
+
+**中文**
+
 ### 修两处确定错误
 
 1. **最终三张 Bitmap 没有二次模糊**  
@@ -2446,6 +2493,38 @@ Bitmap 全是黑的；切歌瞬间看到颜色，是旧图/占位图的残留。
    背景会冻死。现在只有「没有当前歌曲」时才因暂停冻结。
 
 ## v1.19.20 · build98
+
+### Matched SaltPlayer's start condition / 对齐启动条件
+
+**English**
+
+There was only a `paused` flag, unlike SaltPlayer's `Ϳ()`. Now added:
+
+- `dynamic`
+- `allowDynamicRunning`
+- `visible`
+
+The start condition is:
+
+```
+visible && !paused && allowDynamicRunning && dynamic && attached
+```
+
+If any term fails, the three ValueAnimators are `pause()`d; they `resume()` when it
+holds again. `onAttachedToWindow` / `onVisibilityChanged` / `setArtwork` and the
+three setters all recompute — the same trigger points as SaltPlayer.
+
+`FluidBackdrop` explicitly passes `setDynamic(true)` and
+`setAllowDynamicRunning(true)`.
+
+### Blur
+
+`androidx.renderscript:renderscript-toolkit` is not pulled in — that artifact
+exists on neither Google Maven nor Maven Central; SaltPlayer embeds the source.
+Platform RenderScript plus an 8×8 sampling check stays, falling back to Box blur
+(160/7) when ineffective.
+
+**中文**
 
 ### 对齐 SaltPlayer 的启动条件
 
@@ -2475,6 +2554,27 @@ Google Maven / Maven Central 都不存在，SaltPlayer 是内嵌源码。
 
 ## v1.19.19 · build97
 
+### Back to three real ValueAnimators / 换回三个 ValueAnimator
+
+**English**
+
+v1.19.18 replaced the animators with a Choreographer frame loop and the result was
+frozen again on your device. This release restores the original parameters from
+SaltPlayer's bytecode:
+
+- three `ValueAnimator`s: `0→360 / 100 s`, `0→-360 / 70 s`, `0→-360 / 40 s`;
+- all `LinearInterpolator`, `repeatCount = INFINITE`;
+- pause/resume call `pause()` / `resume()` directly; `onDetached` cancels them.
+
+### Blur fix
+
+The background was still sharp in the screenshot, meaning platform RenderScript
+"succeeded but did not blur" on this ROM. `rsBlur` now samples and compares input
+against output; an average difference below 1.5 is judged ineffective and falls
+back to Box blur (160 px / radius 7).
+
+**中文**
+
 ### 换回 3 个真正的 ValueAnimator
 
 v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又静止了。
@@ -2491,6 +2591,31 @@ v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又�
 自动退回 Box blur（160px / radius 7）。
 
 ## v1.19.18 · build96
+
+### Rebuilt from SaltPlayer's real mechanism / 按真实机制重做
+
+**English**
+
+Key facts confirmed from the APK bytecode:
+
+- the mesh is **five static preset vertex arrays** (6×6 vertices / 5×5 grid), one
+  chosen at random per `setArtwork` — it is not deformed per frame;
+- the motion comes from **three linearly rotating, infinitely repeating
+  ValueAnimators**: 0→360° / 100 s, 0→−360° / 70 s, 0→−360° / 40 s;
+- three independent bitmaps, each scaled and rotated by its own Matrix;
+- RenderScript Toolkit for blur; AlphaAnimation for the cover crossfade.
+
+Implemented accordingly:
+
+- the five real vertex arrays decoded from the APK, one selected by cover hash;
+- three angle accumulators advancing independently at 100/70/40 s;
+- three independent bitmaps (96/128/64, different saturations), one per layer;
+- RenderScript `ScriptIntrinsicBlur`, falling back to Box blur;
+- power-saving mode at 30 fps rendering only the bottom layer.
+
+Per-frame mesh fluctuation and sine swaying are gone.
+
+**中文**
 
 ### 按 SaltPlayer 的真实机制重做
 
@@ -2515,6 +2640,30 @@ v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又�
 
 ## v1.19.17 · build95
 
+### Fix: custom View did not animate, and the background was too "solid" / 修不动与太实
+
+**English**
+
+Two problems:
+
+- `ValueAnimator` did not keep producing frames on this device, so the image was
+  static;
+- the final 240 px texture still showed obvious bright columns, whereas SaltPlayer
+  is blurrier.
+
+Now:
+
+- phase advances via `Choreographer`: as long as the View is attached and not
+  paused, it calls `invalidate()` every frame, independent of ValueAnimator
+  pause/resume state;
+- final texture 240 px → **96 px**, blur radius 3 → **5**, saturation 1.65 → 1.45,
+  keeping only large colour blocks;
+- layer scales are 1.20 / 1.50 / 1.80 with speeds 1.0 / −0.83 / 0.67 instead of one
+  shared speed;
+- the grid stays 12×12 with `(x+y)` delay.
+
+**中文**
+
 ### 修复：自定义 View 不动，且背景太“实”
 
 两个问题：
@@ -2534,6 +2683,26 @@ v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又�
 
 ## v1.19.16 · build94
 
+### Switched entirely to a SaltPlayer-style custom View / 完全改为自定义 View
+
+**English**
+
+AGSL is gone. New `FlowingLightView`, structured after SaltPlayer's
+`androidx.media3.c10`:
+
+- `drawBitmapMesh` inside `onDraw` deforms a 12×12 grid;
+- each vertex is delayed by `(x+y)`, producing a travelling wave rather than the
+  whole block shaking in sync;
+- three independent bitmaps, each with its own Matrix for scale / rotate /
+  translate;
+- `ValueAnimator` drives the phase, with pause/resume control;
+- bottom/top gradient darkening, keeping the complementary colour.
+
+`fluid_warp.agsl` and the whole AGSL/Compose animation path were deleted. API 26+
+uses the custom View uniformly.
+
+**中文**
+
 ### 完全改为 SaltPlayer 式自定义 View
 
 不再使用 AGSL。新增 `FlowingLightView`，结构对照 SaltPlayer 的
@@ -2549,6 +2718,31 @@ v1.19.18 用 Choreographer 帧循环替代动画器，结果在你机器上又�
 API 26+ 统一走自定义 View。
 
 ## v1.19.15 · build93
+
+### Flowing light rebuilt after SaltPlayer's structure / 按结构重做流光
+
+**English**
+
+Unpacking the SaltPlayer 12.9.0 APK confirmed it is not a whole-image translation
+but:
+
+- a blurred cover as the content layer;
+- a noise texture overlaid with `softLight`;
+- grid vertices displaced over time (`meshVertices` / `meshDelayCounter`);
+- optionally a cover-derived accent colour.
+
+Implemented with the same structure:
+
+- **grid vertex animation**: UV split into 10×10 / 6×6 grids, each vertex with its
+  own phase, bilinearly interpolated and summed — not a whole-image pan, not a
+  single sine wave;
+- **noise soft-light**: a 64 px greyscale noise layer adds grain and depth and
+  removes the "plastic gradient" look;
+- **accent colour**: a cover-derived colour mixed in at a low ratio;
+- time still accumulates monotonically with non-integer frequency ratios, so it
+  never repeats after 20 s.
+
+**中文**
 
 ### 按 SaltPlayer 的结构重做流光
 
@@ -2569,6 +2763,29 @@ API 26+ 统一走自定义 View。
 
 ## v1.19.14 · build92
 
+### Removed the 20-second loop, killing both repetition and the 20-second jump / 去掉 20 秒循环
+
+**English**
+
+You were right: a 20-second cycle repeats, and the implementation had a harder
+problem too — the shader's time coefficients are `0.9 / 0.55 / 0.8 …`, not integer
+multiples of 2π. When `phase -= 2π` wrapped, the waveform did not return to its
+original phase, so it jumped every 20 seconds.
+
+Now:
+
+- time **accumulates seconds monotonically**, with no short-cycle wrapping;
+- deformation frequencies are 0.37 / 0.23 / 0.31 / 0.19 / 0.47 / 0.29, deliberately
+  free of simple integer ratios;
+- each song seeds its phase from the cover hash, so the same waveforms do not
+  repeat identically per song;
+- pausing freezes the seconds, resuming continues accumulating.
+
+The loop is imperceptible within tens of seconds, and even over long sessions
+there is no fixed-period "formula" feel.
+
+**中文**
+
 ### 去掉 20 秒循环，消除重复感与 20 秒一次的跳变
 
 你问得对：20 秒一圈会重复，而且当前实现还有更硬的问题——
@@ -2586,6 +2803,29 @@ shader 的时间系数是 `0.9 / 0.55 / 0.8 …`，不是 2π 的整数倍。
 
 ## v1.19.13 · build91
 
+### Reworked: from "whole-image sway" to "deformation inside the frame" / 改为画面内部形变
+
+**English**
+
+You described the previous release as "the album art enlarged, blurred, then
+swaying around" — accurate. Translating or scaling the whole image always looks
+like a photo being shaken, never like flowing light, no matter the parameters.
+
+This release uses AGSL on Android 13+ to deform UVs **per frame** over the cover
+texture:
+
+- two sine waves at different frequencies and directions distort the sampling
+  coordinates simultaneously;
+- main deformation 7 %, secondary 5 % (texture scale) — combined, colour blocks
+  stretch, misalign and convect on their own;
+- almost no translation, only deformation;
+- on older versions or when AGSL fails to compile, it falls back to the gentler
+  whole-image drift of the v1.19.12 converged version.
+
+The timeline is still a 20-second loop; pausing freezes it and resuming continues.
+
+**中文**
+
 ### 重做：从「整图摆动」改为「画面内部形变」
 
 你把上一版描述成「专辑图放大、模糊，然后上下左右摆动」——这是准确的。
@@ -2602,6 +2842,27 @@ shader 的时间系数是 `0.9 / 0.55 / 0.8 …`，不是 2π 的整数倍。
 
 ## v1.19.12 · build90
 
+### Motion curve reworked: random Ken Burns replaced by a continuous circular orbit / 改为连续圆轨道
+
+**English**
+
+The problem with "random target plus timed transition": the new target can be
+opposite to the current direction, so it looks like circling in place; then the
+next target pulls away and it looks like a sudden reset.
+
+Now a single 20-second phase axis drives everything, each position a periodic
+function of it:
+
+- horizontal: `0.18·sin(p) + 0.04·sin(3p)`, up to ±22 % of screen width;
+- vertical: `0.12·cos(p) + 0.03·cos(2p)`, up to ±15 % of screen height;
+- scale: `1.72 + 0.20·sin(2p) + 0.05·cos(3p)`, range 1.47–1.97.
+
+At the end of a cycle the phase subtracts 2π rather than resetting to zero, so
+sin/cos are strictly continuous — no sudden reset. Pausing freezes the phase and
+resuming continues from where it was.
+
+**中文**
+
 ### 重做运动曲线：随机 Ken Burns 改为连续圆轨道
 
 「随机目标 + 定时过渡」的问题是：新目标可能和当前方向相反，
@@ -2617,6 +2878,22 @@ shader 的时间系数是 `0.9 / 0.55 / 0.8 …`，不是 2π 的整数倍。
 暂停冻结相位，恢复从当前位置继续。
 
 ## v1.19.11 · build89
+
+### Adjusted: faster and larger-amplitude flowing / 流光更快幅度更大
+
+**English**
+
+The flow is there but feels slow and subtle:
+
+- scale 1.28–1.50 → **1.42–1.90**;
+- translation ±10 %/±8 % → **±16 %/±13 %**;
+- transition 3.6 s → **2.2 s**, dwell between targets 600 ms → **200 ms**.
+
+The 1.42 scale floor keeps a 16 % translation from exposing image edges. If it is
+still too slow, the next step is a "flow intensity" setting rather than more
+hard-coded numbers.
+
+**中文**
 
 ### 调整：流光更快、幅度更大
 
