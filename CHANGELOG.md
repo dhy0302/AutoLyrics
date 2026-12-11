@@ -5905,6 +5905,35 @@ standing against the status bar.
 
 ## v1.13.6 · build48
 
+### New: update check on the About page / 关于页可检测更新
+
+**English**
+
+A "Check for updates" action at the right end of the "App version" row queries the
+latest official release and compares it with this build, reporting in a dialog:
+
+| Case | Message |
+| --- | --- |
+| This build is the latest | You are on the latest version. |
+| A newer official version exists | A new version is available. Please download it. (with a "Download" button) |
+| This build is ahead | Your build is ahead of the official release. |
+| Check failed | Check failed; check your network and retry. |
+
+When a newer version exists the dialog includes its version number (e.g.
+`1.14.0(49)`) so you can judge whether to upgrade. While checking, the entry shows
+"Checking…" and is disabled, preventing repeated taps from hammering the API.
+
+### The repository URL is no longer hard-coded / 仓库地址移入 strings.xml
+
+**English**
+
+It used to be a constant at the top of `AboutPage.kt`; it now lives in
+`res/values/strings.xml` as `repo_url`. The GitHub row, the licence page and the
+update check share one definition, so moving the repository means editing one XML
+value.
+
+**中文**
+
 ### 新增
 
 - **关于页可检测更新**
@@ -5929,6 +5958,44 @@ standing against the status bar.
   检测更新三处共用同一份定义，将来换仓库只改 XML 一处。
 
 ## v1.13.5 · build47
+
+### Fix: "Cancel" in the colour wheel now really cancels / 调色板取消真的会取消
+
+**English**
+
+Tapping "Cancel" in settings previously did nothing at all — it was wired to an empty
+function, while the colour is only written back on "OK", so after dragging the wheel
+around there was no way to back out except dragging everything back or leaving the
+page and losing the change.
+
+Current behaviour:
+
+| State | Tapping "Cancel" |
+| --- | --- |
+| untouched (no RGB typed, wheel not dragged) | nothing happens |
+| touched | colour and RGB values return to how they were when the panel opened |
+| just reverted | nothing happens (does not keep stepping back) |
+
+"Cancel" on the desktop overlay still doubles as collapsing the panel — there the
+panel is popped up and needs a way to close; the revert behaviour applies to it too.
+
+### Fix: a chosen colour is no longer lost by "closing too fast" / 选好的颜色不再丢失
+
+**English**
+
+Writing settings to disk has a 300 ms debounce (so dragging a calibration slider does
+not write constantly), but picking a colour — a change you might make once a year —
+went through the same path, leaving a real loss window: if the process was reclaimed
+within 300 ms of picking, reopening the app reverted it.
+
+A "write immediately" variant was added, used by all five colour-changing sites (the
+two wheels' OK buttons, the two preset swatch rows, and the overlay wheel). A colour
+is worth one extra disk write; it must not be lost.
+
+Colours were already persisted (`textColor` / `inAppTextColor` keys), so closing and
+reopening the app keeps the last value; this closes the 300 ms window as well.
+
+**中文**
 
 ### 修复
 
@@ -6040,6 +6107,32 @@ controlled independently by the checkerboard slider.
   现在外部值变化时面板整体重置，三处显示始终一致。
 
 ## v1.12.9 · build45
+
+### Fix: title and "Refetch" alignment no longer depends on the source line / 歌名与重取的对齐
+
+**English**
+
+The previous release centre-aligned the song info row, which had a side effect: the
+right-hand column (refetch + minimal toggle) is taller than the left text column, so
+when the "lyric source" line is not shown (exactly when no lyrics have been fetched
+yet) the left column gets shorter, is vertically centred, and the title drops about
+6 dp out of line with "Refetch" — precisely when you most need to tap Refetch.
+
+The whole row is now top-aligned: the first line on the left (the title) always sits
+against the row's top, so its alignment with "Refetch" in the top-right no longer
+depends on how many lines the left column has.
+
+### Notes
+
+**English**
+
+- the previous release's note saying "Refetch moved down" was inaccurate and has been
+  corrected: "Refetch" was always at the right end of the top bar, and after the bar
+  was removed the row below it moved up, so its screen position barely changed (about
+  43 dp → 40 dp). What actually moved was the song info block — the whole block rose,
+  with the title going from about 99 dp to about 39 dp.
+
+**中文**
 
 ### 修复
 
