@@ -3661,6 +3661,165 @@ JetBrains 版，还把它说成了界面基础。已改为如实描述，
 
 ## v1.18.9 · build66
 
+### Fixes / 修复
+
+**English**
+
+**Desktop lyrics never reappear after being interrupted by a blocked music
+source — even changing tracks does not help**
+
+User report:
+
+> While music is playing, if another **blocked** music source interrupts it, then
+> when playback resumes the desktop lyrics do not appear, and changing to the next
+> track does not bring them back either. But if the interruption comes from an
+> **unblocked** source, the lyrics do appear after resuming.
+
+The root cause: the coroutine in `OverlayController` that decides whether the
+overlay should be visible **was running on the main thread** — the last background
+pipeline still on `AppScope.main` (v1.18.5 moved playback polling, fetching and
+indexing to IO, but missed this one).
+
+The difference between the two interruption paths is exactly what decides whether
+the bug fires:
+
+| Interrupting source | what `best()` picks | `isPlaying` | Window |
+| --- | --- | --- | --- |
+| Not blocked | switches to the new source (playing) | stays true | never hidden |
+| Blocked | filtered out, stays on the original session (paused) | **flips false** | **gets hidden** |
+
+The chain breaks like this:
+
+```
+blocked source interrupts → isPlaying flips false → autoHideOnPause fires → window hide()
+  → the process has no visible window
+  → Android restricts when main-thread messages get processed
+  → after resuming, isPlaying is true again (on the IO thread),
+    but the coroutine responsible for calling show() is itself waiting to be scheduled
+  → the window can never be attached again
+```
+
+**The blocking feature itself is fine** — it is the trigger of this path, not the
+cause.
+
+The symptom "changing to the next track does not help" is itself decisive
+evidence: the data side (fetching, indexing, progress) is all running fine on IO;
+what is missing is one `show()` call. Changing tracks only touches data, never the
+window, so it cannot help — meaning the problem is in the **window layer**, not the
+data layer.
+
+Fix: the decision coroutine moved to `AppScope.io`, decoupling the decision from
+IO; window `addView`/`removeView`/`updateViewLayout` run through
+`withContext(Dispatchers.Main)` (WindowManager must be touched on the main thread;
+that existing constraint is unchanged).
+
+"Auto-hide when paused" **behaves exactly as before** — it is intentional design
+from v1.6.1; this release only fixes the real bug of "it does not come back after
+resuming".
+
+**The overlay's "word-by-word" button colour was inconsistent and unreadable on
+dark lyrics**
+
+User report: "in the desktop lyrics overlay the 'word-by-word' colour differs from
+the others, which makes it hard to see in some cases."
+
+Two causes:
+
+1. the on-state of "word-by-word" was hard-coded to ivory `Color(0xFFE8E4DC)`,
+   while every other button in the same toolbar uses the user-chosen `textColor`.
+   After the user set the lyric colour to orange, "word-by-word" became ivory on
+   orange and was nearly invisible on a dark background. It now follows
+   `textColor`, with **state expressed by font weight instead** (Bold when on,
+   Normal when off) — weight is independent of colour and distinguishable with any
+   lyric colour.
+2. The colour wheel's "Cancel", "OK" and readout were using
+   `MaterialTheme.colorScheme.onSurface` / `primary`, but the overlay wraps itself
+   in `darkColorScheme(primary = ivory)`, so the wheel showed ivory rather than the
+   user's orange. Added a `textMainOverride` parameter, with call sites passing the
+   current lyric colour.
+
+### Build fix / 构建修复
+
+**English**
+
+The first commit wrote
+`Dispatchers.Main.immediate.isDispatchNeeded(false)` inside `applyOnMain()`, and
+CI failed to compile:
+
+```
+Argument type mismatch: actual type is 'kotlin.Boolean',
+but 'kotlin.coroutines.CoroutineContext' was expected.
+```
+
+`isDispatchNeeded` takes a `CoroutineContext`, not a `Boolean`.
+
+Simplified to plain `withContext(Dispatchers.Main.immediate)` —
+`Main.immediate` already carries the "do not dispatch if already on the main
+thread" optimisation, so the manual check was redundant; one less line is one less
+place to get a signature wrong.
+
+### Fix: the "transparent" and "lock" buttons disappeared in transparent mode / 透明模式下按钮消失
+
+**English**
+
+When v1.18.7 moved these two switches from the notification into the overlay, they
+were placed on the **title row**, which is wrapped in `if (!transparent)`. Hence:
+
+```
+enable overlay → title row shows → tap "transparent" → the whole title row stops rendering
+  → both switches vanish → impossible to tap back
+```
+
+User report: "after turning on desktop lyrics and tapping transparent, the lock
+button is invisible and untappable".
+
+**Fix: both switches moved to the toolbar.** The toolbar is unaffected by
+`transparent` (it merely loses its background), so the switches exist in both
+states and are always reachable.
+
+> Lesson: putting a switch inside a container that may not render at all is a death
+> sentence for that switch. Switch controls belong on a layer that **always**
+> renders.
+
+### Change: only the lyrics remain when locked / 锁定时只剩歌词
+
+**English**
+
+As requested, locking hides everything except the lyrics:
+
+| Element | When locked |
+| --- | --- |
+| Title row (song name, close X) | hidden |
+| Toolbar (size, word-by-word, colour, transparent, lock) | hidden |
+| Source label (line · NetEase Music) | hidden |
+| Top/bottom padding | zeroed (otherwise the lyrics look pushed down) |
+| Top-right unlock chip | **removed** |
+
+The only remaining way to unlock is Settings → Display → Lock position, and that
+page's subtitle now says "unlock by returning to this page".
+
+⚠️ v1.18.7 had added an "unlock chip" (a two-character button in the top-right
+corner); this release **removes it** — it was exactly the kind of "extra thing"
+the user did not want. Locking means "I want to focus on the lyrics", and a box in
+the corner does not belong there.
+
+### The overlay's current structure / 现在的悬浮窗结构
+
+**English**
+
+Bottom toolbar when unlocked (both transparent and opaque):
+
+```
+A-  18sp  A+    word    colour    transparent    lock
+```
+
+Title row (opaque only): `≡ song name` + `✕`
+
+When locked: **lyrics only**.
+
+
+**中文**
+
 ### 修复
 
 **被已设置屏蔽的音乐源打断后，桌面歌词再也不出现（切歌也没用）**
@@ -3799,6 +3958,98 @@ A-  18sp  A+    逐字    颜色    透明    锁定
 ---
 
 ## v1.18.7 · build64
+
+### Removed: notification-bar lyrics and its switch / 删掉通知栏歌词
+
+**English**
+
+The notification no longer shows lyrics — only the current track
+(title "song - artist", subtitle album name) plus one "enable/disable desktop
+lyrics" button.
+
+Also removed:
+
+- the "notification-bar lyrics" switch in settings;
+- the `Settings.notificationEnabled` field and its `notify` persisted key;
+- the channel name changed from "Lyrics" to "Playing info", description updated;
+- the subtitle's old "notification-bar lyrics off" → album name.
+
+**The notification itself stays**, for two reasons:
+
+1. it is the **foreground identity** of `LyricsForegroundService`. Removing it
+   would strip the service of its foreground notification, letting the system
+   reclaim the process — which would also stop lyric fetching for the desktop
+   overlay, a much bigger loss;
+2. it is the entry point for turning the overlay on and off.
+
+### Change: three notification buttons reduced to one / 三个按钮只剩一个
+
+**English**
+
+"Transparent lyric background" and "lock/unlock desktop lyrics" moved into the
+overlay's own title row, **sharing the same `SettingsStore` data** as the settings
+page, so the two sides can never disagree and there are never two conflicting
+switches.
+
+Copy shortened as requested:
+
+| Switch | Old notification copy | New overlay copy |
+| --- | --- | --- |
+| Transparent background | Transparent / Opaque lyric background | Clear / Solid |
+| Lock | Lock / Unlock desktop lyrics | Lock / Locked |
+
+The copy is still **state-describing** ("what happens if I tap"), so the user does
+not have to work out the current state first.
+
+**Added an "unlock chip"**
+
+**English**
+
+Locking uses `FLAG_NOT_TOUCHABLE`, which applies to the **whole window** — Android
+cannot make one region tappable while the rest passes through. The unlock entry
+used to live in the notification; now that only one button remains there, a
+separate small window was created: top-right, `WRAP_CONTENT`, a two-character
+"Unlock" button, sharing the same `OverlayLifecycleOwner` and existing only while
+locked.
+
+**Enabling the overlay from the notification resets lock and transparency**
+
+**English**
+
+Every enable starts clean: draggable, opaque background. Transparency especially
+must reset — in transparent mode there is no background panel, so a lingering
+transparent state would make the user think "enable" did nothing.
+
+### Side optimisation / 顺带优化
+
+**English**
+
+The notification's collect now subscribes only to `state.map { it.track }`, not to
+the lyrics.
+
+Reason: `State` carries `lyric / attempts / message`, and a lyric line changes
+every few hundred milliseconds, so the whole `State` differs and `combine` emits —
+running the same deduplication check **a dozen times a second**. Subscribing only
+to `track` reduces wake sources to "track changed" and "overlay switch changed",
+i.e. close to zero.
+
+The number of notifications is unchanged (there was always one), but per-song
+notify calls drop from dozens to one or two.
+
+### Fix (self-check tooling) / 修复（自查工具）
+
+**English**
+
+`check_kotlin.py` gained `check_collect_destructuring`, catching errors like
+"`combine` produces 2 values but the downstream `collect` destructures 3".
+
+I hit this while writing this release — the code read
+`combine(A, B) { a, b -> Pair(a, b) }.collect { (state, playing, settings) -> }`,
+which cannot compile. The existing `check_map_destructuring` only covered
+`map`/`let`, not `collect`, and did not compare arity, so it slipped through.
+
+
+**中文**
 
 ### 移除
 
