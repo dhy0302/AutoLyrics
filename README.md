@@ -28,7 +28,7 @@
 | --- | --- |
 | 系统要求 | Android 8.0（API 26）+ |
 | 架构 | 通用单包，无 native 库，全平台可装 |
-| 体积 | release 约 2.8 MB / debug 约 13.9 MB |
+| 体积 | release 约 2.2 MB / debug 约 18.1 MB |
 
 首次安装需允许「安装未知来源应用」。仓库采用 GitHub Actions 自动构建：推送代码即自动编译并发布，无需本地打包。
 
