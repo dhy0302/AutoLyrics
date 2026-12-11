@@ -5407,6 +5407,86 @@ misjudge the optimisation.
 
 ## v1.14.0 · build52
 
+### Optimisation: project-wide performance, battery, memory and frame-rate audit / 全项目性能审查
+
+**English**
+
+This release implements a batch of findings from a full audit of the project. The
+report is in `docs/performance-audit-2026-10-04.md` (42 files, 12 883 lines,
+complete coverage).
+
+- **APK size 10.50 MB → 2.72 MB (−74%)**
+
+  R8 obfuscation (`isMinifyEnabled`) and resource shrinking (`isShrinkResources`)
+  enabled for the first time. Three places in `LyricRepository` that relied on
+  `RawFormat.name` were changed to literal constants — enum names are unstable under
+  obfuscation, and using `.name` as the on-disk cache format marker makes the cache
+  unreadable after obfuscation.
+
+- **Song-info cache hit rate went from ≈0 to actually hitting**
+
+  `MediaSessionWatcher`'s metadata cache used `cached.raw === metadata` for hits, but
+  AOSP's `MediaSessionCompat.getMetadata()` deserialises a **new instance** on every
+  cross-process Binder call, so reference equality never held and the cache was
+  useless. It now computes a content fingerprint over title/artist/album/duration/
+  artwork URI (separator `\u0000`, since a space would be genuinely ambiguous), and
+  a hit also skips the cross-process `getBitmap()` call.
+
+- **The GPU really stops when animation is disabled**
+
+  Setting the animation scale to 0 only removed the Canvas draw multiplier; the AGSL
+  shader still ran the full fbm noise every frame. Added a `uAnimating` uniform; at 0
+  it takes the frozen branch (keeping brightness convergence, vignette and the top/
+  bottom fade, so the appearance is unchanged).
+
+- **Polling slows down when nothing is playing**
+
+  `PlaybackMonitor`'s ticker woke every `pollMs` (~200 ms) whether or not music was
+  playing, even in the background. It now backs off to 1000 ms when idle.
+
+- **High-frequency progress subscription pushed down**
+
+  `positionMs` / `durationMs` were collected at the top of `HomeScreen`, recomposing
+  the whole screen every 200 ms. They are now subscribed inside `PlayerBar`, so only
+  the progress bar redraws.
+
+- **Memory pressure callbacks**
+
+  Added `onTrimMemory` / `onLowMemory`: moderate pressure clears the metadata cache,
+  critical pressure also clears the lyric memory LRU.
+
+- **Disk cache gains a cap**
+
+  It previously only grew. At startup it now prunes by mtime, keeping at most 500
+  files / 20 MB.
+
+- **Overlay composition released**
+
+  `OverlayWindow.hide()` now calls `disposeComposition()`, so repeated show/hide no
+  longer accumulates compositions.
+
+- **Two existing defects fixed**
+
+  · the lyric `LazyColumn` keyed on index, so item state shifted when lines were
+  inserted or removed; now keyed on `line.hashCode()`;
+  · lyrics-page visibility in `MainActivity` only checked `overlay == null` and
+  ignored the Activity lifecycle, so it still considered the page visible when
+  backgrounded; now uses the correctly composed `lyricsPageForeground`;
+  · `PlaybackMonitor.applySession`'s `sameTrack` was computed after the track was
+  assigned and was therefore always true, so cover debouncing never took effect.
+
+### Known limitations
+
+**English**
+
+Release builds are obfuscated from this version on, so **please do one real-device
+regression pass on first install**: track change, overlay show/hide, notification
+lyrics, settings navigation, About-page update check. If it crashes, report the
+specific screen (that helps locate a missing keep rule) — do not disable
+obfuscation, since the size benefit far outweighs the problem.
+
+**中文**
+
 ### 优化
 
 本版是一次针对全项目的性能 / 耗电 / 内存 / 帧率审查后的落地批次。
@@ -5475,6 +5555,55 @@ misjudge the optimisation.
 
 ## v1.13.9 · build51
 
+### Optimisation: all three lyric sources searched concurrently / 三个源并发检索
+
+**English**
+
+The three sources were searched one after another although they do not depend on each
+other. The worst case (traditional-Chinese title plus NetEase's first domain being
+unreachable) added up six waits — "traditional and simplified × three sources"; made
+concurrent it becomes the longest single wait. Measured: normal fetch time drops from
+2–4 s to under 1 s.
+
+- **traditional/simplified variants also concurrent**: for titles containing
+  traditional characters (most Chinese titles), two searches used to run serially —
+  the original and the simplified copy. They now go out together. Titles that are
+  already simplified or pure ASCII have a single variant and pay no concurrency cost.
+
+- **Kugou FileHash lookups concurrent**: after finding candidates, the first three
+  each need a FileHash query to obtain a lyric id. Those three hops are independent,
+  so serial execution wasted triple the time.
+
+- **Kugou FileHash mapping cached in memory**: FileHash is an audio fingerprint, unique
+  forever — the same song always yields the same lyric id and accesskey. Previously
+  those three network hops were redone on every track change. A cache hit now issues
+  no request at all, **saving three hops when replaying the same song**. Capacity 512
+  songs (LRU, about 150 bytes each). Only successful results are cached: failures are
+  usually network jitter, and caching them would turn a transient fault into "this
+  song has no lyrics".
+
+### Change: negative caching now requires all sources to fail / 负缓存判定改为全部失败
+
+**English**
+
+While serial, "any source failed" happened to be correct — as soon as one source
+returned a result it returned immediately and the flag was never used.
+
+Concurrency forces the change: suppose Kugou and Lrclib correctly return "nothing"
+while NetEase times out. The old rule marked the whole result as failed and therefore
+**did not write a negative cache**, so a song would re-query all three sources on
+every track change even though the network was largely fine — wasted data.
+
+With "all failed", that case caches normally, while **the all-three-down case behaves
+exactly as before** (still no negative cache, retried next time), so "could not fetch"
+is never turned into "no lyrics".
+
+Matching results are **completely unchanged** — concurrency only changes how long we
+wait, not the comparison order: the candidate pool still follows the user's source
+order and the eight-tier ladder is untouched.
+
+**中文**
+
 ### 优化
 
 - **取词速度：三个歌词源并发检索**
@@ -5523,6 +5652,48 @@ misjudge the optimisation.
   候选池仍按用户设定的源顺序排列，八轮递降的判定逻辑一字未动。
 
 ## v1.13.8 · build50
+
+### Change: lyric matching now uses an eight-tier descending threshold ladder / 八轮递降阈值
+
+**English**
+
+Fetching no longer uses a single 0.55 threshold; it relaxes through eight tiers from
+high to low:
+
+1.00 → 0.97 → 0.95 → 0.90 → 0.85 → 0.80 → 0.75 → 0.70
+
+Each round rescans from the first source and returns on any hit; only after all eight
+come up empty does it report "no matching lyrics".
+
+- **priority flipped from "source order" to "score"**: previously source priority was
+  absolute — Kugou's 0.60 result was used directly while NetEase's 0.99 was never
+  looked at. Now the globally highest score wins, with earlier sources breaking ties.
+
+- **candidates are fetched once**: the first round records all three sources' search
+  results and scores, and the remaining seven rounds only compare against that cache
+  with no further network requests. One Kugou search involves three hops (song library
+  → hash lookup → krcs metadata), so eight rounds of searching would be 24 hops; it is
+  now always one search.
+
+### Notes
+
+**English**
+
+- scoring weights are **unchanged** (title 0.55 / artist 0.25 / duration 0.20); only
+  the matching structure changed;
+- the 1.00 and 0.97 tiers rarely hit in practice: a 5-second duration difference drops
+  it to 0.85, and a perfect score requires title, artist and duration all correct.
+  Keeping them is still right — if the weights are ever tuned so that a perfect score
+  becomes reachable, the structure needs no change; and since candidates are fetched
+  once, a fruitless round costs only a few memory comparisons and no network request;
+- the number and order of lyric sources are untouched — still Kugou → NetEase → Lrclib
+  (overseas fallback), and user-defined ordering still applies;
+- each candidate is fetched at most once: after a round judges it "placeholder
+  lyrics only", later rounds skip it;
+- the debug page copy was updated, and the threshold numbers are now read from code so
+  they cannot drift from the logic.
+
+**中文**
 
 ### 改变
 
