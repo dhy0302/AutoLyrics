@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.43-build121`。
+每个版本一个独立 Release，tag 形如 `v1.19.44-build122`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.43-build121-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.43-build121-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.44-build122-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.44-build122-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 121 / versionName 1.19.43
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 122 / versionName 1.19.44
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3622,3 +3622,31 @@ v1.19.38 的重试只认 `albumArt == null`，但播放器切歌时先发的**�
 设置目录显示方式摘要（去「通知栏」）、流动背景副标题（去着色器说法）、
 暂停冻结副标题（对齐 2 秒行为）、显示方式页提示（通知不含歌词）、
 歌词页主题副标题（Salt 同款半透明字色）。
+
+
+## v1.19.44 build122：QQ 外语歌译文被静默丢弃 + 调色盘滑条小三角
+
+### ① QQ 译文丢失（实测定论）
+
+用 `scripts/qq_qrc_probe.py` 联网实测（本机无 JDK，探针走 Python）：
+
+- 中文歌（晴天）：接口**不返回 trans 字段** —— 源头没有译文，非 bug；
+- 外语歌（Lemon 米津玄師）：trans 存在、解密成功，但内容是**现成
+  LRC**（`[00:01.54]如果只是一场梦`），不是 QRC。旧代码解密后一律
+  塞进 `qrcToLrc`（只认 `[数字,数字]` 行），0 行匹配 → null → 丢弃。
+
+修法（`QQSource.kt`）：`normalizeTranslation` 按形态分流 —— 含
+`LyricContent` 走老 QRC 路径（防御），否则按 LRC 直用，滤掉
+`//` 占位行（`PLACEHOLDER_LINE`，避免首句在 ±300ms 容差内配上「/」）；
+明文回退通道顺带补上一直没取的 base64 译文。
+
+### ② 调色盘滑条小三角（用户截图反馈）
+
+明度/透明度条小三角开场顶在最左（黑对黑不可见）。修法双管齐下：
+
+- 顶在最左端（v==0 / alpha==0）时默认到右端（v=1 / alpha=1），
+  首次组合与 `LaunchedEffect(initial)` 重置两处同步归一化；
+- 三角改白底 + 黑描边（Stroke 1.5f），明暗两端都可见。
+
+副作用说明：以纯黑/全透明开场时面板初始色变为白/不透明 —— 仅
+点「确定」才落盘。

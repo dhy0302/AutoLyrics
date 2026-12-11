@@ -72,8 +72,9 @@ import kotlin.math.sin
  *  - 顶栏：取消 / 确定（拖动过程中不落盘，点「确定」才应用，「取消」还原并收起）
  *  - 预览：色块 + **RGB 读数** + 三个手动输入框（v1.12.10）
  *  - HSV 圆盘：角度 = 色相，半径 = 饱和度（圆心白 → 边缘纯色）
- *  - 明度条：黑 → 当前色相纯色，三角指示
- *  - 透明度条：棋盘格 → 当前色，三角指示（输出带 alpha 的 ARGB）
+ *  - 明度条：黑 → 当前色相纯色，三角指示（v1.19.44：顶在左端时默认到右端）
+ *  - 透明度条：棋盘格 → 当前色，三角指示（输出带 alpha 的 ARGB；同款默认）
+ *  - v1.19.44：三角为白底黑描边 —— 纯黑三角在条的黑色端上隐形（用户实测反馈）
  *
  * 不依赖 Compose 的 [Color.toHsv]（部分 BOM 未提供），ARGB↔HSV 自行换算。
  *
@@ -114,8 +115,20 @@ fun ColorWheel(
     textMainOverride: Color? = null,
 ) {
     // [h∈0..360, s∈0..1, v∈0..1]
-    var hsv by remember { mutableStateOf(argbToHsv(initial)) }
-    var alpha by remember { mutableStateOf(((initial ushr 24) and 0xFF) / 255f) }
+    //
+    // v1.19.44：明度/透明度滑条**顶在左端**时默认到右端。
+    // 用户实测反馈（附截图）：面板常以黑色开场 —— 这时明度条小三角停在
+    // 最左（黑→黑，完全看不见），透明度条同理。顶在最左的滑条对用户
+    // 没有任何信息量，反而像个坏掉的控件；统一默认到右端（明度最亮 /
+    // 完全不透明），一眼能看见、也符合“打开面板就想调色”的预期。
+    // 注意这会改动面板的初始颜色（黑 → 白 / 全透明 → 不透明）：
+    // 只有用户点「确定」才落盘，点「取消」不产生任何写入。
+    var hsv by remember {
+        mutableStateOf(argbToHsv(initial).also { if (it[2] == 0f) it[2] = 1f })
+    }
+    var alpha by remember {
+        mutableStateOf((((initial ushr 24) and 0xFF) / 255f).let { if (it == 0f) 1f else it })
+    }
     val sizePx = with(LocalDensity.current) { size.toPx() }
 
     fun currentArgb(): Int = hsvToArgb(hsv[0], hsv[1], hsv[2], alpha)
@@ -251,8 +264,9 @@ fun ColorWheel(
      * 不会和用户手输打架：手输只改内部 hsv、不改 initial，effect 不会重新触发。
      */
     LaunchedEffect(initial) {
-        hsv = argbToHsv(initial)
-        alpha = ((initial ushr 24) and 0xFF) / 255f
+        // 与首次组合同款归一化：顶在左端的滑条默认到右端（v1.19.44）
+        hsv = argbToHsv(initial).also { if (it[2] == 0f) it[2] = 1f }
+        alpha = (((initial ushr 24) and 0xFF) / 255f).let { if (it == 0f) 1f else it }
         syncRgbText()
         // 每次重置都把基线挪到当前位置：
         // 首次组合时是"打开时的颜色"，外部改了颜色时是"改完之后的颜色"。
@@ -416,7 +430,14 @@ fun ColorWheel(
                 ),
                 cornerRadius = CornerRadius(6f, 6f),
             )
-            drawPath(trianglePath(this.size.width * hsv[2], this.size.width), Color.Black)
+            // v1.19.44：纯黑三角在条的左端（黑色端）上完全隐形。
+            // 改为白底 + 黑描边 —— 亮端是白三角带黑边，暗端黑边衬白芯，两端都可见。
+            drawPath(trianglePath(this.size.width * hsv[2], this.size.width), Color.White)
+            drawPath(
+                trianglePath(this.size.width * hsv[2], this.size.width),
+                Color.Black,
+                style = Stroke(width = 1.5f),
+            )
         }
 
         // 透明度条：棋盘格 → 当前色（带 alpha）
@@ -458,7 +479,13 @@ fun ColorWheel(
                     1f to currentColor(),
                 ),
             )
-            drawPath(trianglePath(this.size.width * alpha, this.size.width), Color.Black)
+            // v1.19.44：同明度条 —— 白底黑描边，透明端/深色端都可见
+            drawPath(trianglePath(this.size.width * alpha, this.size.width), Color.White)
+            drawPath(
+                trianglePath(this.size.width * alpha, this.size.width),
+                Color.Black,
+                style = Stroke(width = 1.5f),
+            )
         }
     }
 }

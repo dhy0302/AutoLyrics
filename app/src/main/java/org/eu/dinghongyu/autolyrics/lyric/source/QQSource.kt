@@ -128,9 +128,14 @@ object QQSource : LyricSource {
         val xml = QqQrcCodec.decryptHex(hex) ?: return null
         if (!xml.contains("LyricContent")) return null
 
+        // v1.19.44：trans 解密后是**现成的 LRC**（`[mm:ss.xx]译文`），不是 QRC！
+        // 之前一律塞进 qrcToLrc（只认 `[数字,数字]` 行），一行都匹配不上 →
+        // 返回 null → 译文被静默丢弃。实测（scripts/qq_qrc_probe.py）：
+        // Lemon 米津玄師 → trans 解密出 20+ 行中文 LRC，qrcToLrc 得 0 行。
+        // 另注：中文歌接口根本不返回 trans（晴天实测），那是源头没有，不是 bug。
         val translation = data.optString("trans").takeIf { it.isNotBlank() }
             ?.let { QqQrcCodec.decryptHex(it) }
-            ?.let { qrcToLrc(it) }
+            ?.let(::normalizeTranslation)
 
         return FetchOutcome.of(
             RawLyric(
@@ -160,8 +165,39 @@ object QQSource : LyricSource {
         } catch (_: Throwable) {
             return FetchOutcome.failed()
         }
-        return if (lyric.isBlank()) FetchOutcome.none() else FetchOutcome.of(RawLyric(lyric))
+        // v1.19.44：明文通道的译文也是 base64 LRC，之前一直没取 —— 顺手补上
+        val translation = try {
+            val data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
+            data?.optString("trans")?.takeIf { it.isNotBlank() }
+                ?.let { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+                ?.let(::normalizeTranslation)
+        } catch (_: Throwable) {
+            null
+        }
+        return if (lyric.isBlank()) FetchOutcome.none()
+        else FetchOutcome.of(RawLyric(lyric, translation))
     }
+
+    /**
+     * v1.19.44：译文字段按实际形态分流。
+     *
+     * 实测 QQ 的 trans 有两种形态：
+     *  - 逐字请求下解密出来是**现成 LRC**（绝大多数情况，见 [fetchQrc] 注释）；
+     *  - 含 `LyricContent` 的 QRC XML（防御性保留，万一某天变回来）。
+     *
+     * LRC 里开头几秒常有 `//` 占位行（QQ 表示“这里没词”），滤掉，
+     * 否则第一句原文可能在 ±300ms 容差内配上一条「//」当译文。
+     */
+    private fun normalizeTranslation(decoded: String): String? {
+        if (decoded.contains("LyricContent")) return qrcToLrc(decoded)
+        val lines = decoded.replace("\r\n", "\n").lines()
+            .filter { !PLACEHOLDER_LINE.matches(it.trim()) }
+        val body = lines.joinToString("\n").trim()
+        return body.ifBlank { null }
+    }
+
+    /** `[00:00.53]//` 这类占位行：时间戳后只有斜杠没有正文。 */
+    private val PLACEHOLDER_LINE = Regex("""^(?:\[[^\]]*])+/*\s*$""")
 
     private fun buildPayload(candidate: Candidate, crypt: Int, qrc: Int): String {
         val intervalSec = (candidate.durationMs / 1000).coerceAtLeast(0L)
