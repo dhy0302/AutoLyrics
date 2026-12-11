@@ -131,7 +131,6 @@ fun LyricPageSettings() {
     val autoColor = remember(activeTheme) {
         AlbumTextColor.textColorFor(
             background = if (activeTheme.isDarkTheme) 0xFF141210.toInt() else 0xFFF2EFEA.toInt(),
-            preferDark = !activeTheme.isDarkTheme,
         )
     }
     Column {
@@ -182,10 +181,9 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        "默认按背景自动取色：浅色流光用黑字、深色流光用白字，" +
-                            "背景太暗或太亮时自动换另一种，始终保证看得清" +
-                            "（对齐 SaltPlayer：它的字色也是纯黑/纯白加动态透明度）。" +
-                            "在这里改色会固定成你选的颜色。"
+                        "默认按背景自动取色：半透明白色压在封面上，透明度自动调到" +
+                            "看得清为止 —— 于是字色会带上封面的色调，每首歌不同" +
+                            "（对齐 SaltPlayer 的做法）。在这里改色会固定成你选的颜色。"
                     } else {
                         "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，" +
                             "不再随背景自动取色。未唱部分自动降低亮度。"

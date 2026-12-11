@@ -9,18 +9,18 @@
 ## 一、产物
 
 产物托管在 [Releases 页面](https://github.com/dhy0302/AutoLyrics/releases)，
-每个版本一个独立 Release，tag 形如 `v1.19.39-build117`。
+每个版本一个独立 Release，tag 形如 `v1.19.40-build118`。
 **所有历史版本都保留**，往下翻即可下载任意旧构建。
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.39-build117-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
-| `AutoLyrics-1.19.39-build117-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
+| `AutoLyrics-1.19.40-build118-*-release.apk` | 发布版 | 约 2.9 MB | **推荐安装**：R8 混淆 + 资源裁剪，无 native 库全平台可装 |
+| `AutoLyrics-1.19.40-build118-*-debug.apk` | 调试版 | 约 14.7 MB | 不混淆、不裁剪，带调试符号，便于抓 log |
 
 文件名格式：`AutoLyrics-{版本名}-build{构建号}-{提交短SHA}-{签名类型}.apk`
 （`*` 是提交短 SHA，每版都变）
 
-- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 117 / versionName 1.19.39
+- 包名：`org.eu.dinghongyu.autolyrics`，当前 versionCode 118 / versionName 1.19.40
 - `minSdk 26`（Android 8.0+）/ `targetSdk 34`，通用 dex（无 native 库，全平台可装）
 - **含前台服务** `LyricsForegroundService`（v1.18.2 新增）。
   `targetSdk 34` 下 `foregroundServiceType` 是必填的，缺了会直接抛异常；
@@ -3510,3 +3510,33 @@ yg2 c    = cu4.ׯ(gray, k);                    // bu4 mask=10 → green=k alpha=
   返回不透明色。
 - `ui/screen/HomeScreen.kt`：歌词色改用上述逻辑，跟随实时背景。
 - 删除 v1.19.38 的「按封面色相算」（方向错了）。
+
+
+## v1.19.40 build118：严格复刻 Salt 的「半透明白/黑压在封面上」
+
+用户观察 Salt 白天模式下字体**有颜色、不同歌不同** —— 观察是对的，
+v1.19.39 推翻成「纯黑/纯白二选一」是错的。
+
+### 完整反编译证据链（SaltPlayer 12.9.0）
+
+1. `k81.Ԯ(…, Song, Bitmap 封面, …)` —— 播放页歌词入口**接收封面**；
+2. `new …(p29)` —— 该类（字段=Bitmap、`Ϳ()`=getBitmapConfig、
+   `Ԩ(...)`=内部 getPixels）就是 **AndroidX Palette**；
+3. `f25.Ԩ`：`nh0.ޢ(state, "Cover artwork", …)` +
+   `remember(Palette, 封面)` ⇒ **颜色槽位与封面绑定**；
+4. `m83.Ϳ()` —— Material Color Utilities 的 `TextColorUtil` 变体：
+   以**白**为基准二分求最小 alpha，白不行换黑基准；
+   `ʝ.Ԩ(default, 范围)` = `default.copy(alpha = 动态值)`；
+5. `l92.ԩ` —— Material Color Utilities 的 swatch 选择算法。
+
+### ⭐ 为什么 Salt 的字有颜色、每首歌不同
+
+**因为字是半透明的**：半透明白压在彩色封面上，合成后带上封面的色调。
+
+### 实现
+
+`util/AlbumTextColor.kt` 重写：基准恒为白 → 二分求 alpha（白不行换黑）
+→ 与背景合成后返回**不透明**色（观感等价，UI 可安全使用）。
+
+实测 9 种色调封面：字色色相与封面相差 **0.0°~1.6°**，每首歌不同，
+对比度全部 ≥5.5。

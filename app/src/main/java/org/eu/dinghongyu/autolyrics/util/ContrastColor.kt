@@ -147,7 +147,14 @@ object ContrastColor {
      * @param alpha 前景不透明度（0..255）
      * @param bg 背景色分量 [r, g, b]
      */
-    private fun compositeOver(fg: Int, alpha: Int, bg: IntArray): Int {
+    /**
+     * 把半透明前景与背景合成，返回**不透明**颜色（公开给 [AlbumTextColor]）。
+     *
+     * @param fg 前景色（RGB 部分有效）
+     * @param alpha 前景不透明度（0..255）
+     * @param bg 背景色分量 [r, g, b]
+     */
+    fun compositeOver(fg: Int, alpha: Int, bg: IntArray): Int {
         val a = alpha / 255f
         val r = (((fg shr 16) and 0xFF) * a + bg[0] * (1 - a)).toInt().coerceIn(0, 255)
         val g = (((fg shr 8) and 0xFF) * a + bg[1] * (1 - a)).toInt().coerceIn(0, 255)
@@ -160,6 +167,18 @@ object ContrastColor {
      *
      * @return alpha（0..255），无解返回 -1
      */
+    /**
+     * 二分找**最小** alpha，使「base 带该 alpha」与背景的对比度 >= ratio
+     *（公开给 [AlbumTextColor]，与 Salt 的 `ෂ.Ԭ` 同款）。
+     *
+     * @param base 基准色（RGB 部分有效）
+     * @param bg 背景色分量 [r, g, b]
+     * @param ratio 需要的对比度
+     * @return alpha（0..255），无解返回 -1
+     */
+    fun minAlphaFor(base: Int, bg: IntArray, ratio: Float): Int =
+        solveMinAlpha(base, bg, ratio)
+
     private fun solveMinAlpha(base: Int, bg: IntArray, ratio: Float): Int {
         // ⚠️ 这里**不能**加「基准色本身对比度就够 ⇒ 直接返回 255」的捷径。
         //

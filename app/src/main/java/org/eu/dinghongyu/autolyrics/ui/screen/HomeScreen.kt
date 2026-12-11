@@ -264,13 +264,16 @@ fun HomeScreen(
     val themeLyricColor = remember(
         backdropColor, playerTheme, settings.inAppTextColor,
     ) {
-        val bg = if (backdropColor != 0) backdropColor else playerTheme.lyricColor
-        AlbumTextColor.textColorFor(
-            background = bg,
-            // 主题给的是「倾向」：浅色流光倾向深色字、深色流光倾向浅色字。
-            // 最终由**实际背景的对比度**决定 —— 封面太暗时白字才看得清。
-            preferDark = !playerTheme.isDarkTheme,
-        )
+        // 背景还没上报（封面刚切、Palette 还没算完）→ 用主题的典型背景兜底。
+        // 浅色流光 = 白蒙层提亮后的亮底，深色流光 = 黑蒙层压暗后的暗底。
+        val bg = if (backdropColor != 0) {
+            backdropColor
+        } else if (playerTheme.isDarkTheme) {
+            0xFF141210.toInt()
+        } else {
+            0xFFF2EFEA.toInt()
+        }
+        AlbumTextColor.textColorFor(background = bg)
     }
     // 封面主色是异步算出来的（Palette 要遍历像素），
     // 直接切会闪一下 —— 平滑过渡 350ms。

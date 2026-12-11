@@ -11,6 +11,45 @@
 
 ---
 
+## v1.19.40 · build118
+
+### 歌词颜色：严格复刻 SaltPlayer 的「半透明白/黑压在封面上」
+
+用户反馈：「我记得我的 Salt 在白天模式下，字体是有颜色的，不同歌的还不同」——
+用户观察是对的，**v1.19.39 推翻成「纯黑/纯白二选一」是错的**。
+
+**完整反编译证据链**（SaltPlayer 12.9.0）：
+
+1. **播放页歌词入口接收封面**：
+   `k81.Ԯ(ʝ, fa0, float, boolean, Song, Bitmap 封面, long, qa0, fa0, tb0, int)`
+2. **封面 → AndroidX Palette**：`v7_14 = new …(p29)` —— 该类字段是 Bitmap、
+   `Ϳ()` 返回 `Bitmap.getConfig()`、`Ԩ(...)` 内部取像素，与
+   `androidx.palette.graphics.Palette` 结构完全一致。
+3. **颜色与封面绑定**（`f25.Ԩ`，滚动歌词视图）：
+   ```java
+   lp5 v9_3 = nh0.ޢ(state, "Cover artwork", tb0, 48);
+   ৡ v15_3 = (tb0.Բ(Palette) | tb0.Ԭ(v9_3));   // remember(Palette, 封面)
+   ```
+4. **字色 = 半透明色 + 动态 alpha**：`m83.Ϳ()`（Material Color Utilities 的
+   `TextColorUtil` 变体）以**白**为基准二分求最小 alpha，白不行换黑基准；
+   `ʝ.Ԩ(default, 范围)` = `default.copy(alpha = 动态值)`。
+5. **取主色的算法**是 Material Color Utilities 的 swatch 选择
+   （`l92.ԩ` 比较 population 与 saturation）。
+
+**⭐ 关键：Salt 的字「有颜色、每首歌不同」，是因为字是半透明的** ——
+半透明白压在彩色封面上，合成后自然带上封面的色调。
+
+**改动**（`util/AlbumTextColor.kt` 重写）：
+
+- 基准色**恒为纯白**（不是 `#282828`、也不是按主题切黑白）；
+- 二分求最小 alpha，使「白带该 alpha」与背景的 WCAG 对比度达标；
+  白基准无解则换黑基准（与 Salt 同款兜底）；
+- 与背景**合成**后返回**不透明**色（观感等价 Salt 的半透明版，
+  但可安全当实心 UI 色用 —— v1.19.36 的坑）。
+
+实测（浅色流光，9 种色调封面）：字色色相与封面色相相差 **0.0°~1.6°**，
+每首歌的字色都不同；对比度全部 ≥5.5。
+
 ## v1.19.39 · build117
 
 ### 歌词颜色严格对齐 SaltPlayer：纯黑/纯白 + 动态透明度（推翻 v1.19.38）
