@@ -184,6 +184,22 @@ jobs:
       - name: 校验界面文案三语齐全（简 / En / 繁）
         run: python3 scripts/check_i18n.py
 
+      # v1.19.68（工程整改 P0-1）：**单元测试纳入 CI**。
+      #
+      # 此前 31 个测试存在于仓库，但 CI 从不执行——等于所有测试投入归零，
+      # 任何破坏算法正确性的改动都能顺利发布。这是审计中风险最高的一项。
+      #
+      # 【为什么现在可以进 CI，而历史上曾有"测试不进 CI"的约定】
+      # 早期测试依赖真实网络（请求 QQ/网易云接口），网络波动会让 CI 随机变红，
+      # 那次约定在当时是合理的。现在仓库里的测试全部是**纯 JVM 逻辑测试**
+      # （已逐个核实：无 Http/URL/Socket 调用，无 Android 运行时依赖），
+      # 确定性执行，不存在网络抖动问题。
+      #
+      # 若将来新增了依赖网络/设备的测试，必须放进 androidTest 或用注解隔离，
+      # 不允许把它们塞进 testDebugUnitTest 让 CI 变得不可靠。
+      - name: 运行单元测试（纯逻辑，无网络无设备）
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       # 有签名密钥就构建 release 版，否则退回 debug 版
       # 每次构建同时产出 debug 与 release 两个包：
       #   debug   —— 始终产出，用于快速验证代码能否编译
