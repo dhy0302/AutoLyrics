@@ -29,6 +29,32 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.85 · build163
+
+### Fixes: UI test compile error and one assertion that could never fail / UI 测试编译错误与一条永远不会失败的断言
+
+**English**
+
+Test-only change. No production behaviour differs from v1.19.84.
+
+`assertDoesNotExist` is a member of `SemanticsNodeInteraction`, not a top-level extension,
+so importing it failed to resolve. A helper that computed absolute coordinates was also
+replaced with `performTouchInput` on the node itself — simpler, and it still exercises real
+pointer dispatch rather than the semantics action. One loop wrapped its blocker assertion
+in `runCatching`, which swallowed the failure and made the check meaningless; it now
+asserts directly.
+
+**中文**
+
+仅测试改动。生产行为与 v1.19.84 相同。
+
+`assertDoesNotExist` 是 `SemanticsNodeInteraction` 的成员函数而非顶层扩展，
+import 它导致解析失败。另外把一段手算绝对坐标的辅助函数改为在节点上直接
+`performTouchInput` —— 更简单，而且仍然走真实指针分派而不是语义动作。
+还有一处循环把屏蔽层断言包在 `runCatching` 里，失败被吞掉、检查等于没有意义；
+现在直接断言。
+
+---
 ## v1.19.84 · build162
 
 ### Fixes: taps landing on the page that is sliding away / 点击落在正在滑出的那一页

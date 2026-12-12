@@ -25,12 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -104,33 +101,32 @@ class ShellTransitionHostTest {
     }
 
     /**
-     * 在屏幕某个**绝对坐标**上做一次真实按压（DOWN + UP）。
+     * 在**指定节点所在的位置**做一次真实按压（DOWN + MOVE + UP）。
      *
-     * ## 为什么不用 `onNodeWithTag(...).performClick()`
+     * ## 为什么不能用 `onNodeWithTag(...).performClick()`
      *
-     * `performClick()` 走的是**语义动作**（`SemanticsActions.OnClick`），
-     * 它会直接调用节点的 onClick，**绕过指针命中测试**。
-     * 那样无论有没有屏蔽层都会"成功"，测不出任何东西。
+     * `performClick()` 走**语义动作** `SemanticsActions.OnClick` ——
+     * 它直接调用节点的 onClick 回调，**完全绕过指针命中测试**。
+     * 于是无论有没有屏蔽层，它都会"成功"，测不出任何东西。
      *
-     * 所以必须用 `performTouchInput` 在**根节点坐标系**上按下去，
-     * 让 Compose 走真实的指针分派路径 —— 只有这样才能证明屏蔽层真的拦住了。
+     * ## 为什么 `performTouchInput` 能测出屏蔽层
+     *
+     * `performTouchInput` 注入的是**真实指针事件序列**（MotionEvent 级别的
+     * down/move/up），由 Compose 从根节点开始做命中测试并分派。
+     * 若某层（这里是 `transition_blocker`）在更上层且消费了事件，
+     * 那么目标节点的 `clickable` 就**收不到** —— 这正是我们要验证的行为。
+     *
+     * 用 `center`（节点自身坐标系里的中心点）作为按压位置，
+     * 因为我们要按的就是"用户看到那个按钮的地方"。
      */
-    private fun touchAtRoot(x: Float, y: Float) {
-        compose.onRoot().performTouchInput {
-            down(androidx.compose.ui.geometry.Offset(x, y))
+    private fun touchWhereNodeIs(tag: String) {
+        compose.onNodeWithTag(tag).performTouchInput {
+            val c = center
+            down(c)
+            moveTo(c)          // 补一个 MOVE，覆盖"只拦 tap 不拦拖动"的漏洞
             up()
         }
     }
-
-    /**
-     * 取某个节点在**根坐标系**里的中心点，用于"往那个位置按一下"。
-     *
-     * `boundsInRoot` 是节点相对根节点的矩形；`.center` 是它的中心。
-     * 意图是拿到"用户看到按钮在哪，就在哪按"的真实坐标 ——
-     * 而不是通过语义动作直接触发 onClick。
-     */
-    private fun centerOf(tag: String): androidx.compose.ui.geometry.Offset =
-        compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center
 
     /**
      * ⭐ 核心用例：**转场进行中，旧页面的按钮不能被点到**。
@@ -168,9 +164,8 @@ class ShellTransitionHostTest {
         compose.onNodeWithTag("transition_blocker").assertExists()
 
         // 在"按钮"的**真实屏幕坐标**上按一下 —— 这次触摸必须被吞掉
-        // （用坐标而不是 performClick：后者走语义动作会绕过命中测试）
-        val btn = centerOf("page_B-button")
-        touchAtRoot(btn.x, btn.y)
+        // （用真实触摸而不是 performClick：后者走语义动作会绕过命中测试）
+        touchWhereNodeIs("page_B-button")
         compose.mainClock.advanceTimeBy(1_000)
 
         assert(
@@ -201,7 +196,7 @@ class ShellTransitionHostTest {
 
         compose.onNodeWithTag("transition_blocker").assertDoesNotExist()
 
-        compose.onNodeWithTag("page_B-button").performClick()
+        touchWhereNodeIs("page_B-button")
         compose.mainClock.advanceTimeBy(200)
 
         assertEquals("转场结束后点击应正常生效", listOf("B"), clicks)
@@ -243,10 +238,15 @@ class ShellTransitionHostTest {
             target = next
             compose.mainClock.advanceTimeBy(2_000)   // 等完全稳定
 
-            compose.onNodeWithTag("transition_blocker")
-                .let { runCatching { it.assertDoesNotExist() }.getOrNull() }
-            // 稳定后点当前页按钮
-            compose.onNodeWithTag("page_$next-button").performClick()
+            // ⚠️ 这里必须是**真断言**。
+            //
+            // 我第一版写的是 `runCatching { it.assertDoesNotExist() }.getOrNull()`
+            // —— 那是把断言失败的异常吞掉，等于什么都没检查（而且是"看起来很严格"
+            // 的那种假检查）。现在直接断言，失败就让测试红。
+            compose.onNodeWithTag("transition_blocker").assertDoesNotExist()
+
+            // 稳定后按当前页按钮（真实触摸，不是语义点击）
+            touchWhereNodeIs("page_$next-button")
             compose.mainClock.advanceTimeBy(100)
         }
 
@@ -284,8 +284,7 @@ class ShellTransitionHostTest {
         compose.mainClock.advanceTimeBy(50)
 
         // 中断期间在按钮真实坐标按一下：不该生效
-        val btnMid = centerOf("page_C-button")
-        touchAtRoot(btnMid.x, btnMid.y)
+        touchWhereNodeIs("page_C-button")
         compose.mainClock.advanceTimeBy(3_000)
 
         // 最终必须稳定在 C，且屏蔽层消失
@@ -293,7 +292,7 @@ class ShellTransitionHostTest {
         compose.onNodeWithTag("transition_blocker").assertDoesNotExist()
 
         // 此时点击应生效
-        compose.onNodeWithTag("page_C-button").performClick()
+        touchWhereNodeIs("page_C-button")
         compose.mainClock.advanceTimeBy(200)
         assertEquals("中断后应稳定在最后一个目标", listOf("C"), clicks)
     }
@@ -318,9 +317,8 @@ class ShellTransitionHostTest {
 
         target = "B"
         compose.mainClock.advanceTimeBy(40)
-        val btn = centerOf("page_B-button")
         repeat(5) {
-            touchAtRoot(btn.x, btn.y)
+            touchWhereNodeIs("page_B-button")
             compose.mainClock.advanceTimeBy(10)
         }
         // 等动画彻底结束 + 再等一段（若事件被缓存，这段时间会回放）
