@@ -250,19 +250,26 @@ jobs:
       #
       # 若长期无法跑通，正确做法是**显式删除这个步骤并在报告里写明原因**，
       # 而不是留着它假装在测。
-      - name: 检查 KVM 可用性
+      - name: 准备 KVM（模拟器硬件加速）
         run: |
+          # 实测结果：ubuntu-latest 上 /dev/kvm 存在，但权限是
+          #   crw-rw---- 1 root kvm
+          # runner 用户不在 kvm 组，所以直接跑会「权限不足」。
+          # 标准解法是把当前用户加进 kvm 组（runner 有免密 sudo）。
           if [ ! -e /dev/kvm ]; then
             echo "::error::/dev/kvm 不存在，模拟器无法硬件加速。"
-            echo "::error::GitHub 的 ubuntu-latest 通常提供 KVM；若缺失说明 runner 环境异常。"
+            echo "::error::若 runner 镜像变化导致该设备缺失，需改用 macos runner 或放弃模拟器测试。"
             exit 1
           fi
+          echo "处理前：$(ls -l /dev/kvm)"
+          sudo usermod -aG kvm "$USER" || true
+          sudo chmod 666 /dev/kvm
+          echo "处理后：$(ls -l /dev/kvm)"
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "::error::/dev/kvm 权限不足（当前用户无法读写）。"
-            ls -l /dev/kvm || true
+            echo "::error::仍然无法读写 /dev/kvm，模拟器无法启动"
             exit 1
           fi
-          echo "KVM 可用：$(ls -l /dev/kvm)"
+          echo "KVM 就绪"
 
       - name: 运行 Instrumentation 测试（Android 模拟器）
         id: androidtest
