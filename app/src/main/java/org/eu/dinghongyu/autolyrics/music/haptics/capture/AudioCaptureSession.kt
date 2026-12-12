@@ -40,17 +40,17 @@ class AudioCaptureSession(
     private val projection: MediaProjection,
     private val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     private val channels: Int = DEFAULT_CHANNELS,
-) {
+) : AudioCapture {
     private var record: AudioRecord? = null
 
     /** 实际协商成功的采样率（可能与请求值不同，AudioRecord 有权调整）。 */
     @Volatile
-    var actualSampleRate: Int = sampleRate
+    override var actualSampleRate: Int = sampleRate
         private set
 
     /** 实际协商成功的声道数。 */
     @Volatile
-    var actualChannels: Int = channels
+    override var actualChannels: Int = channels
         private set
 
     /** 环形缓冲字节数。 */
@@ -60,7 +60,7 @@ class AudioCaptureSession(
 
     /** 是否正在运行。 */
     @Volatile
-    var isRunning: Boolean = false
+    override var isRunning: Boolean = false
         private set
 
     /**
@@ -76,7 +76,7 @@ class AudioCaptureSession(
      * 异常类名与消息留下来供诊断页读取，而不是丢弃。
      */
     @Volatile
-    var lastReadError: String? = null
+    override var lastReadError: String? = null
         private set
 
     /**
@@ -84,7 +84,7 @@ class AudioCaptureSession(
      *
      * @return null 表示成功；非 null 是失败原因（用于状态机与诊断）
      */
-    fun start(): CaptureFailure? {
+    override fun start(): CaptureFailure? {
         if (isRunning) return null
 
         // v1.19.65：立体声失败时自动退回单声道。
@@ -185,7 +185,7 @@ class AudioCaptureSession(
      *
      * @return 读取的字节数；负数表示错误（AudioRecord.ERROR_*）
      */
-    fun read(buffer: ByteArray): Int {
+    override fun read(buffer: ByteArray): Int {
         val rec = record ?: run {
             lastReadError = "session not started"
             return AudioRecord.ERROR_INVALID_OPERATION
@@ -204,7 +204,7 @@ class AudioCaptureSession(
     }
 
     /** 停止并释放。幂等。 */
-    fun stop() {
+    override fun stop() {
         val rec = record ?: return
         record = null
         isRunning = false

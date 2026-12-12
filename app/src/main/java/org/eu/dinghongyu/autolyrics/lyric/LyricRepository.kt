@@ -74,6 +74,15 @@ data class LyricResult(
  */
 object LyricRepository {
 
+    /**
+     * v1.19.69：取词选择逻辑已抽到 [LyricResultSelector]。
+     *
+     * 抽出动机是**可测试性**而非文件行数：`SourcePool` 原来是 private，
+     * 测试构造不出候选池，八轮递降、占位过滤这些核心行为完全没法验证。
+     * 现在它们都是 internal 可测的。
+     */
+    private val resultSelector = LyricResultSelector(::isPlaceholder)
+
     /** 顺序即默认回退顺序；实际顺序由用户在设置里调整。 */
     // 顺序与 Settings.DEFAULT_ORDER 保持一致（QQ → 网易云 → 酷狗 → 酷我 → Lrclib）：
     // 调试页的源按钮、sourceName 查找都直接读这个列表，两边顺序不一致会让人对不上号。
@@ -458,11 +467,9 @@ object LyricRepository {
      * ## 变体会相乘，必须严格控制
      *
      * 每个变体都要向三个源各发一次搜索。变体数是**乘性**的：
-     * ```
-     * 0 个别名 → 繁简最多 2 变体 → 6 次搜索
-     * 1 个别名 → 最多 3 变体 → 9 次搜索
-     * 2 个别名 → 最多 4 变体 → 12 次搜索
-     * ```
+     * 0 个别名 → 繁简最多 2 变体 → 6 次搜索；
+     * 1 个别名 → 最多 3 变体 → 9 次搜索；
+     * 2 个别名 → 最多 4 变体 → 12 次搜索。
      * 耗时因为并发仍是「最长的一段」，但**请求数是实打实的**。
      *
      * 因此别名变体只在 **确实命中别名表** 时才生成 ——
@@ -532,7 +539,6 @@ object LyricRepository {
      */
     private val DOMESTIC_SOURCE_IDS = setOf("netease", "kugou")
 
-    /** 同时按繁体原词与简体变体打分取较优者，兼容「源返回简体候选 / 源返回繁体候选」。 */
     /**
      * 同时按繁体原词与简体变体打分取较优者，兼容「源返回简体候选 / 源返回繁体候选」。
      *
@@ -549,28 +555,6 @@ object LyricRepository {
     private fun scoreMerged(track: TrackInfo, c: Candidate): Double =
         CandidateMatcher.scoreMerged(track, c)
 
-    /**
-     * 一个源在本次取词里的检索成果：源本身 + 已按分数降序排好的候选。
-     *
-     * v1.13.8：随 [fetchFromNetwork] 的两阶段改造一同引入。
-     * 以前候选是「边遍历边用、用完即弃」，现在必须**留在内存里跨轮次复用**，
-     * 所以需要一个容器把「源 ↔ 候选」的对应关系固定下来。
-     *
-     * [tried] 记录已尝试取过词的候选 id，**八轮共用**。它必须挂在池上而不是
-     * 用全局集合：同一个 id 在不同源里可能指向不同曲目，全局按 id 去重会误伤。
-     * 有了它，第 3 轮判「仅占位歌词」的候选到第 5 轮不会被重试 ——
-     * 那必然还是占位，只白费一次网络请求。
-     */
-    private class SourcePool(
-        val source: LyricSource,
-        /** 已过滤掉低于 [MIN_ACCEPT_SCORE] 的候选，并按得分降序。 */
-        val ranked: List<Pair<Candidate, Double>>,
-    ) {
-        val tried = HashSet<String>()
-
-        fun isUntried(c: Candidate): Boolean = c.id !in tried
-        fun markTried(c: Candidate) { tried += c.id }
-    }
 
     /**
      * v1.13.8：多源聚合改为「**检索一次 + 八轮递降比对**」。
@@ -679,93 +663,17 @@ object LyricRepository {
 
         // ---------- 阶段二：按阈值从高到低逐轮放宽，每轮从头扫 ----------
         //
-        // 取词阶段的网络异常同样影响负缓存判定（见 [pickFromPools] 内注释），
+        // 取词阶段的网络异常同样影响负缓存判定（见 [LyricResultSelector.select] 内注释），
         // 所以用回调把结果带回，而不是让阶段二自己处理缓存 —— 它不碰缓存。
         var networkFailedByFetch = false
         for ((index, threshold) in SCORE_LADDER.withIndex()) {
-            val hit = pickFromPools(pools, threshold, index + 1, attempts) { networkFailedByFetch = true }
+            val hit = resultSelector.select(pools, threshold, index + 1, attempts) { networkFailedByFetch = true }
             if (hit != null) return hit
         }
         if (networkFailedByFetch) networkFailed = true
 
         return LyricResult(null, null, attempts, networkFailed)
     }
-
-    /**
-     * v1.13.8：在当前阈值下按源顺序扫一遍候选池，取到第一份有效歌词。
-     *
-     * @param threshold 本轮阈值
-     * @param roundNo   第几轮（1 起），只用于 attempts 文案，让调试页能看出命中在哪一档
-     * @param onFetchFailed 取词阶段出现网络异常时的回调（检索阶段的异常已在阶段一处理）
-     * @return 命中的结果；本轮无人达标返回 null，继续下一轮
-     */
-    private suspend fun pickFromPools(
-        pools: List<SourcePool>,
-        threshold: Double,
-        roundNo: Int,
-        attempts: MutableList<SourceAttempt>,
-        onFetchFailed: () -> Unit,
-    ): LyricResult? {
-        for (pool in pools) {
-            val source = pool.source
-            // 本轮只考虑达到本档、且前面几轮没试过的候选。
-            val usable = pool.ranked.filter { it.second >= threshold && pool.isUntried(it.first) }
-            if (usable.isEmpty()) continue
-
-            for ((cand, sc) in usable) {
-                pool.markTried(cand)
-                val fetched = try {
-                    source.fetch(cand)
-                } catch (t: Throwable) {
-                    // v1.12.1：取消放行，理由见上方 search 处同一注释
-                    if (t is CancellationException) throw t
-                    // 取词阶段的网络异常同样要如实上报，
-                    // 否则断网会被当成「没歌词」写进负缓存三天。
-                    onFetchFailed()
-                    attempts += failed(source, tr("取词失败(${cand.title})：${t.message}", "Fetch failed (${cand.title}): ${t.message}", "取詞失敗(${cand.title})：${t.message}"))
-                    continue
-                }
-                // v1.18.0：源自己报告「没查成」（如网易云三个 host 全被风控）
-                // 同样必须调 onFetchFailed，否则会被记成「无歌词」写进负缓存，
-                // 用户点重取也命中缓存 ⇒ 既没歌词也没「暂无歌词」。
-                if (fetched.failed) {
-                    onFetchFailed()
-                    attempts += failed(source, tr("《${cand.title}》取词请求失败", "Fetch request failed for ${cand.title}", "《${cand.title}》取詞要求失敗"))
-                    continue
-                }
-                val raw = fetched.lyric
-                if (raw == null) {
-                    attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}", "《${cand.title}》無歌詞"))
-                    continue
-                }
-
-                val lyric = when (raw.format) {
-                    RawFormat.QRC -> QrcParser.parse(raw.main, raw.translation, source.id)
-                    RawFormat.YRC -> YrcParser.parse(raw.main, raw.translation, source.id)
-                    RawFormat.KRC -> KrcParser.parse(raw.main, raw.translation, source.id)
-                    RawFormat.LRC -> LyricParser.parse(raw.main, raw.translation, source.id)
-                }
-                // 占位歌词（暂无歌词 / 纯音乐）不算命中，继续试下一个候选
-                if (isPlaceholder(lyric)) {
-                    attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics", "《${cand.title}》僅有佔位歌詞"))
-                    continue
-                }
-
-                val kind = if (lyric.wordLevel) tr("逐字", "Word", "逐字") else tr("整行", "Line", "整行")
-                attempts += SourceAttempt(
-                    sourceId = source.id,
-                    displayName = source.displayName,
-                    ok = true,
-                    note = tr("$kind · 第$roundNo 轮(≥%.2f)命中《${cand.title}》得分 %.2f", "$kind · round $roundNo (≥%.2f) hit ${cand.title}, score %.2f", "$kind · 第 $roundNo 輪(≥%.2f)命中《${cand.title}》分數 %.2f").format(threshold, sc),
-                )
-                return LyricResult(lyric, source.id, attempts)
-            }
-        }
-        return null
-    }
-
-    private fun failed(source: LyricSource, reason: String) =
-        SourceAttempt(source.id, source.displayName, false, reason)
 
     /**
      * 判断解析出的歌词是否只是占位（无实际内容）。

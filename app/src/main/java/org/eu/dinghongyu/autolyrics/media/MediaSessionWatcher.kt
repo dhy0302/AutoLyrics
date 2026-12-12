@@ -18,7 +18,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.HandlerThread
@@ -183,6 +182,24 @@ object MediaSessionWatcher {
 
     /** 上一轮选中的会话 key：多个会话同时活跃时保持选择稳定，避免来回跳。 */
     private var lastKey: String? = null
+
+    /**
+     * v1.19.69（第二阶段 P2-2）：最近一次 [getActiveSessions] 失败的原始原因。
+     *
+     * ## 为什么加这个
+     *
+     * [refresh] / [refreshSessionsOnly] 都在 `getActiveSessions` 抛异常时静默
+     * `return`。这个 early-return 本身是**正确的**（保持现状比清空状态安全），
+     * 但它把「为什么突然扫不到会话」永久丢弃了。
+     *
+     * 用户表现是「歌词突然不动了，切后台再回来又好了」，而开发者手上
+     * 什么线索都没有——这类问题历史上花过多次排查（见 `metaCache.clear()` 那几轮）。
+     *
+     * 现在只记录、不改变控制流：early-return 的语义完全不变。
+     */
+    @Volatile
+    var lastScanError: String? = null
+        private set
 
     /** 最近一次 [best] 的结果，供传输控制复用。 */
     private var current: SessionSnapshot? = null
@@ -441,9 +458,13 @@ object MediaSessionWatcher {
         // 都是跨进程 Binder，必须在锁外做。
         val tokens = try {
             msm.getActiveSessions(ComponentName(ctx, MediaNotificationListener::class.java))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            // v1.19.69：保留原因再 early-return。控制流不变（保持现状最安全），
+            // 但诊断页能看出是哪个异常导致这次扫描失败。
+            lastScanError = t.javaClass.simpleName + ": " + (t.message ?: "")
             return
         }
+        lastScanError = null
 
         val alive = HashSet<String>()
         // getActiveSessions 返回的是 MediaController（不是 Token），
@@ -512,9 +533,13 @@ object MediaSessionWatcher {
         val ctx = app ?: return
         val tokens = try {
             msm.getActiveSessions(ComponentName(ctx, MediaNotificationListener::class.java))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            // v1.19.69：保留原因再 early-return。控制流不变（保持现状最安全），
+            // 但诊断页能看出是哪个异常导致这次扫描失败。
+            lastScanError = t.javaClass.simpleName + ": " + (t.message ?: "")
             return
         }
+        lastScanError = null
 
         val alive = HashSet<String>()
         for (ctrl in tokens) {

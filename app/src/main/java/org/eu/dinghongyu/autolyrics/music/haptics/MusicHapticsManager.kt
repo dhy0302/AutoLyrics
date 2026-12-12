@@ -107,8 +107,21 @@ object MusicHapticsManager {
         SettingsStore.updateNow { it.copy(hapticsEnabled = false) }
         try {
             context.startService(MusicHapticsService.stopIntent(context))
-        } catch (_: Throwable) {
-            // 服务不在运行也算停止成功
+        } catch (t: Throwable) {
+            // v1.19.69（P2-2 审查）：这处吞异常是**合理**的，但原因要说准。
+            //
+            // startService 抛的只有两类：服务不存在（本来就没跑）、
+            // 或后台限制。两种情况下「停止」这个意图都已经达成，
+            // 若在这里抛出去，用户点了关闭却看到崩溃。
+            //
+            // 但「不影响用户操作」不等于「不需要知道」：把原因记录下来，
+            // 挂到状态里，便于排查「关闭后仍在振动」这类问题。
+            MusicHapticsStatus.update {
+                it.copy(
+                    captureDetail = "stop: " + t.javaClass.simpleName +
+                        ": " + (t.message ?: ""),
+                )
+            }
         }
         MusicHapticsStatus.update {
             it.copy(
