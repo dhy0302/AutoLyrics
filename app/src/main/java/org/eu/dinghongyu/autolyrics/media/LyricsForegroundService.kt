@@ -86,16 +86,96 @@ class LyricsForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * 服务停止的原因（v1.19.92 新增）。
+     *
+     * ## 为什么需要区分
+     *
+     * "用户主动关闭"与"被系统限流/超时终止"在 UI 上的含义完全不同：
+     * 前者是用户意图，不该弹提示；后者说明功能被系统拿走了，
+     * 用户需要知道（否则只会觉得"歌词又坏了"）。
+     */
+    /** 最近一次停止的原因（供 UI/诊断读取）。 */
+    @Volatile
+    var lastStopReason: StopReason = StopReason.NONE
+        private set
+
+    enum class StopReason {
+        /** 尚未停止 / 正常运行中。 */
+        NONE,
+
+        /** 用户主动关闭（设置里关开关、退出应用）。 */
+        USER,
+
+        /** Android 15+ FGS 超时（dataSync 6 小时限额用尽）。 */
+        SYSTEM_TIMEOUT,
+    }
+
     override fun onCreate() {
+        lastStopReason = StopReason.NONE
         super.onCreate()
         running = true
-        // 服务一创建就把整条链路拉起来 —— 不依赖 MainActivity.onResume，
-        // 因为后台被杀后重启时根本没有 Activity 回调。
-        // 三者的 attach 都是幂等的（内部会先看协程是否还活着）。
-        MediaSessionWatcher.ensureStarted(this)
+        // ⚠️ v1.19.92（3.3）：**onCreate 里不再做任何 Binder 工作**。
+        //
+        // ## 修复前的顺序问题
+        //
+        // 原来这里是：
+        //     MediaSessionWatcher.ensureStarted(this)   // ← 内含 getActiveSessions
+        //     OverlayController.attach(this)
+        //     NotifyLyrics.attach(this)
+        //
+        // 而 `startForegroundCompat()` 在 **onStartCommand** 里。
+        // Android 要求 `startForegroundService()` 后 5 秒内必须
+        // `startForeground()`，否则抛
+        // `ForegroundServiceDidNotStartInTimeException`。
+        //
+        // `MediaSessionWatcher.start()` 末尾会同步调 `refresh()` →
+        // `MediaSessionManager.getActiveSessions()`（跨进程 Binder，
+        // 耗时受系统服务与设备状态影响）+ 每个会话 `new MediaController`
+        // + `registerCallback`。这些全在**主线程**、且在 startForeground 之前
+        // —— 直接吃掉那 5 秒预算。
+        //
+        // ## 现在
+        //
+        // onCreate 只置标记。链路的搭建分两段：
+        // · `OverlayController.attach` / `NotifyLyrics.attach` 都是轻量投递
+        //   （内部自己切线程），留在 onCreate 无妨；
+        // · `MediaSessionWatcher` 移到 onStartCommand 的 **startForeground 之后**，
+        //   且显式投到后台线程（见 ensureMediaWatcherAsync）。
         OverlayController.attach(this)
         NotifyLyrics.attach(this)
         startWatchdog()
+    }
+
+    /**
+     * 在**后台线程**搭起媒体会话监听（v1.19.92 新增）。
+     *
+     * ## 为什么必须异步
+     *
+     * `MediaSessionWatcher.start()` 会同步执行：
+     * - `MediaSessionManager.getActiveSessions()`（跨进程 Binder）
+     * - 每个会话 `new MediaController(...)` + `registerCallback(...)`
+     *
+     * 这些都在**调用者线程**上跑。若从主线程调用（onCreate/onStartCommand 都是），
+     * 会造成 UI 卡顿，且在服务启动路径上会挤压 startForeground 的 5 秒预算
+     * （任务书十一明确要求"不要让 UI 线程承担耗时 Binder 工作"）。
+     *
+     * ## 为什么用单线程而不是 Dispatchers.IO
+     *
+     * `MediaSessionWatcher` 内部已有自己的 `HandlerThread` 处理回调；
+     * 这里只需要"不要在调用者线程上做这次初始化"。
+     * 用一个短命的单线程 executor 即可，不需要长期占用 IO 池线程。
+     * 且 watcher 的 attach 是幂等的，重复调用无害。
+     */
+    private fun ensureMediaWatcherAsync() {
+        kotlin.concurrent.thread(
+            name = "lyrics-media-watcher-init",
+            isDaemon = true,
+        ) {
+            // runCatching：watcher 初始化失败不该让服务崩溃
+            //（歌词功能降级为"只能手动刷新"，但通知与悬浮窗仍然可用）。
+            runCatching { MediaSessionWatcher.ensureStarted(this@LyricsForegroundService) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -103,13 +183,65 @@ class LyricsForegroundService : Service() {
         // 否则系统抛 ANR / ForegroundServiceDidNotStartInTimeException。
         // 所以这里先用占位内容把它顶上去，真正的歌词随后由
         // NotifyLyrics 的 collect 更新（同 ID，覆盖掉这条占位）。
+        // 用户/App 主动要求停止（ACTION_STOP 由 Manager 或 UI 发出）。
+        if (intent?.action == ACTION_STOP) {
+            lastStopReason = StopReason.USER
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startForegroundCompat()
         running = true
+        // ⭐ 3.3：媒体会话监听放在 startForeground **之后**、且投到后台线程。
+        // 修复前在 onCreate 里同步做（含 getActiveSessions Binder），
+        // 会挤压 startForeground 的 5 秒预算。
+        ensureMediaWatcherAsync()
         NotifyLyrics.attach(this)
         startWatchdog()
         // START_STICKY：进程被回收后系统会重新拉起并回调 onStartCommand，
         // 于是歌词链路能自愈。这是「后台被杀后自己恢复」的关键一环。
         return START_STICKY
+    }
+
+    /**
+     * Android 15+ 前台服务超时回调（v1.19.92 新增，任务书 3.1）。
+     *
+     * ## 为什么会收到它
+     *
+     * 本服务当前声明为 `dataSync`。Android 15（API 35）起，
+     * `dataSync` / `mediaProcessing` 类型在后台 24 小时内累计最多运行 **6 小时**，
+     * 达到上限后系统回调本方法。此时必须在**几秒内** `stopSelf()`，
+     * 否则系统抛 `RemoteServiceException: A foreground service of type
+     * dataSync did not stop within its timeout` —— 那是**崩溃级**的故障。
+     *
+     * ## 为什么必须实现（而不是靠"用户会打开 App 重置计时器"）
+     *
+     * 计时器只在用户把应用切到前台时重置。熄屏挂机听歌一整夜 + 白天再用，
+     * 很容易累计到 6 小时。不实现 `onTimeout` 就等于"用几小时后必崩"。
+     *
+     * ## 收到之后做什么
+     *
+     * 优雅收尾：撤通知、停自身。**不**尝试重启服务 —— 系统明确禁止在
+     * 超时后立刻重启同类型服务（会抛 `ForegroundServiceStartNotAllowedException`），
+     * 重试只是把问题推给下一个崩溃点。
+     *
+     * 真正的长期方案是改用不受此限制的服务类型（见 docs/ROUND7_AUDIT.md
+     * 与 CHANGELOG 关于 `specialUse` 的说明）—— 那需要 Play 政策评估，
+     * 不是纯代码决策。
+     *
+     * @param startId 超时的那个 `startId`
+     * @param fgsType 超时时的前台服务类型（`ServiceInfo.FOREGROUND_SERVICE_TYPE_*`）
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        super.onTimeout(startId, fgsType)
+        android.util.Log.w(
+            TAG,
+            "FGS timeout: startId=$startId type=$fgsType —— dataSync 6h 限额已用尽，停止服务",
+        )
+        // 标记为"非用户主动停止"，让 UI 能区分"被我关了"与"被系统限流了"。
+        lastStopReason = StopReason.SYSTEM_TIMEOUT
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -228,6 +360,12 @@ class LyricsForegroundService : Service() {
         /** 与 [NotifyLyrics] 共用同一个通知 ID，前台服务的占位通知会被歌词覆盖。 */
         const val NOTIFICATION_ID_SERVICE = NotifyLyrics.NOTIFICATION_ID
 
+        /** 停止服务的动作（v1.19.92：用于区分用户主动停止与系统超时）。 */
+        const val ACTION_STOP = "org.eu.dinghongyu.autolyrics.action.STOP_LYRICS_SERVICE"
+
+        /** 日志标签（v1.19.92：onTimeout 诊断用）。 */
+        private const val TAG = "LyricsFgService"
+
         /** v1.18.4：看门狗的检查间隔（毫秒）。 */
         private const val WATCHDOG_INTERVAL_MS = 3_000L
 
@@ -264,16 +402,54 @@ class LyricsForegroundService : Service() {
          * 调用点放在 [org.eu.dinghongyu.autolyrics.App.onCreate] ——
          * 进程每次启动都跑一遍，保证「冷启动（完全没有 Activity）也有前台服务」。
          */
+        /**
+         * 最近一次启动失败的原因（null = 没失败过）。
+         *
+         * v1.19.92（3.2）：修复前这里是一个裸 `runCatching`，
+         * **异常被完全吞掉** —— 用户只会看到"歌词不恢复"，没有任何线索。
+         */
+        @Volatile
+        var lastStartError: String? = null
+            private set
+
         fun ensureStarted(context: Context) {
             if (running) return
             val app = context.applicationContext
             val intent = Intent(app, LyricsForegroundService::class.java)
-            runCatching {
+            try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     app.startForegroundService(intent)
                 } else {
                     app.startService(intent)
                 }
+                lastStartError = null
+            } catch (e: Throwable) {
+                // ⭐ v1.19.92（3.2）：**不再静默吞掉**。
+                //
+                // ## 这里会抛什么
+                //
+                // Android 12+ 起，从后台启动前台服务可能被拒，抛
+                // `ForegroundServiceStartNotAllowedException`
+                //（它是 `IllegalStateException` 的子类）。
+                // Android 15 进一步收紧：持有 SYSTEM_ALERT_WINDOW 的应用
+                // 需要有**可见**悬浮窗才能豁免。
+                //
+                // 本项目 `App.onCreate()` 会调本方法，而那时悬浮窗**通常还没建**
+                // —— 所以"应用被系统组件在后台唤起"这个场景确实可能被拒。
+                //
+                // ## 为什么不能只 log
+                //
+                // 吞掉异常 = 用户看到"歌词不恢复"却毫无线索，
+                // 我也拿不到诊断信息。所以记录原因，供 HealthPanel / 日志查看。
+                //
+                // ## 为什么不在这里重试
+                //
+                // 后台启动被拒是**系统策略**，立刻重试只会被再拒一次
+                //（任务书明确禁止"无意义循环重试制造后台启动问题"）。
+                // 正确的恢复点是"用户再次打开 App"（那时应用在前台，必然允许）。
+                val kind = e.javaClass.simpleName
+                lastStartError = kind + ": " + (e.message ?: "")
+                android.util.Log.w(TAG, "startForegroundService 被拒（$kind），等前台再试", e)
             }
             // 刻意不在这里置 running = true：
             // 请求发出 ≠ 服务真的起来了。真实状态由 onCreate/onDestroy 维护，

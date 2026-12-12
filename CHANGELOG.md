@@ -29,6 +29,71 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.92 · build170
+
+### Fixes: foreground service start ordering, swallowed start failures, and the Android 15 timeout / 前台服务启动顺序、被吞掉的启动失败、Android 15 超时
+
+**English**
+
+No new features.
+
+**Binder work no longer delays startForeground.** `onCreate()` used to call
+`MediaSessionWatcher.ensureStarted()`, which synchronously runs
+`MediaSessionManager.getActiveSessions()` plus a `MediaController` construction and callback
+registration per session — on the main thread, and *before* `startForeground()` is reached in
+`onStartCommand()`. Android gives a foreground service five seconds to call
+`startForeground()`; that Binder work eats into it. Construction of the watcher now happens
+after `startForeground()` and on a background thread.
+
+**A rejected start is no longer silent.** `ensureStarted()` wrapped `startForegroundService()`
+in a bare `runCatching`, so `ForegroundServiceStartNotAllowedException` — thrown when the
+system refuses a background start, which Android 15 tightens further for apps holding
+`SYSTEM_ALERT_WINDOW` unless a window is actually visible — disappeared without a trace. The
+user saw lyrics not resuming; there was nothing to diagnose from. The failure is now recorded
+with its exception type and reason. It is deliberately not retried: a refusal is a system
+policy decision, an immediate retry is simply refused again. The correct recovery point is
+the next time the app is in the foreground.
+
+**The Android 15 timeout is handled.** `dataSync` foreground services are limited to six
+hours of background running per 24 hours on API 35+. When the limit is reached the system
+calls `Service.onTimeout`; a service that does not stop within seconds crashes with
+`RemoteServiceException`. That method was not implemented. It now stops the service cleanly,
+and the stop reason distinguishes a system timeout from a user-initiated stop so the UI can
+tell them apart instead of reporting both as "off".
+
+Note on the longer-term architecture: `specialUse` is the only type without a duration cap
+that still describes what this service does, but it requires a written justification in Play
+Console review. That is a product/policy decision, not a code one, so it is documented rather
+than silently switched — see the audit doc.
+
+**中文**
+
+本版**不含新功能**。
+
+**Binder 工作不再挤占 startForeground。** `onCreate()` 原来会调
+`MediaSessionWatcher.ensureStarted()`，它同步执行 `MediaSessionManager.getActiveSessions()`
+以及每个会话的 `MediaController` 构造与回调注册 —— 全在主线程，而且发生在
+`onStartCommand()` 里那句 `startForeground()` **之前**。系统给前台服务的期限是五秒。
+现在 watcher 的搭建移到 `startForeground()` 之后，并投到后台线程。
+
+**被拒绝的启动不再静默。** `ensureStarted()` 原来用一个裸 `runCatching` 包住
+`startForegroundService()`，于是 `ForegroundServiceStartNotAllowedException`
+（系统拒绝后台启动时抛；Android 15 对持有 `SYSTEM_ALERT_WINDOW` 的应用进一步收紧，
+要求确实有可见窗口）**消失得无声无息**。用户只看到歌词不恢复，没有任何可诊断的线索。
+现在会记录异常类型与原因。刻意**不重试**：拒绝是系统策略，立刻重试只会被再拒一次；
+正确的恢复时机是应用下次回到前台。
+
+**处理了 Android 15 的超时。** API 35+ 上 `dataSync` 前台服务每 24 小时只能后台运行
+六小时，达到上限时系统回调 `Service.onTimeout`，服务若不在几秒内停止会抛
+`RemoteServiceException` 崩溃。这个方法此前没有实现。现在会干净地停止服务，
+并且停止原因区分"系统超时"与"用户主动关闭"，UI 可以分辨，而不是两者都显示为"已关闭"。
+
+关于长期架构：`specialUse` 是唯一既无时长上限、又仍然如实描述本服务用途的类型，
+但它需要在 Play Console 审核时书面说明理由。那是产品/政策决策而非代码决策，
+所以本轮只写进文档，不擅自切换 —— 详见审计文档。
+
+---
+
 ## v1.19.91 · build169
 
 ### Fixes: wrong package for UiStyle, and an unsupported label parameter / UiStyle 包名写错、label 参数不存在
