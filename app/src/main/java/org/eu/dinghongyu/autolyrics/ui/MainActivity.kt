@@ -97,6 +97,7 @@ import org.eu.dinghongyu.autolyrics.ui.screen.HomeScreen
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsPage
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsScreen
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsSubPageContent
+import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
@@ -221,7 +222,30 @@ class MainActivity : ComponentActivity() {
         // 否则用户会一直看着「没找到歌词」，非得手动点重取才行。
         // force=false —— 此时网络已恢复，且真正「没歌词」的歌会命中负缓存。
         LyricEngine.retryIfUnresolved()
-        PlaybackMonitor.update()
+
+        // ⭐ v1.19.72 第三轮（第 9 项）：`PlaybackMonitor.update()` **不能在主线程调**。
+        //
+        // ## 为什么
+        //
+        // update() → best() → snapshots() → `MediaController.metadata`
+        // 是**跨进程 Binder 调用**。本文件的 MediaSessionWatcher 注释
+        // （第 60~75 行）早就记录过这个坑：原来的 Callback 用主线程 Handler，
+        // 导致"播放器每次改播放态、回调在主线程走 Binder，点暂停偶尔顿一下"——
+        // 已把 Callback 派发挪到 HandlerThread。
+        //
+        // 但 `onResume` 这里**漏了**：它仍在主线程同步调 update()。
+        // onResume 是用户感知最强的时刻（点图标回来、从后台切回），
+        // 若播放器进程正处于 GC 或已被系统降权，这次 Binder 会卡住主线程，
+        // 轻则首帧延迟、重则 ANR。
+        //
+        // ## 处置
+        //
+        // 挪到 AppScope.io。update() 的产物是 StateFlow（线程安全），
+        // UI 会在下一个组合帧自动收到，不需要它同步完成。
+        //
+        // 注意：`retryIfUnresolved()` 留在主线程 —— 它只读内存状态并
+        // 派发一个协程，不碰 Binder（见其实现）。
+        AppScope.io.launch { PlaybackMonitor.update() }
     }
 
     // v1.18.10：onPause / onStop 原本只有一行探针埋点，

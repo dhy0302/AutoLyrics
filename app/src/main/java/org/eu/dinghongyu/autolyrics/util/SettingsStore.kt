@@ -458,11 +458,36 @@ object SettingsStore {
         _settings.value = load()
     }
 
+    /**
+     * 串行化「读-改-写共享设置」的全部路径（v1.19.72 第三轮，第 8 项）。
+     *
+     * ## 修复前的竞态
+     *
+     * `_settings.value = block(_settings.value)` 是**读-改-写三步**：
+     * ```
+     * val old = _settings.value      // 读
+     * val new = block(old)           // 改
+     * _settings.value = new          // 写
+     * ```
+     * 两个线程同时 update 时：
+     *   线程A 读 old → 线程B 读 old → A 写 newA → B 写 newB
+     * → **A 的修改被 B 覆盖（丢更新）**
+     *
+     * 真实触发点：设置页拖滑块（主线程）+ 看门狗/服务里改设置（IO 线程）。
+     * 表现是"刚调好的某一项莫名回退"。
+     *
+     * 注意：`MutableStateFlow` 本身保证**单个赋值**的原子与可见性，
+     * 但它不保证「读 + 改 + 写」这三步整体原子。必须是互斥。
+     */
+    private val updateLock = Any()
+
     fun update(block: (Settings) -> Settings) {
         // 内存值立即更新 —— 这是关键：界面必须马上跟着变，
         // 用户拖校准滑块时要能看到歌词实时前后移动。
         // 防抖只针对「写磁盘」，绝不针对「改内存」。
-        _settings.value = block(_settings.value)
+        synchronized(updateLock) {
+            _settings.value = block(_settings.value)
+        }
         scheduleSave()
     }
 
@@ -481,7 +506,9 @@ object SettingsStore {
      * 颜色这类改动就属于后者：宁可多写一次磁盘，也不能丢。
      */
     fun updateNow(block: (Settings) -> Settings) {
-        _settings.value = block(_settings.value)
+        synchronized(updateLock) {
+            _settings.value = block(_settings.value)
+        }
         flush()
     }
 
@@ -505,12 +532,30 @@ object SettingsStore {
      * 那会让滑块失去实时反馈，拖起来完全没有反馈，
      * 用户根本没法「边拖边看」校准效果——而实时看效果正是这个滑块的用途。
      */
+    /**
+     * 串行化 saveJob 的替换（v1.19.72 第三轮，第 8 项）。
+     *
+     * ## 修复前
+     *
+     * `saveJob?.cancel(); saveJob = launch {...}` 无同步。两线程同时改设置时：
+     *    A.cancel(旧) → B.cancel(旧) → A.launch(jobA) → B.launch(jobB)
+     * → jobA 从未被取消，**两个 job 都在防抖后 save()**，
+     * 两次全量序列化 + 两次磁盘写。
+     *
+     * 对 SharedPreferences 的并发 commit 本身是安全的（系统加锁），
+     * 所以**不会损坏数据**，但会白做一次 IO —— 在拖滑块的场景下
+     * 这些多余写会累积成卡顿。
+     */
+    private val saveLock = Any()
+
     private fun scheduleSave() {
         if (!::prefs.isInitialized) return
-        saveJob?.cancel()
-        saveJob = AppScope.io.launch {
-            delay(SAVE_DEBOUNCE_MS)
-            save()
+        synchronized(saveLock) {
+            saveJob?.cancel()
+            saveJob = AppScope.io.launch {
+                delay(SAVE_DEBOUNCE_MS)
+                save()
+            }
         }
     }
 
@@ -520,9 +565,28 @@ object SettingsStore {
      * 给「进程即将退出」这类没有时间等防抖窗口的场景兜底，
      * 避免用户刚改完设置就划掉 App 导致丢失。
      */
+    /**
+     * 立刻落盘。
+     *
+     * ## v1.19.72 第三轮（第 8 项）：加锁 + 说明"为什么这里的 cancel 不够"
+     *
+     * `cancel()` 是**协作式**的：如果被取消的 job 已经进入 `save()`
+     * （即已过了 delay），它不会被打断，会继续把这次写做完。
+     * 于是 flush 的 `save()` 与那个 job 的 `save()` 会**并发执行**。
+     *
+     * 对 SharedPreferences 来说并发 commit 安全（系统内部加锁），
+     * 所以这不是数据损坏问题，而是**重复 IO**。
+     *
+     * 真正的必要性在于 saveJob 字段本身：不加锁时两个线程的
+     * `cancel + 置 null` 会交错，可能把对方刚创建的 job 变成孤儿
+     * （字段被置 null 但 job 还在跑 → 永远无人取消）。
+     * 加锁至少保证"字段与实际 job 一致"。
+     */
     fun flush() {
-        saveJob?.cancel()
-        saveJob = null
+        synchronized(saveLock) {
+            saveJob?.cancel()
+            saveJob = null
+        }
         if (::prefs.isInitialized) save()
     }
 

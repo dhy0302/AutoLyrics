@@ -156,12 +156,42 @@ object PlaybackMonitor {
         // 主线程被限制时，用户改精度档位不会重建循环 ——
         // 而看门狗重启时会顺手发一次设置/状态更新，
         // 于是「看门狗重启了但档位没生效」这种半死不活的状态很容易出现。
-        scope.launch {
+        // ⭐ v1.19.72（第 6 项）：**先取消旧的外层 collector**。
+        // 不加锁的话，两个线程并发 startTicker 会各留一个外层协程
+        // （它们都订阅 settings，改档时都会新建 tickJob）。
+        synchronized(collectorLock) {
+            collectorJob?.cancel()
+            collectorJob = scope.launch {
+                runTickerCollector(myGate)
+            }
+        }
+    }
+
+    /**
+     * 外层 collector 主体（v1.19.72 抽出，便于加换代检查与说明）。
+     *
+     * @param myGate 本代的令牌。换代后本协程应主动退出，不再重建 tickJob。
+     */
+    private suspend fun runTickerCollector(myGate: Any) {
+        run {
             var tickJob: Job? = null
             SettingsStore.settings
                 .map { it.precisionMode }
                 .distinctUntilChanged()
                 .collect { mode ->
+                    // ⭐ v1.19.72（第 6 项）：**外层也要换代检查**。
+                    //
+                    // 这是本轮修复的核心：原注释说"靠 gate 让旧循环退出"，
+                    // 但那个判断只在内层 tickJob 的 while 里。外层 collect
+                    // 完全不看 gate，于是旧外层协程在 restartTicker 之后
+                    // 依然活着、依然响应改档、依然新建 tickJob。
+                    //
+                    // 现在：发现换代就退出外层。配合 collectorJob.cancel()，
+                    // 双保险。
+                    if (_tickerGate !== myGate) {
+                        tickJob?.cancel()
+                        return@collect
+                    }
                     tickJob?.cancel()
                     tickJob = launch {
                         tickerRunning = true
@@ -338,8 +368,32 @@ object PlaybackMonitor {
         //
         // 判据与上面的防抖一致：内容有变化才发，避免每次 tick 都发。
         val coverKey = snapshot.track.key()
+        // ⭐ v1.19.72 第三轮（第 7 项）：**TrackCover 也必须降采样**。
+        //
+        // ## 修复前的分裂持有
+        //
+        // 同一个封面被存了两份：
+        //   322 行 `_albumArt.value = snapshot.albumArt?.let { AlbumArt.downsample(it) }`  ← 缩略图
+        //   这里   `bitmap = snapshot.albumArt`                                              ← **原始全尺寸**
+        //
+        // MediaSession 给的是 `METADATA_KEY_ALBUM_ART` 原始位图（Spotify 常见
+        // 1000×1000，ARGB_8888 就是 4MB+）。两份都被 StateFlow 长期持有，
+        // 切歌不释放就一路涨 —— 这是真实的内存泄漏，不是理论担忧。
+        //
+        // ## 为什么降采样后不 recycle 原图
+        //
+        // 调用方（MediaSession）可能仍持有它；且降采样已把单张从 4MB 压到
+        // 约 410KB，交给 GC 即可。**recycle 一个 UI 仍可能引用的 Bitmap 会
+        // 导致 `Canvas: trying to use a recycled bitmap` 崩溃**。
+        //
+        // ## 为什么两条流用同一个降采样结果
+        //
+        // 同一首歌的封面在两处用途（背景取色 / 封面卡渲染），最大需求是
+        // 320px。让它们共享同一份降采样位图，既省一份内存，也避免
+        // "两条流尺寸不一致"导致的视觉差异。
+        val downsampled = snapshot.albumArt?.let { AlbumArt.downsample(it) }
         val newCover = TrackCover(
-            bitmap = snapshot.albumArt,
+            bitmap = downsampled,
             uri = snapshot.albumArtUri,
             trackKey = coverKey,
         )
@@ -487,6 +541,32 @@ object PlaybackMonitor {
     @Volatile
     var restartCount: Int = 0
         private set
+
+    /**
+     * 外层 collector 的 Job（v1.19.72 第三轮，第 6 项新增）。
+     *
+     * ## 修复前的泄漏
+     *
+     * 原 `startTicker` 里是 `scope.launch { SettingsStore.settings...collect {...} }`
+     * —— **没有保存 Job**。`restartTicker` 只换 `_tickerGate`，
+     * 而外层 collect 里**根本没有换代检查**：它不做 `_tickerGate` 判断，
+     * 只在内层 tickJob 的 while 里有。
+     *
+     * 于是每次 restartTicker 之后：
+     *   · 旧外层协程仍在订阅 `SettingsStore.settings`
+     *   · 用户改一次精度档位 → **旧外层也收到** → 它也 `tickJob?.cancel()` 并新建 tickJob
+     *   · 新旧两个外层各建一个 tickJob，两个 tickJob 都在跑 update()
+     *
+     * 症状：改精度档后位置更新频率翻倍（耗电）、诊断页 restartCount 与
+     * 实际跑着的循环数不符。
+     *
+     * 注释里写的"靠 gate 让旧循环退出"只对**内层** tickJob 成立，外层不成立。
+     */
+    @Volatile
+    private var collectorJob: Job? = null
+
+    /** 串行化「取消旧 collector + 启动新的」。 */
+    private val collectorLock = Any()
 
     /**
      * v1.18.4：**重启整个播放轮询链路**。由看门狗在判定 ticker 已死时调用。
