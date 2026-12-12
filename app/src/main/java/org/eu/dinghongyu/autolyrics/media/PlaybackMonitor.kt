@@ -703,7 +703,15 @@ object PlaybackMonitor {
      */
     fun restartTicker(scope: CoroutineScope) {
         restartCount++
-        _tickerGate = Any()
+        // ⭐ v1.19.72 第四轮（第五部分）：**删掉这里的 `_tickerGate = Any()`**。
+        //
+        // 两个问题：
+        //  1. 它是多余的 —— startTicker 内部本来就会创建新 gate 并在锁内赋值。
+        //  2. 它在锁外执行，等于在 startTicker 拿到锁之前**又插了一次**
+        //     不受保护的换代 —— 正是本轮要消除的那类竞态。
+        //
+        // 删掉之后，"换 gate"这件事只有一个发生地点（startTicker 的锁内），
+        // 不存在两条路径改同一个字段。
         startTicker(scope)
     }
 
@@ -712,24 +720,24 @@ object PlaybackMonitor {
      *
      * 每次 [startTicker] 换一个新的，旧循环通过比对引用发现失效并退出。
      * 用 `Any()` 而不是整数，是为了让每次的引用都必然不同。
-     */
-    @Volatile
-    /**
-     * 当前这一代的令牌。
      *
-     * ## 为什么需要 @Volatile（v1.19.72 第四轮补充）
+     * ## 为什么必须 `@Volatile`（v1.19.72 第四轮明确）
      *
      * 写入在 `synchronized(collectorLock)` 内（startTicker），
      * 读取却在**协程里**（runTickerCollector / tickJob 的 while）——
      * 那个读取**不在**任何锁内。
      *
-     * 没有 @Volatile 时，协程可能一直读到缓存的旧引用：
+     * 没有 `@Volatile` 时，协程可能一直读到缓存的旧引用：
      * 旧 collector 会认为"我还是当前代"，于是继续重建 tickJob
-     * ——违反任务书 5.3「旧 collector 在新一代启动后不得重新创建 tickJob」。
+     * —— 违反任务书 5.3「旧 collector 在新一代启动后不得重新创建 tickJob」。
      *
-     * 注意：@Volatile 保证**可见性**，不保证"读-判-用"的原子性。
-     * 这里的原子性由 startTicker 的锁保证（换代是串行的），
+     * 注意：`@Volatile` 只保证**可见性**，不保证"读-判-用"的原子性。
+     * 原子性由 startTicker 的锁保证（换代是串行的），
      * 协程侧只需要"能看到最新的 gate 引用"即可。
+     *
+     * ⚠️ 这个注解**原本就有**（v1.18.4 引入）。第四轮我一度又加了一个，
+     * 导致 CI 报 "This annotation is not repeatable" —— 改成
+     * 把新增说明合并进这段已有 KDoc，不重复标注。
      */
     @Volatile
     private var _tickerGate: Any = Any()
