@@ -84,15 +84,14 @@ object CacheCleaner {
         return (before - sizeBytes(context)).coerceAtLeast(0L)
     }
 
-    /**
-     * 歌词缓存的真实占用（v1.19.74 新增，任务书 6.2 / C13）。
-     *
-     * 与 [LyricDiskCache.stats] 同口径：只算 `cacheDir/lyrics` 下的
-     * 正式缓存文件。**不要**用 [sizeBytes]（那是整个 cacheDir，
-     * 大头是 Coil 封面）去对照歌词容量上限。
-     */
-    fun lyricCacheStats(context: Context): org.eu.dinghongyu.autolyrics.lyric.LyricCacheStats =
-        org.eu.dinghongyu.autolyrics.lyric.LyricDiskCache(context.cacheDir).stats()
+    // v1.19.79 第六轮（P1-C 第 7 条）：**删除 `lyricCacheStats()`**。
+    //
+    // 它在第五轮加进来后**从未被任何代码调用**：
+    // `AdvancedPage` 直接用的是 `LyricRepository.cacheStats()`（复用单例，
+    // 不新建实例）。而这个函数每次调用都会 `LyricDiskCache(context.cacheDir)`
+    // 新建一个对象 —— 留着只会诱导后来者误用它、多建实例。
+    //
+    // 统计入口统一为 `LyricRepository.cacheStats()`。
 
     fun format(bytes: Long): String = when {
         bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)

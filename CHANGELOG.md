@@ -29,6 +29,98 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.79 · build157
+
+### Fixes: settings that never ran, a refresh that could be lost, and a layout that could not scroll / 从未运行的设置、会丢失的刷新、无法滚动的布局
+
+**English**
+
+No new features. Several of the four cache sliders and the floating-window layout were
+wired to code that never actually executed.
+
+**The capacity sliders now trigger eviction.** The debounce listener had its
+`LaunchedEffect` keyed on the very state it was watching, so changing a value tore the
+effect down, the rebuilt flow emitted the new value once, and `drop(1)` discarded that
+only emission — the collect block never ran, not once. Lowering the file limit from 500 to
+20 did nothing until the process restarted. The listener is now created once per screen
+and the "did it actually change" decision moved into a small production class that the
+tests drive directly.
+
+**Clearing caches updates the numbers on screen.** The settings page's comment claimed
+maintenance reported back after clearing, but the composable took no callback at all. It
+does now, and the usage figures are re-read from disk afterwards. The unused
+`lyricCacheStats()` helper was deleted rather than left as a second way to build a cache
+instance.
+
+**A refresh request can no longer be lost.** Releasing the execution slot and checking
+for pending work were two separate operations, so a request arriving in between marked
+itself pending and then had nobody left to run it. Those two steps are now one atomic
+handoff: either the current runner continues, or the slot is released with nothing
+pending.
+
+**Clearing the cache can no longer be undone by an in-flight request.** The epoch was
+captured after the converter warm-up, so a request that started before a clear could read
+the post-clear epoch and write its result anyway. It is captured at the very entry point
+now, and the epoch check plus the write happen inside one critical section instead of
+being separated by a window.
+
+**An expiring read no longer deletes a newer entry.** Expiry was judged outside the lock
+and then removed by key unconditionally, so a concurrent write could be deleted by a read
+that had already decided the *old* entry was stale. Removal is now conditional on the
+entry still being the same object.
+
+**The floating window can always reach its own buttons.** The colour panel's fixed
+overhead was estimated at 110dp; measuring the actual component structure gives about
+166dp (the panel header and the colour preview were not counted at all). Because that
+constant also drove the "do we need to scroll" threshold, heights between roughly 310 and
+366dp were judged *not* to need scrolling and overflowed. Scrolling is now always present
+— short content simply does not scroll — and dragging the window was moved to a parent
+node so the scroll gesture and the window drag no longer compete for the same events on
+the same node.
+
+**Also**: pinned-source results are now read from the in-memory cache instead of only
+being written to it; the per-track lock map became a fixed 64-shard array (it grew without
+bound and could never be pruned safely); `isValidTimelineLyric`, the old `select()` entry
+point and a stale `CacheAdmissionTest` reference are gone; two `!!` unwraps on translations
+became local vals; the two copies of the plain-text check became one; and a failed cache
+write no longer counts toward the eviction threshold.
+
+**中文**
+
+本版**不含新功能**。四个缓存滑块与悬浮窗布局中有几处接的是从未真正执行的代码。
+
+**容量滑块现在真的会触发淘汰。** 那段防抖监听的 `LaunchedEffect` 把 key 建在了它自己
+要监听的状态上 —— 值一变 effect 就被拆掉，重建的 flow 只发射一次新值，又被 `drop(1)`
+丢掉，于是 collect 块**一次都没执行过**。把文件上限从 500 改成 20，在进程重启前什么都
+不会发生。现在监听整个页面只建一次，"值到底变没变"的判断移进一个小生产类，测试直接驱动它。
+
+**清理缓存后数字会更新。** 设置页注释声称维护板块清理后会回调，但那个 composable
+**根本没有参数**。现在有了，清理后重新从磁盘读取占用。没人用的 `lyricCacheStats()`
+被删掉，而不是留着当"第二种创建缓存实例的方式"。
+
+**刷新请求不会再丢失。** "释放执行权"和"检查有没有待处理请求"是两个独立操作，
+落在这中间到达的请求会把自己标为 pending，然后**没有执行者来消费它**。
+现在这两步是一次原子交接：要么当前执行者继续，要么带着"无待办"释放。
+
+**清理不会再被在途请求撤销。** epoch 原先在词表预热**之后**才取，于是清理前发起的
+请求可能读到清理后的新值、照样把结果写下去。现在在函数入口就取，且"校验 epoch + 写入"
+在同一临界区内完成，不再有窗口。
+
+**过期读取不会删掉更新的条目。** 过期判断在锁外做、然后无条件按 key 删除，
+并发写入可能被一次"已经判定旧条目过期"的读取删掉。现在删除前要求该 key 仍是同一个对象。
+
+**悬浮窗永远能触到自己的按钮。** 色轮面板的固定高度开销原估 110dp，按实际组件结构测量
+约 166dp（面板顶栏和颜色预览这两块**完全没算**）。而那个常量同时决定"要不要滚动"的
+阈值，于是在约 310~366dp 之间会被判为**不需要滚动**从而溢出。现在滚动始终存在
+（内容短就不会滚），拖窗口手势移到父节点，滚动与拖窗口不再在同一节点抢同一批事件。
+
+**其他**：pin 来源的结果现在会从内存缓存读，而不只是往里写；按曲目的锁表改成固定的
+64 分片数组（原来无界增长且无法安全回收）；`isValidTimelineLyric`、旧 `select()` 入口
+与一处失效的 `CacheAdmissionTest` 引用已删除；两处翻译的 `!!` 改为局部变量；
+两份纯文本判据合并为一处；写入失败不再计入淘汰阈值。
+
+---
+
 ## v1.19.78 · build156
 
 ### Fixes: settings page now reports and enforces the same files / 设置页现在报告并约束同一批文件

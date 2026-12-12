@@ -116,8 +116,7 @@ internal class MemoryLyricCache(
             // 若真出现，按"已过期"处理而不是"永久有效"。
             // 静默地把它当有效，正是"时间异常导致缓存永不失效"那类 bug 的成因。
             if (age < 0 || age > ttlMs) {
-                // 只删这一条，不清整个 LRU（任务书 3.2 明确要求）
-                synchronized(lock) { lru.remove(key) }
+                removeIfSame(key, entry)
                 return null
             }
         }
@@ -135,6 +134,43 @@ internal class MemoryLyricCache(
         if (isPlainTextFallback(result)) return
         synchronized(lock) {
             lru[key] = Entry(result, clock())
+        }
+    }
+
+    /**
+     * ⭐ **条件删除**：只有 map 里当前仍是这一个（同一对象引用）时才删。
+     *
+     * ## 修复的误删竞态（v1.19.79 第六轮，P2-F）
+     *
+     * 修复前：
+     * ```
+     * synchronized(lock) { entry = lru[key] }      // ① 拿到旧 Entry
+     * // 锁外判过期…
+     * synchronized(lock) { lru.remove(key) }        // ② 无条件按 key 删
+     * ```
+     *
+     * 交错：
+     * ```
+     * A: ① 拿到旧 Entry（已过期）
+     * B: put(key, 新 Entry)          ← 有效的新值写入
+     * A: ② lru.remove(key)            ← 把 B 刚写的新值删掉
+     * ```
+     * 结果是"刚缓存好的结果被一个正在过期的旧读取顺手删掉" ——
+     * 用户视角是"偶发地刚取到的歌词立刻又没了"。
+     *
+     * ## 为什么用身份比较而不是 equals
+     *
+     * [Entry] 是 private data class，`equals` 比较字段值。
+     * 若新旧两条恰好字段相同（同一首歌同一来源重取），equals 为 true →
+     * 仍会误删。**引用相等**才是"还是不是同一条记录"的正确判据。
+     *
+     * ## 为什么不算破坏 LRU 顺序
+     *
+     * 只做一次 `remove`，`accessOrder` 链表按标准语义更新，无特殊处理。
+     */
+    private fun removeIfSame(key: String, expected: Entry) {
+        synchronized(lock) {
+            if (lru[key] === expected) lru.remove(key)
         }
     }
 
@@ -161,10 +197,10 @@ internal class MemoryLyricCache(
             CachePolicy.negativeTtlMs(settings)
         }
 
-    private fun isPlainTextFallback(result: LyricResult): Boolean {
-        val lyric = result.lyric ?: return false
-        return !lyric.plainText.isNullOrBlank() && lyric.lines.isEmpty()
-    }
+    // v1.19.79 第六轮（P2-M）：与 `LyricRepository` 共用同一份判据，
+    // 不再各写一遍（原来两处实现相同但分散，改一处会漏另一处）。
+    private fun isPlainTextFallback(result: LyricResult): Boolean =
+        result.lyric?.isPlainTextFallback() ?: false
 
     companion object {
         const val DEFAULT_CAPACITY = 64

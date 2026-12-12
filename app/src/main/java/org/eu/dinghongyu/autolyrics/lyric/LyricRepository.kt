@@ -40,7 +40,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 data class LyricResult(
     val lyric: Lyric?,
@@ -150,6 +149,14 @@ object LyricRepository {
      */
     private const val MEMORY_CACHE_SIZE = MemoryLyricCache.DEFAULT_CAPACITY
 
+    /**
+     * 取词互斥锁的分片数（v1.19.79 新增，见 [locks]）。
+     *
+     * 64 = 2^6，`% 64` 可被编译器优化为位与；冲突率 1/64，
+     * 对本项目"同时只有一首歌在查"的负载完全够用。
+     */
+    private const val LOCK_SHARDS = 64
+
     fun sourceName(id: String): String = allSources.firstOrNull { it.id == id }?.displayName ?: id
 
     private lateinit var app: Context
@@ -186,31 +193,16 @@ object LyricRepository {
     private val memory = MemoryLyricCache(MEMORY_CACHE_SIZE)
 
     /**
-     * 缓存代号：每次「清理全部缓存」递增（v1.19.74 第五轮，任务书 7.3 / C12）。
+     * 缓存清理与写入的代号协调（v1.19.79 第六轮，P1-E）。
      *
-     * ## 要解决的竞态
+     * 修复前是 `AtomicInteger(cacheEpoch)` + 一把裸锁 `epochLock`，
+     * 判定与写入两处的协议靠人读注释维持。抽成 [CacheEpochGuard] 后：
+     * - "校验 + 写入"与"递增 + 清缓存"在**同一把锁**内，必然全序
+     * - 协议本身可被确定性测试（`LyricRepository` 是 object 无法单测）
      *
-     * ```
-     * 1. 歌词请求 A 正在联网
-     * 2. 用户点「清理全部缓存」→ 内存 + 磁盘被清空
-     * 3. A 返回 → writeCache() 把清理**之前**发起的结果写回去
-     * 4. 用户切回那首歌 → 命中缓存 → 清理形同没做
-     * ```
-     *
-     * ## 做法
-     *
-     * - 清理时 `incrementAndGet()`
-     * - 取词开始时把当前代号记在本次请求里（[load] 内）
-     * - 写入前比对：代号变过 → 丢弃这次写
-     *
-     * 为什么不在清理时"取消所有在途请求"：那会连带影响正常显示
-     * （任务书 7.3：「不得取消不相关的播放状态或影响正常歌词显示」）。
-     * 让它们跑完但**不写缓存**，既干净又不影响当前这首歌的展示。
-     *
-     * 用 AtomicInteger 而不是 Long：递增频率极低（用户手动点清理），
-     * Int 回绕在现实中不可达。
+     * 见 [CacheEpochGuard] 的 KDoc 了解要解决的两个竞态。
      */
-    private val cacheEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+    private val cacheEpoch = CacheEpochGuard()
 
     /** 读内存缓存。过期条目会被移除并返回 null。 */
     private fun memoryGet(key: String): LyricResult? =
@@ -252,8 +244,12 @@ object LyricRepository {
      * 递增后代号变过，那些请求的写入会被 [writeCache] 丢弃。
      */
     fun trimMemoryCache() {
-        cacheEpoch.incrementAndGet()
-        memory.clear()
+        // ⭐ v1.19.79（P1-E）：与 [writeCache] 用同一把锁，保证"递增 epoch + 清缓存"
+        // 与"校验 epoch + 写缓存"不会交错。
+        //
+        // 若不加锁：写入方在 ①（校验）通过后、②（写盘）之前，清理方完成了
+        // 递增与清空 —— 旧请求的写入仍会落地，清理形同没做。
+        cacheEpoch.bump { memory.clear() }
     }
 
     /**
@@ -273,21 +269,58 @@ object LyricRepository {
      * 查 A 歌不会挡住查 B 歌，同一首歌的并发请求仍会被正确合并
      * （第二个进来时会命中 memory 缓存或等第一个的结果）。
      */
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    /**
+     * 按 key 分片的**固定数量**互斥锁（v1.19.79 第六轮，P2-H）。
+     *
+     * ## 修复前：`ConcurrentHashMap<String, Mutex>` 无界增长
+     *
+     * 原来每个出现过的曲目 key 都会永久留下一个 `Mutex`，全库**没有删除点**。
+     * 注释自己解释了为什么不能删：
+     * > 用完不删除，避免「删了锁但别人正等着」导致并发保护失效
+     *
+     * 那个顾虑是对的 —— `withLock` 结束后 `locks.remove(key)` 会让
+     * "等待中的协程"与新来的协程拿到**两把不同的锁**，同一 key 被并发处理，
+     * 正是这套机制要防的事。
+     *
+     * 但"不删"换来的是**无界增长**：常驻前台服务 + 长期使用（几千首），
+     * 进程里会积几千个 Mutex。单个很小（几十字节），但这是**没有上界**的泄漏。
+     *
+     * ## 现在：固定 64 个分片
+     *
+     * `shard = abs(key.hashCode()) % 64`，取那一个。
+     *
+     * - **结构上不可能增长**：数组长度固定，与播放过多少首歌无关
+     * - **不存在双锁问题**：同一 key 永远映射到同一个分片，天然互斥
+     * - **不需要任何删除/回收逻辑**，也就没有"删了别人还在等"的竞态
+     *
+     * ## 代价：不同 key 偶发串行（可接受）
+     *
+     * 两个不同 key 落到同一分片时会互相等待 —— 概率 1/64。
+     * 但本项目**并发取词极少**（正常播放时同一时刻只有一首歌在查），
+     * 而锁内是"整条多源回退链"（最多十几秒）—— 这点偶发等待
+     * 相对"内存无界泄漏"是完全值得的。
+     *
+     * 为什么是 64：与内存缓存槽数同量级，分片够细（冲突率 1.6%），
+     * 又不会为了"更细"引入超过实际并发量的对象数。
+     */
+    private val locks: Array<Mutex> = Array(LOCK_SHARDS) { Mutex() }
 
     /**
-     * 取这首歌对应的锁；用完**不删除**，避免「删了锁但别人正等着」导致并发保护失效。
+     * 取这首歌对应的锁。
      *
-     * ## 为什么用 computeIfAbsent 而不是 getOrPut
+     * ⚠️ 不需要（也不允许）删除 —— 分片是**共用**的，
+     * "删除分片"会让等待者与新来者拿到不同的锁，破坏互斥。
      *
-     * `getOrPut` 是「先 get，为 null 再 put」两步，**中间有竞态窗口**：
-     * 两个线程同时请求同一首歌时可能各自new 出一个 Mutex，后写的覆盖先写的，
-     * 于是两个协程各自持有**不同的锁** —— 恰好就是本次改动要防的那个场景失效了。
-     * 而且这种 bug「平时不出事，出事就是并发保护完全没了」，最难查。
-     *
-     * `computeIfAbsent` 是 ConcurrentHashMap 的原子操作，直接返回唯一那把锁。
+     * `hashCode()` 可能为 `Int.MIN_VALUE`，其 `abs()` 仍是负数
+     * （`abs(Int.MIN_VALUE) == Int.MIN_VALUE`），直接用会数组越界。
+     * 所以用 `and Int.MAX_VALUE` 把符号位清掉 —— 等价于取非负值且不会溢出。
      */
-    private fun lockFor(key: String): Mutex = locks.computeIfAbsent(key) { Mutex() }
+    private fun lockFor(key: String): Mutex =
+        // ⚠️ 括号必须写清楚：Kotlin 里 `and` 是**中缀函数**，优先级**低于** `%`。
+        // 若写成 `hashCode() and Int.MAX_VALUE % LOCK_SHARDS`，
+        // 实际会被解析成 `hashCode() and (Int.MAX_VALUE % 64)` = `hashCode() and 63`
+        // —— 负数结果仍为负 → 数组越界崩。
+        locks[((key.hashCode() and Int.MAX_VALUE) % LOCK_SHARDS)]
 
     fun init(context: Context) {
         val appCtx = context.applicationContext
@@ -327,6 +360,22 @@ object LyricRepository {
     suspend fun load(track: TrackInfo, order: List<String>, forceRefresh: Boolean = false): LyricResult {
         if (track.isBlank()) return LyricResult(null, null)
 
+        // ⭐ v1.19.79 第六轮（P1-E）：**在真实请求入口就捕获 epoch**。
+        //
+        // ## 修复前的位置与它的漏洞
+        //
+        // 原来这行在 `ChineseConverter.awaitReady()` **之后**（约 356 行）。
+        // 而 `awaitReady()` 可能在冷启动时等词表加载（几十毫秒到更久）。
+        // 若用户在这段等待里点了「清理全部缓存」：
+        //   · cacheEpoch 已经递增
+        //   · 而我们读到的却是**递增后**的新值
+        //   → 这个"清理之前发起"的旧请求被误判为"清理之后的新请求"
+        //   → 清理完它照样把结果写回缓存，清理被绕过。
+        //
+        // 现在放在函数第一行（track 判空之后），**早于任何可能挂起的操作**：
+        // 之后所有 awaitReady / 网络 / 解析都发生在代号已固定的前提下。
+        val epochAtStart = cacheEpoch.current()
+
         // v1.19.69（P2-7）：耗时观测。只记录，不改变任何控制流。
         // 放在最外层是为了把「等词表 + 缓存查找 + 网络 + 解析」全部算进去——
         // 用户在意的正是「切歌后多久看到歌词」这个端到端时间。
@@ -344,16 +393,6 @@ object LyricRepository {
         ChineseConverter.awaitReady()
 
         val key = track.key()
-
-        // ⭐ v1.19.74（任务书 7.3）：记下本次取词开始时的缓存代号。
-        //
-        // 若取词期间用户点了「清理全部缓存」，[cacheEpoch] 会递增，
-        // 本次结果就**不再写入缓存**（但照常返回给 UI 显示 ——
-        // 不影响当前这首歌的展示，任务书要求"不得影响正常歌词显示"）。
-        //
-        // 没有这个校验，清理就会被"清理前发起的请求"重新污染，
-        // 用户点完清理、切回上一首，看到的还是旧歌词。
-        val epochAtStart = cacheEpoch.get()
 
         // 手动锁定来源：跳过缓存与自动回退，直接按指定源/候选取词
         //
@@ -381,8 +420,26 @@ object LyricRepository {
             //
             // `forceRefresh = true`（用户手动重取）时跳过 —— 否则"重取"没意义。
             if (!forceRefresh) {
+                // ⭐ v1.19.79 第六轮（P1-B）：**先读内存，再读磁盘**。
+                //
+                // 修复前这里只有 `readCache(forcedKey)`（磁盘），而下面
+                // 无条件 `memoryPut(forcedKey, result)` —— 结果写进 64 槽 LRU
+                // 之后**永远没人读**，白占一个位置（全库 `memoryGet(forcedKey)`
+                // 零调用）。
+                //
+                // pin 状态下切歌回来是最典型的场景：内存命中可以完全跳过
+                // 磁盘读 + JSON 解析，这正是内存缓存存在的意义。
+                //
+                // 隔离性不变：forcedKey 带 `forced:<sourceId>:` 前缀，
+                // 与自动搜索的 key 空间互不可见。
+                memoryGet(forcedKey)?.let {
+                    stage = LyricPerfTrace.Stage.MEMORY_CACHE
+                    return it
+                }
                 readCache(forcedKey)?.let {
                     stage = LyricPerfTrace.Stage.DISK_CACHE
+                    // 从磁盘捞回来的，顺手填内存 —— 下次切回就命中内存
+                    memoryPut(forcedKey, it)
                     return it
                 }
             }
@@ -469,9 +526,11 @@ object LyricRepository {
             // 写入时机见下方 writeCache 的注释。
             val rLyric = r.lyric
             val isPlain = rLyric != null && isPlainTextFallback(rLyric)
-            // 清理期间发起的请求不写内存（否则清理立刻被绕过）
-            if (!r.networkFailed && !isPlain && cacheEpoch.get() == epochAtStart) {
-                memoryPut(key, r)
+            // ⭐ v1.19.79（P1-E）：内存写入同样要"校验 + 写入"原子。
+            // 修复前只在这行判了一次 epoch，与 memoryPut 之间有窗口：
+            // 清理恰好落在中间时，内存缓存会被旧结果重新填充。
+            if (!r.networkFailed && !isPlain) {
+                cacheEpoch.writeIfCurrent(epochAtStart) { memoryPut(key, r) }
             }
             r
         }
@@ -935,7 +994,6 @@ object LyricRepository {
      * | --- | --- | --- |
      * | [isPlaceholder] | 无任何可用内容（空 / "暂无歌词" / "纯音乐"） | 丢弃 |
      * | [isPlainTextFallback] | 有内容但无时间轴 | 暂存为降级 |
-     * | [isValidTimelineLyric] | 有时间轴且行数达标 | 命中，可写正缓存 |
      *
      * **纯文本不属于占位**——它有内容，只是不能滚动。所以这里对纯文本返回 false。
      */
@@ -960,17 +1018,10 @@ object LyricRepository {
      *  - **可以**作为最后的降级返回给用户（总比空白好）
      *  - **不可以**进入普通的 30 天时间轴正缓存（见 [writeCache]）
      */
-    private fun isPlainTextFallback(lyric: Lyric): Boolean =
-        !lyric.plainText.isNullOrBlank() && lyric.lines.isEmpty()
+    // v1.19.79 第六轮（P2-M）：实现已提取到 `Lyric.isPlainTextFallback()`，
+    // 与 `MemoryLyricCache` 共用同一份判据（原来两处各写一遍）。
+    private fun isPlainTextFallback(lyric: Lyric): Boolean = lyric.isPlainTextFallback()
 
-    /**
-     * **有效时间轴歌词**：可以正常显示并滚动。
-     *
-     * 这是唯一允许写进普通正缓存的形态（v1.19.72 第 2 项：真正接入 [writeCache]）。
-     *
-     * 条件：无 plainText、有行、行数达标、非占位。
-     */
-    private fun isValidTimelineLyric(lyric: Lyric): Boolean =
         lyric.plainText.isNullOrBlank() &&
             lyric.lines.isNotEmpty() &&
             !isPlaceholder(lyric)
@@ -1002,7 +1053,33 @@ object LyricRepository {
     private fun writeCache(
         key: String,
         result: LyricResult,
-        epochAtStart: Int = cacheEpoch.get(),
+        epochAtStart: Int = cacheEpoch.current(),
+    ) {
+        // ⭐ v1.19.79（P1-E）：**epoch 校验与写入必须在同一临界区内**。
+        //
+        // 修复前检查与 diskCache.write 之间有窗口：清理恰好落在这个窗口里，
+        // 清理前发起的旧请求仍会把结果写下去 → 清理被绕过。
+        // 现在整个写入过程与 [trimMemoryCache] 的「递增 epoch + 清内存」互斥，
+        // 两者必然全序，不存在交错。
+        //
+        // 临界区内只有一次 stamp 读 + 一次内存/小文件写，不跨网络。
+        // 用 guard 的 writeIfCurrent：校验与写入在同一临界区，
+        // 不再有"检查通过 → 清理发生 → 写入落地"的窗口。
+        cacheEpoch.writeIfCurrent(epochAtStart) {
+            writeCacheLocked(key, result, epochAtStart)
+        }
+    }
+
+    /**
+     * [writeCache] 的实际实现（调用方必须已通过 [CacheEpochGuard.writeIfCurrent] 校验）。
+     *
+     * 抽出来是为了让锁的范围一眼可见 —— 长函数里 `synchronized` 的结束位置
+     * 很容易看错，那正是"看起来加了锁其实没包住"这类 bug 的来源。
+     */
+    private fun writeCacheLocked(
+        key: String,
+        result: LyricResult,
+        epochAtStart: Int,
     ) {
         // ⭐ v1.19.74（任务书 7.3）：清理期间发起的请求不写盘。
         //
@@ -1012,7 +1089,9 @@ object LyricRepository {
         //
         // 注意：这里只是"不写缓存"，**不影响本次结果的返回与显示**。
         // 任务书 7.3 要求"不得影响正常歌词显示"，所以不能连结果一起丢弃。
-        if (epochAtStart != cacheEpoch.get()) return
+        // ⚠️ 这里**不再**重复校验 epoch —— 由 [CacheEpochGuard.writeIfCurrent]
+        // 在调用本函数**之前**、同一临界区内完成。写两层反而让人以为
+        // "校验在别处"，掩盖真正的同步点。
 
         // 网络失败不落盘：若是把「没查成」写成负缓存，
         // 熄屏切歌时的一次网络抖动就会把这首歌锁死 3 天，
@@ -1023,7 +1102,8 @@ object LyricRepository {
         //
         // ## 修复前的问题
         //
-        // 上一版加了 `isValidTimelineLyric`，但**从未被调用**——是个死函数。
+        // v1.19.79：`isValidTimelineLyric` 已**删除**（全库零调用，是死函数）。
+        // 真正生效的准入判据是 `shouldCacheToTimelineSlot()`，见其 KDoc。
         // 于是纯文本降级结果照样走 `diskCache.write(key, result)`，
         // 写进普通的 30 天时间轴正缓存。后果：
         //

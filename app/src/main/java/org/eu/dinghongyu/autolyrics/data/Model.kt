@@ -79,6 +79,33 @@ data class Lyric(
 )
 
 /**
+ * 是否为**纯文本降级**结果：有文字但没有时间轴（v1.19.79 新增）。
+ *
+ * ## 为什么它必须是**唯一**实现
+ *
+ * 这个判据原来在两处各写了一遍：
+ * - `LyricRepository.isPlainTextFallback(lyric: Lyric)`
+ * - `MemoryLyricCache.isPlainTextFallback(result: LyricResult)`
+ *
+ * 语义完全相同（后者只是先解出 `result.lyric`），但分散在两处意味着
+ * **改一处会漏另一处** —— 而这两处控制的正是"要不要把这个结果缓存下来"，
+ * 一旦不一致就会出现"内存认为是降级、磁盘认为不是"这类难以排查的错配。
+ *
+ * ## 判据的含义
+ *
+ * - `plainText` 非空白 → 确实拿到了文字
+ * - `lines` 为空 → **没有时间轴**，所以不能滚动
+ *
+ * 两者同时成立才是"降级"：有内容但不可用。这种结果**不该进缓存**
+ * （包括内存与磁盘），否则会永久剥夺"去别的源找可滚动版本"的机会。
+ *
+ * ⚠️ 不要为了"更严格"往这里加行数阈值等条件 ——
+ * 那会改变歌词识别规则，属于产品行为变更。
+ */
+fun Lyric.isPlainTextFallback(): Boolean =
+    !plainText.isNullOrBlank() && lines.isEmpty()
+
+/**
  * 进度刷新精度档位。
  *
  * 逐字歌词对时间精度敏感：档位越高，逐字染色越贴合，但轮询越密、耗电越多。

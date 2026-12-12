@@ -21,7 +21,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eu.dinghongyu.autolyrics.i18n.tr
+import org.eu.dinghongyu.autolyrics.util.CapacityChangeTracker
 import org.eu.dinghongyu.autolyrics.lyric.LyricCacheStats
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
@@ -97,11 +98,51 @@ fun AdvancedPage() {
     //
     // 依赖 cacheMaxFiles / cacheMaxMegabytes 两个值：
     // 只有容量变化才需要 prune；改 TTL 不需要（TTL 是读取时判定的）。
-    LaunchedEffect(s.cacheMaxFiles, s.cacheMaxMegabytes) {
+    // ⚠️ v1.19.79 第六轮（P0-A）：**这段之前是完全失效的**。
+    //
+    // ## 修复前的写法与它的死因
+    //
+    // ```
+    // LaunchedEffect(s.cacheMaxFiles, s.cacheMaxMegabytes) {
+    //     snapshotFlow { s.cacheMaxFiles to s.cacheMaxMegabytes }
+    //         .drop(1)
+    //         .debounce(400)
+    //         .collect { prune() }
+    // }
+    // ```
+    //
+    // 三步推导，全程无需运行时：
+    //   1. 用户改容量 → `s` 变化 → **LaunchedEffect 的 key 变化** → 旧 Effect 被取消
+    //   2. 新 Effect 重建 `snapshotFlow`，它**立即发射当前值**（此时已是新值）
+    //   3. 这次首发射被 **`drop(1)` 丢弃** → 之后状态不再变化 → 没有第二次发射
+    //
+    // 结果：`collect` 的 lambda **从进入页面到离开页面一次都没执行过**。
+    // 不是"有时不触发"，是"从来没触发"。
+    //
+    // 根因：**把 key 建在了它自己要监听的那组状态上** —— 状态一变 Effect 就
+    // 重建，而重建后的新流首个值必被 drop，等于自我否定了监听。
+    //
+    // ## 现在
+    //
+    // `LaunchedEffect(Unit)`：**整个页面生命周期只建一次**，永不因状态变化重建。
+    // 去掉 `drop(1)`：只在"值确实变化过"时触发清理，判据交给
+    // `distinctUntilChanged` + 一个初始基线（而不是靠丢首发射）。
+    //
+    // 基线用 `remember` 存"上次已处理的容量"，首次收集时直接写入基线、
+    // 不执行清理（进入页面不该清一次），之后每次变化才清。
+    LaunchedEffect(Unit) {
+        // 变化判据交给生产类，测试直接验证它（而不是在测试里复制一份 if）
+        val tracker = CapacityChangeTracker(
+            initialFiles = s.cacheMaxFiles,
+            initialMegabytes = s.cacheMaxMegabytes,
+        )
         snapshotFlow { s.cacheMaxFiles to s.cacheMaxMegabytes }
-            .drop(1)          // 跳过首次发射（进入页面不该触发一次清理）
-            .debounce(400)    // 用户停手 400ms 后
-            .collect {
+            // 同一组值重复发射（例如别的设置变化引起的重组）不该重复清理
+            .distinctUntilChanged()
+            .debounce(400)   // 用户停手 400ms 后
+            .collect { (files, megabytes) ->
+                // 首发射 / 未变化 → 不清理（原 drop(1) 的语义，但不再丢事件）
+                if (!tracker.onObserved(files, megabytes)) return@collect
                 withContext(Dispatchers.IO) { LyricRepository.requestDiskPrune() }
                 // 清理完再取一次统计，让界面立刻反映新占用
                 statsVersion++
@@ -246,7 +287,8 @@ fun AdvancedPage() {
 
         // v1.19.62：「维护」板块从关于页移到这里（用户指定）。
         // 清缓存、重取歌词与上面的缓存规则是同一类操作，放一起更好找。
-        MaintenanceSection()
+        // ⭐ v1.19.79（P1-C）：接上清理完成回调 —— 清理后立刻重取真实磁盘统计。
+        MaintenanceSection(onCacheCleared = { statsVersion++ })
 
         Spacer(Modifier.height(24.dp))
     }

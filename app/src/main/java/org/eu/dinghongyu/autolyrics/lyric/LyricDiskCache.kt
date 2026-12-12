@@ -65,7 +65,12 @@ internal class LyricDiskCache(
     private val policy: () -> Settings = { SettingsStore.current() },
 ) {
 
-    /** 写入计数：累计到 [PRUNE_EVERY_N_WRITES] 触发一次运行期 prune。 */
+    /**
+     * **成功写入**计数：累计到 [PRUNE_EVERY_N_WRITES] 触发一次运行期 prune。
+     *
+     * 语义明确为"成功"：rename 失败的路径会提前 return，不经过这里。
+     * （v1.19.79 修正 —— 修复前失败也计数，与注释不符。）
+     */
     private val writeCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** 防止多个 prune 并发执行同一目录。 */
@@ -397,6 +402,13 @@ internal class LyricDiskCache(
                 // rename 失败在同一文件系统内几乎不会发生（都写在 cacheDir 下），
                 // 真正可能的是权限问题 —— 那种情况本来也写不进去。
                 tmp.delete()
+                // ⭐ v1.19.79 第六轮（P2-N）：rename 失败 → **不计数、不触发 prune**。
+                //
+                // 修复前这段计数在 `if (!renameTo)` 块**之后**，
+                // 所以写入失败也计数 —— 与"写入成功计数"的注释矛盾。
+                // 失败时提前返回：既不该触发容量检查（这次没产出文件），
+                // 也不该让计数器虚高（会让 prune 频率偏离设计）。
+                return
             }
 
             // ⭐ v1.19.74（P0-4）：**运行期低频容量维护**。
@@ -411,9 +423,13 @@ internal class LyricDiskCache(
             // 每次切歌取词都做一遍是明显的热路径 IO 浪费
             // （任务书 4.2 明确禁止「每次写入无条件完整扫描」）。
             //
-            // 改成：写入成功计数，累计到阈值才触发一次。
+            // 改成：**成功写入**计数，累计到阈值才触发一次。
             // 阈值 8 是折中：500 文件上限下，8 次写入最多产生 8 个超额文件，
             // 有界且很小；而扫描频率降到 1/8。
+            //
+            // ⚠️ "成功"是有实义的：rename 失败会提前 return（见上），
+            // 所以只有真正落盘的写入才计数。修复前它计在失败分支之后，
+            // 是"尝试次数"而不是"成功次数" —— 与注释矛盾（P2-N）。
             if (writeCounter.incrementAndGet() >= PRUNE_EVERY_N_WRITES) {
                 writeCounter.set(0)
                 maybePruneAsync()

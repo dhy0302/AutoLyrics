@@ -432,19 +432,40 @@ object PlaybackMonitor {
             return
         }
         AppScope.io.launch {
+            // ⭐ v1.19.79 第六轮（P1-D）：**修复 lost-wakeup**。
+            //
+            // 修复前是：
+            //     do { update() } while (consumePending())
+            //     finally { finish() }
+            //
+            // `consumePending()` 返回 false 与 `finish()` 之间有一个窗口：
+            // 此时 inFlight 仍是 true，新请求只能 markPending；
+            // 等 finish() 释放后，pending 已无人消费 → **最后一次刷新丢失**。
+            //
+            // 现在用 [RefreshCoordinator.finishOrContinue] 做**原子交接**：
+            // 「释放执行权」与「检查 pending」在同一个临界区内完成 ——
+            // 要么由当前执行者继续（不丢），要么真正释放（后面的人能进来）。
+            //
+            // 为什么不再用 while + finally：
+            // do/while 的判定与 finally 分处两段代码，天然无法原子。
+            // 改成"跑一轮 → 问一次是否继续"的显式循环更直接。
             try {
-                do {
+                while (true) {
                     // 代号由 update() 自己领（见其 KDoc：每次 update 领一个新号，
                     // 才能覆盖 ticker / 回调等不经 requestRefresh 的路径）。
                     runCatching { update() }
                         .onFailure {
                             lastError = "${it.javaClass.simpleName}: ${it.message}（$reason）"
                         }
-                } while (refreshCoordinator.consumePending())
-            } finally {
-                // 必须在 finally：否则一次异常就会让 inFlight 永久为 true，
-                // 此后所有 requestRefresh 都只会 markPending、永远不执行。
+                    // 原子交接：还有 pending 就自己继续，否则释放并退出
+                    if (!refreshCoordinator.finishOrContinue()) break
+                }
+            } catch (t: Throwable) {
+                // 走到这里说明 finishOrContinue 之前的逻辑抛了非 runCatching 覆盖的异常
+                //（理论上不会有 —— update 已被 runCatching 包住）。
+                // 仍然必须保证执行权被释放，否则永久卡死。
                 refreshCoordinator.finish()
+                throw t
             }
         }
     }

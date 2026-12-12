@@ -90,7 +90,7 @@ class LyricResultSelectorTest {
         val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
         val pools = listOf(pool(src, "1" to 1.0))
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
         assertNotNull("应命中", r)
         assertEquals("应来自 s1", "s1", r!!.fromSourceId ?: "null")
         assertEquals("应取过候选 1", listOf("1"), src.fetched)
@@ -102,7 +102,7 @@ class LyricResultSelectorTest {
         val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
         val pools = listOf(pool(src, "1" to 0.80))
 
-        val r = selector().select(pools, 0.95, 1, mutableListOf<SourceAttempt>()) {}
+        val r = selector().selectWithFallback(pools, 0.95, 1, mutableListOf<SourceAttempt>()) {}.hit
         assertNull("0.80 < 0.95 不应命中", r)
         assertTrue("不应发起任何取词", src.fetched.isEmpty())
     }
@@ -120,7 +120,7 @@ class LyricResultSelectorTest {
         val second = FakeLyricSource("s2", responses = mapOf("2" to okRaw("B")))
         val pools = listOf(pool(first, "1" to 1.0), pool(second, "2" to 1.0))
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
         assertEquals("应优先第一个源", "s1", r!!.fromSourceId ?: "null")
         assertTrue("第二个源不应被取词", second.fetched.isEmpty())
     }
@@ -135,7 +135,7 @@ class LyricResultSelectorTest {
         // 注意：SourcePool 的 ranked 由调用方保证降序（这是它文档里的契约）
         val pools = listOf(pool(src, "high" to 0.99, "low" to 0.90))
 
-        selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}
+        selector().selectWithFallback(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}.hit
         assertEquals("应先试高分候选", listOf("high"), src.fetched)
     }
 
@@ -158,7 +158,7 @@ class LyricResultSelectorTest {
         val attempts = mutableListOf<SourceAttempt>()
         var failedCalls = 0
 
-        val r = selector().select(pools, 0.90, 1, attempts) { failedCalls++ }
+        val r = selector().selectWithFallback(pools, 0.90, 1, attempts) { failedCalls++ }.hit
 
         assertNotNull("应继续试到候选 2 并命中", r)
         assertEquals("应按顺序试两个", listOf("1", "2"), src.fetched)
@@ -181,7 +181,7 @@ class LyricResultSelectorTest {
         val pools = listOf(pool(src, "1" to 1.0, "2" to 0.95))
         var failedCalls = 0
 
-        val r = selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }
+        val r = selector().selectWithFallback(pools, 0.90, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }.hit
 
         assertNotNull("应继续命中候选 2", r)
         assertEquals("onFetchFailed 应被调用一次", 1, failedCalls)
@@ -194,7 +194,7 @@ class LyricResultSelectorTest {
         val pools = listOf(pool(src, "1" to 1.0))
         var failedCalls = 0
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }
+        val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }.hit
 
         assertNull("无歌词不应命中", r)
         assertEquals("「没歌词」不是网络失败，不应回调", 0, failedCalls)
@@ -220,7 +220,7 @@ class LyricResultSelectorTest {
         )
         val pools = listOf(pool(src, "1" to 1.0, "2" to 0.95))
 
-        val r = selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}
+        val r = selector().selectWithFallback(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("应跳过占位并命中候选 2", r)
         assertEquals("应试过两个候选", listOf("1", "2"), src.fetched)
@@ -244,7 +244,7 @@ class LyricResultSelectorTest {
 
         // 模拟多轮：阈值从 1.0 递降到 0.70
         for (t in listOf(1.0, 0.97, 0.95, 0.90, 0.85, 0.80)) {
-            sel.select(pools, t, 1, attempts) {}
+            sel.selectWithFallback(pools, t, 1, attempts) {}.hit
         }
 
         assertEquals(
@@ -259,7 +259,7 @@ class LyricResultSelectorTest {
     /** 空池表应安全返回 null。 */
     @Test
     fun `empty pools return null`() = runBlocking {
-        assertNull(selector().select(emptyList(), 0.70, 1, mutableListOf<SourceAttempt>()) {})
+        assertNull(selector().selectWithFallback(emptyList(), 0.70, 1, mutableListOf<SourceAttempt>()) {}.hit)
     }
 
     /** 池内空候选表应安全跳过。 */
@@ -267,7 +267,7 @@ class LyricResultSelectorTest {
     fun `empty ranked list is skipped`() = runBlocking {
         val src = FakeLyricSource("s1")
         val pools = listOf(SourcePool(src, emptyList()))
-        assertNull(selector().select(pools, 0.70, 1, mutableListOf<SourceAttempt>()) {})
+        assertNull(selector().selectWithFallback(pools, 0.70, 1, mutableListOf<SourceAttempt>()) {}.hit)
         assertTrue("不应发起取词", src.fetched.isEmpty())
     }
 }

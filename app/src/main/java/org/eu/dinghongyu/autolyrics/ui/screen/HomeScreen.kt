@@ -1284,10 +1284,19 @@ Column(
         )
     }
 
-    if (isActive && showTranslation && !line.translation.isNullOrBlank()) {
+    // ⭐ v1.19.79 第六轮（P2-L）：**消除 `!!`**。
+    //
+    // `line` 是 data class 的 val 属性，但 `line.translation` 的类型是 `String?`，
+    // 而 Kotlin **不会对属性访问做智能转换**（即使刚判过 isNullOrBlank）——
+    // 所以原来非 `!!` 不可。
+    //
+    // 改成先取到局部变量再判空：局部 `val` 可以智能转换，
+    // 既没有 `!!`，也没有改变任何显示行为（空/空白时仍然不渲染）。
+    val translationText = line.translation
+    if (isActive && showTranslation && !translationText.isNullOrBlank()) {
         Spacer(Modifier.height(4.dp))
         Text(
-            text = line.translation!!,
+            text = translationText,
             fontSize = 13.sp,
             lineHeight = 17.sp,
             color = baseColor.copy(alpha = 0.72f),

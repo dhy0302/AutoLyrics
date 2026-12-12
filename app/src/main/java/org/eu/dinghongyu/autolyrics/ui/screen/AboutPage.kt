@@ -700,7 +700,18 @@ private fun BackHeader(title: String, onBack: () -> Unit) {
  * 「精度 / 偏移 / 缓存」这类引擎参数；用户找「清缓存」时也更可能去关于。
  */
 @Composable
-internal fun MaintenanceSection() {
+/**
+ * 维护板块（清缓存 / 重取歌词 / 删字体）。
+ *
+ * @param onCacheCleared 「清理全部缓存」**成功完成后**回调（v1.19.79 新增）。
+ *   设置页用它刷新自己的缓存统计 —— 修复前 `AdvancedPage` 的注释写着
+ *   「由 MaintenanceSection 回调」，但这个函数**没有任何参数**，那句注释是假的，
+ *   于是清理完页面仍显示旧的文件数与占用。
+ *
+ *   只在真正清理完成（`CacheCleaner.clear` 返回、且没有抛异常）后调用，
+ *   失败时不假装成功（任务书 P1-C 第 4 条）。
+ */
+internal fun MaintenanceSection(onCacheCleared: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableStateOf(-1L) }
@@ -734,6 +745,10 @@ internal fun MaintenanceSection() {
                     ),
                     Toast.LENGTH_SHORT,
                 ).show()
+                // ⭐ 只在这里（清理确实完成后）通知外部刷新统计。
+                // `CacheCleaner.clear` 内部全部步骤都是 runCatching，
+                // 到这行说明清理流程已经走完；页面统计随之重取真实磁盘状态。
+                onCacheCleared()
                 LyricEngine.refresh(force = true)
             }
         }

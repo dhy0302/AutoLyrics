@@ -234,44 +234,77 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                 WHEEL_FIXED_OVERHEAD_DP.dp
             val wheelSize = availableForWheel
                 .coerceIn(MIN_WHEEL_DP.dp, minOf(MAX_WHEEL_DP.dp, compactionBase))
-            // 高度不足时启用滚动（阈值：可用高 < 最小面板高）
-            val needScroll = maxHeight <
-                (MIN_WHEEL_DP + WHEEL_FIXED_OVERHEAD_DP + OVERLAY_TOOLBAR_ALLOWANCE_DP).dp
 
-            Column(
+            // ⭐ v1.19.79 第六轮（P1-G）：滚动兜底改为**始终可用**，不再靠阈值猜。
+            //
+            // ## 修复前的判据与它的问题
+            //
+            // ```
+            // val needScroll = maxHeight < (MIN_WHEEL + FIXED_OVERHEAD + TOOLBAR).dp
+            // ```
+            // 两个毛病：
+            //  1. 三个常量里有一个（`WHEEL_FIXED_OVERHEAD_DP`）是错的（110 vs 实际 166）
+            //     → 阈值 310dp 而实际需 366dp → **310~366dp 全被误判为不需要滚动**
+            //  2. 它只对比"面板最小高"，**没算工具栏可能变成两行**（+≈38dp）
+            //     也没算歌词预览/标题行占掉的高度
+            //
+            // 任务书 G-2 明确要求「不能只根据宽度判断是否需要滚动」、
+            // 以及「当内容高度超过可用空间时，必须有可靠滚动方案」。
+            //
+            // ## 现在的做法
+            //
+            // 滚动容器**始终存在**，是否真的能滚交给内容自身高度决定：
+            // 内容比可用空间短 → `verticalScroll` 无副作用（不能滚就是不能滚）；
+            // 内容更长 → 一定能滚到「取消/确定」。
+            //
+            // 于是"阈值算错"这类问题从结构上消失了 —— 不再有"该滚却没滚"的窗口。
+            //
+            // 这层节点的开销可忽略（Compose 的 scroll modifier 在不可滚时
+            // 不做额外测量）。
+
+            // ⭐ v1.19.79 第六轮（P1-G）：**把"拖窗口"与"滚动"拆到两个节点**。
+            //
+            // ## 修复前的结构（同一节点，必然竞争）
+            //
+            // ```
+            // Column(
+            //     Modifier
+            //         .verticalScroll(...)                      ← 消费纵向拖动
+            //         .pointerInput { detectDragGestures {...} } ← 消费全方向拖动
+            // )
+            // ```
+            // 两个手势识别器挂在**同一个 Modifier 链**上，抢同一次
+            // ACTION_DOWN 之后的事件。我在注释里断言"子节点优先所以没问题"——
+            // 那是推理，不是测试；而且这里根本**没有父子之分**，是同一个节点。
+            // 实际表现：纵向拖动可能既滚动了列表又移动了窗口，或者两者都不动。
+            //
+            // ## 现在的结构
+            //
+            // ```
+            // Box(Modifier.pointerInput { detectDragGestures })  ← 只负责拖窗口
+            //   └ Column(Modifier.verticalScroll)                ← 只负责滚动内容
+            // ```
+            // 父子关系明确：**子节点（滚动）先拿到事件**，只有它不消费时
+            // 才轮到父节点（拖窗口）。这正是 Compose 的手势分派语义，
+            // 不再依赖"我以为的优先级"。
+            //
+            // 副作用（有意为之）：在可滚动区域上纵向拖动会滚动而**不会**移动窗口。
+            // 想移动窗口改用横向拖动，或先收起取色盘 —— 这比"两者都不响应"好得多。
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(bg, RoundedCornerShape(18.dp))
-                    // ⭐ v1.19.72 第四轮（3.1）：高度不足时启用垂直滚动。
-                    //
-                    // ## 为什么这是"兜底"而不是"主方案"
-                    //
-                    // 主方案是上面按实际可用高算出合适的 wheelSize（3.1 核心）。
-                    // 但存在一种情况它救不了：可用高**连最小面板都放不下**
-                    // （极端窄窗、分屏、21:9 横屏叠加多行工具栏）。
-                    // 那时无论怎么缩圆盘，取消/确定都会跑出去。
-                    //
-                    // 任务书 3.1 第 7 条明确禁止"简单地不断缩小圆盘来掩盖溢出"，
-                    // 所以必须有结构性兜底 —— 滚动就是它。
-                    //
-                    // ## 为什么不会抢走色轮/滑条的手势
-                    //
-                    // · 只在 needScroll == true 时才挂这个修饰符。
-                    //   正常设备（几乎所有手机竖屏、平板横屏）needScroll 为 false，
-                    //   **完全没有滚动容器**，不存在任何手势竞争。
-                    // · 真的需要滚动时：Compose 的手势分派是"子节点优先"。
-                    //   色轮区用 detectDragGestures（消费全方向），
-                    //   滑条用 Slider 内部的 draggable —— 都先于父级 scroll 拿到事件。
-                    //   父级 verticalScroll 只在子节点**没有消费**时才接。
-                    // · 代价：极端窄窗下，在空白处纵向拖动会滚而不是拖窗口。
-                    //   但窗口拖动还能用横向拖 / 或者先关掉取色盘 —— 可接受。
-                    .then(
-                        if (needScroll) Modifier.verticalScroll(rememberScrollState())
-                        else Modifier
-                    )
                     .pointerInput(Unit) {
                         detectDragGestures { _, drag -> onDrag(drag.x, drag.y) }
-                    }
+                    },
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 滚动**始终**存在（不再用算错的阈值判断）：
+                    // 内容短则不可滚（无副作用），内容长则一定能滚到
+                    // 「取消 / 确定」，从结构上消除"该滚却没滚"的窗口。
+                    .verticalScroll(rememberScrollState())
                     // v1.18.8：锁定时上下留白归零。
                     //
                     // 那8dp 原本是给标题行与工具栏腾的位置。
@@ -400,8 +433,16 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                     )
                 }
             }
+            // ↑ Column 到此闭合
 
             // 透明背景没有标题行：关闭叉绝对定位在右上角（仅未锁定时）
+            //
+            // ⚠️ v1.19.79：这段移到 **Box 层级**（原在 Column 内）。
+            // 原因：`.align(Alignment.TopEnd)` 是 `BoxScope` 的 API，
+            // 放在 Column 里需要 `Modifier.align(Alignment.TopEnd)` 的
+            // `ColumnScope` 重载（那是水平对齐，语义不同且会让 ✕ 挤在行内）。
+            // 包进 Box 后放在 Box 层级反而**更符合原意**：
+            // 关闭叉本就该相对整个悬浮窗右上角定位，而不是相对内容列。
             if (transparent && !locked) {
                 Text(
                     text = "✕",
@@ -416,6 +457,7 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+            }   // ← Box 闭合
         }
     }
 }
@@ -667,10 +709,14 @@ private fun OverlayLine(
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
             lineHeight = (scaled.value * 1.35f).sp,
         )
-        if (isCurrent && showTranslation && !line.translation.isNullOrBlank()) {
+        // ⭐ v1.19.79 第六轮（P2-L）：消除 `!!` —— 先取局部 val 再判空。
+        // Kotlin 不对属性访问做智能转换（即使刚判过 isNullOrBlank），
+        // 所以原来必须 `!!`；局部 val 可以智能转换，且空/空白时行为完全不变。
+        val translationText = line.translation
+        if (isCurrent && showTranslation && !translationText.isNullOrBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = line.translation!!,
+                text = translationText,
                 fontSize = (fontSize.value * 0.78f).sp,
                 lineHeight = (fontSize.value * 1.0f).sp,
                 color = transColor,
@@ -713,33 +759,65 @@ private fun Tip(text: String, fontSize: androidx.compose.ui.unit.TextUnit, color
  *
  * 加上外面 padding(horizontal = 8.dp) × 2 = 16dp → **约 322dp**。
  *
- * 取 340dp 作为阈值（留一点余量，避免文字随字号/语言变长时刚好卡边）。
+ * ## v1.19.79 第六轮（P1-G）重算
  *
- * ⚠️ 这是**估算**，不是实测。真实渲染宽度需要 instrumented 测量
- * （已在报告里列为待做项）。但即使估算偏差 ±20dp，只要方向对
- * （窄屏走两行），就已经解决了"锁定按钮摸不到"的核心问题。
+ * 按 `ToolButton` 的实际实现重算（`widthIn(min = 28.dp)` + `padding(horizontal = 4.dp)`，
+ * 12sp Bold）：
+ *
+ * | 控件 | 中文 | 英文 |
+ * | --- | --- | --- |
+ * | `A-` / `A+` | 28 | 28 |
+ * | 字号读数（11sp） | 24 | 28 |
+ * | 逐字 / Word | 36 | 34 |
+ * | 颜色 / Color | 36 | 41 |
+ * | 透明 / Clear | 36 | 41 |
+ * | 锁定 / Lock | 36 | 34 |
+ * | 小计 | 196 | 226 |
+ * | 6 个 10dp 间隙 | 60 | 60 |
+ * | 容器 padding ×2 | 16 | 16 |
+ * | **合计** | **272** | **302** |
+ *
+ * 旧值 340 偏高约 40~70dp → 在 300~340dp 的窗口上会**过早**切成两行
+ * （虽然不影响可用性，但浪费了本来够用的单行空间）。
+ *
+ * 取 **310f**：比英文实测 302 多 8dp 余量，容纳字体行高/字宽差异。
+ *
+ * ⚠️ 仍是**估算**。真实宽度依赖系统字体的实际 advance width，
+ * 需要 instrumented 测量确认（已列入报告待验收项，不声称已验证）。
  */
-private const val TOOLBAR_SINGLE_ROW_MIN_DP = 340f
+private const val TOOLBAR_SINGLE_ROW_MIN_DP = 310f
 
 /**
  * ColorWheel 面板除圆盘之外的**固定高度开销**（dp）。
  *
- * ## 这个数是怎么来的（从 ColorWheel 的实际结构读出来的）
+ * ## v1.19.79 第六轮（P1-G）重新实测 —— 旧值 110f 严重低估
  *
- * Column(size) 内部自上而下的元素：
- *   圆盘（正方形，边长 = size）        ← 只有这部分随 wheelSize 变
- *   明度滑条     `.height(24.dp)`
- *   透明度滑条   `.height(24.dp)`
- *   取消/确定行  `.height(28.dp)`
- *   若干垂直间距 约 34dp（各 Spacer + padding）
- *   ---------------------------------
- *   合计约 **110dp**
+ * 修复前写的是 110f，注释还自称"从 ColorWheel 的实际结构读出来的"。
+ * 这次逐段量了 `ColorWheel.kt`，漏了**顶栏**和**预览区**两整块：
  *
- * ⚠️ 若将来改了 ColorWheel 的内部布局（加减控件、调滑条高度），
- * 必须同步改这个常量 —— 反向也一样：改这里要看 ColorWheel。
- * 两处都写了指向对方的注释。
+ * | 部分 | 位置 | 高度 |
+ * | --- | --- | --- |
+ * | 顶栏「取消 / 确定」（14sp 文本，**无固定高度**） | 292-316 | ≈ 20dp |
+ * | 预览：色块 + RGB 读数 | 320-400 | ≈ 40dp |
+ * | 明度滑条 | 418 `.height(24.dp)` | 24dp |
+ * | 透明度滑条 | 449 `.height(24.dp)` | 24dp |
+ * | 取消/确定按钮行 | 514 `.height(28.dp)` | 28dp |
+ * | 各段 Spacer / padding | 多处 | ≈ 30dp |
+ * | **合计** | | **≈ 166dp** |
+ *
+ * 旧值 110f **低估约 56dp**。后果：`needScroll` 阈值算成 310dp
+ * （120 + 110 + 80），而实际需要 366dp —— **310~366dp 的高度区间会被
+ * 误判为"不用滚动"**，于是横屏/21:9 直接溢出、按钮点不到。
+ *
+ * ## 取 170f 而不是 166f
+ *
+ * 留 4dp 余量吸收字体行高差异（不同 ROM 的 14sp 行高可差 1~2dp）。
+ * **这是估算值，仍需真机测量确认** —— 已在报告里列为待验收项，
+ * 不能因为"看起来对了"就宣布修好。
+ *
+ * ⚠️ 若改了 ColorWheel 内部布局（加减控件、调滑条高度），必须同步改这里。
  */
-private const val WHEEL_FIXED_OVERHEAD_DP = 110f
+private const val WHEEL_FIXED_OVERHEAD_DP = 170f
 
 /**
  * 取色盘的最小边长（dp）。

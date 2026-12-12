@@ -116,26 +116,16 @@ internal class LyricResultSelector(
         return SelectOutcome(hit = hit, fallback = roundFallback)
     }
 
-    /**
-     * 旧入口（保留兼容）。
-     *
-     * ⚠️ **不要再在新的八轮循环里用它**：它把纯文本降级当成返回值，
-     * 会让调用方误认为命中而短路后续轮次。新代码请用 [selectWithFallback]。
-     */
-    suspend fun select(
-        pools: List<SourcePool>,
-        threshold: Double,
-        roundNo: Int,
-        attempts: MutableList<SourceAttempt>,
-        onFetchFailed: () -> Unit,
-    ): LyricResult? {
-        var plainTextFallback: LyricResult? = null
-        val hit = selectInternal(
-            pools, threshold, roundNo, attempts, onFetchFailed,
-            onPlainText = { if (plainTextFallback == null) plainTextFallback = it },
-        )
-        return hit ?: plainTextFallback
-    }
+    // v1.19.79 第六轮（P2-K）：**删除旧入口 `select()`**。
+    //
+    // 它的语义是"把纯文本降级当成返回值"，正是八轮短路的成因：
+    // 调用方看到非 null 就 return，后面七轮永不执行。
+    //
+    // 全库检查结果：**生产代码零调用**，只有 `LyricResultSelectorTest`
+    // 在用它（那几个测试实际验证的是"短路行为"本身，已随本删除一起改写）。
+    //
+    // 保留一个"不要用"的公开入口没有意义 —— 将来总有人误用。
+    // 唯一入口现在是 `selectWithFallback()`，它把 hit 与 fallback 分开返回。
 
     /**
      * 真正的单轮扫描实现（private）。

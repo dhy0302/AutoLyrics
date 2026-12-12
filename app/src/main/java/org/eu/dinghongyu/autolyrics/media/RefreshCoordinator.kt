@@ -61,6 +61,13 @@ internal class RefreshCoordinator {
     /** 是否有一轮正在执行。 */
     private val inFlight = AtomicBoolean(false)
 
+    /**
+     * 保护「释放执行权 + 检查 pending」这一对操作的原子性。
+     *
+     * 只有 [finishOrContinue] 用它。临界区内只有布尔读写，无挂起无 IO。
+     */
+    private val stateLock = Any()
+
     /** 是否有请求在等待补跑（合并后最多保留一个）。 */
     private val pending = AtomicBoolean(false)
 
@@ -85,12 +92,65 @@ internal class RefreshCoordinator {
      *
      * 调用会**消费** pending 标记：返回 true 的同时把它清掉，
      * 这样连续多轮不会因为一次标记而无限循环。
+     *
+     * ⚠️ 单独使用它有 lost-wakeup 风险，见 [finishOrContinue]。
      */
     fun consumePending(): Boolean = pending.getAndSet(false)
 
     /** 结束执行权。必须在 finally 里调，否则一次异常就会永久卡住。 */
     fun finish() {
         inFlight.set(false)
+    }
+
+    /**
+     * ⭐ **原子交接**：结束本轮执行权，并告知"是否还有请求在等我继续"。
+     *
+     * ## 修复的 lost-wakeup（v1.19.79 第六轮，P1-D）
+     *
+     * 修复前 `requestRefresh` 是：
+     * ```
+     * do { update() } while (consumePending())
+     * ...
+     * finally { finish() }
+     * ```
+     *
+     * `consumePending()` 与 `finish()` 是两个独立原子操作，中间存在窗口：
+     *
+     * ```
+     * A: consumePending() → false        ← 循环判定退出
+     * B: tryBegin() → false              ← 看到 inFlight 仍为 true
+     * B: markPending()                   ← pending = true
+     * A: finish()                        ← inFlight = false
+     *    ↑ pending=true，但已无执行者 → 最后一次请求永久丢失
+     * ```
+     *
+     * ## 现在
+     *
+     * 把"释放执行权"与"检查 pending"做成**一次** CAS 循环：
+     * - 若 `inFlight` 为 true 且 pending 为 true → 由**当前执行者**继续跑
+     *   （返回 true，inFlight 保持不动，交接在自己手里，不会丢）
+     * - 若 `inFlight` 为 true 且 pending 为 false → 才真正释放（返回 false）
+     *
+     * ## 为什么不用两把锁或再加一个字段
+     *
+     * 状态只有两个布尔量，任何"先读后写"的复合判断都必须在一个原子区内完成。
+     * 这里用 `synchronized` 而不是多次 CAS：临界区只有几次布尔读写，
+     * 无挂起、无 IO，纳秒级。比手写多步 CAS 循环更易读、更不易错。
+     *
+     * @return `true` = 还有 pending，**调用方应继续跑下一轮**（不要退出）；
+     *         `false` = 已释放执行权，可以安全退出。
+     */
+    fun finishOrContinue(): Boolean = synchronized(stateLock) {
+        if (pending.get()) {
+            // 有人在我退出前又请求了：先消费掉，继续持有执行权
+            pending.set(false)
+            true
+        } else {
+            // 没有 pending：现在释放。注意必须把 inFlight 置 false，
+            // 否则后续请求永远只能 markPending。
+            inFlight.set(false)
+            false
+        }
     }
 
     /**

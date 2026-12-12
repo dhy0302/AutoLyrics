@@ -14,6 +14,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -277,4 +278,161 @@ class RefreshCoordinatorTest {
         assertTrue("第一轮应已过期", c.isStale(gens[0]))
         assertFalse("第二轮仍有效", c.isStale(gens[1]))
     }
+
+    // ---------------- P1-D：lost-wakeup（v1.19.79 新增） ----------------
+
+    /**
+     * ⭐⭐ 任务书场景一：**退出交接窗口内到达的请求必须最终被执行**。
+     *
+     * 这是修复前真实丢失的那一类请求。构造方式完全确定：
+     *
+     * ```
+     * 1. A 取得执行权、跑完一轮
+     * 2. 在 A 即将退出时（finishOrContinue 之前）B 到达
+     * 3. B tryBegin 失败 → markPending
+     * 4. A 调 finishOrContinue
+     * ```
+     *
+     * 修复前：`consumePending()` 已经返回过 false，B 的 pending 无人消费
+     *        → A 直接 finish 退出 → **B 永久丢失**。
+     * 修复后：`finishOrContinue` 看到 pending=true → 返回 true → A 继续跑。
+     *
+     * 注意这里**不用线程、不用 sleep**：直接在单线程里按上述顺序调用即可，
+     * 因为 lost-wakeup 的本质是"状态判断与释放的顺序"，与是否真并发无关。
+     */
+    @Test
+    fun `request arriving during exit handoff is not lost`() {
+        val c = RefreshCoordinator()
+
+        // 1) A 取得执行权
+        assertTrue(c.tryBegin())
+
+        // 2) A 跑完一轮；此时没有 pending
+        assertFalse("这一轮跑完时还没有新请求", c.consumePending())
+
+        // 3) B 在 A 退出前到达
+        assertFalse("B 抢执行权应失败（A 还在）", c.tryBegin())
+        c.markPending()
+
+        // 4) A 做原子交接
+        assertTrue(
+            "交接时必须发现 pending，A 应继续跑（修复前这里返回 false → B 丢失）",
+            c.finishOrContinue(),
+        )
+
+        // 再问一次：pending 已被消费，应该可以退出
+        assertFalse("补跑一轮后应能正常退出", c.finishOrContinue())
+
+        // 释放后新请求可以正常开始（没有永久 inFlight）
+        assertTrue("退出后必须能开始新的一轮", c.tryBegin())
+    }
+
+    /**
+     * ⭐ 任务书场景二：密集到达 → 不丢最终状态，也不大量重复执行。
+     *
+     * 用同步循环确定性地模拟：每轮执行期间到达 3 个请求。
+     * 期望：3 轮 shell（首轮 + 每次补跑），而不是 1 + 9 次。
+     */
+    @Test
+    fun `dense arrivals converge without losing the last one`() {
+        val c = RefreshCoordinator()
+        val runs = AtomicInteger(0)
+        var arrivalsDuringRun = 3
+
+        assertTrue(c.tryBegin())
+        while (true) {
+            runs.incrementAndGet()
+            // 本轮执行期间到达若干请求
+            repeat(arrivalsDuringRun) {
+                if (!c.tryBegin()) c.markPending() else c.finish()
+            }
+            if (!c.finishOrContinue()) break
+            // 下一轮期间的到达数降为 0，避免无限循环（模拟"用户停手"）
+            arrivalsDuringRun = 0
+        }
+
+        assertEquals(
+            "第一轮期间到达 3 个请求，应只补跑 1 轮（合并），实际跑了 ${runs.get()} 轮",
+            2, runs.get(),
+        )
+        assertTrue("结束后应能重新开始", c.tryBegin())
+    }
+
+    /** 任务书场景三：update 抛异常后执行权必须正确释放。 */
+    @Test
+    fun `exception still releases the slot`() {
+        val c = RefreshCoordinator()
+        assertTrue(c.tryBegin())
+        // 模拟 update 抛异常 → 调用方在 catch/finally 里调 finishOrContinue
+        val continued = try {
+            throw IllegalStateException("模拟 update 崩溃")
+        } catch (_: Throwable) {
+            c.finishOrContinue()
+        }
+        assertFalse("无 pending 时应释放", continued)
+        assertTrue("异常后必须能重新开始（否则永久卡死）", c.tryBegin())
+    }
+
+    /** 任务书场景四：任务取消（协程被 cancel）不得留下永久 inFlight。 */
+    @Test
+    fun `cancellation does not leave inFlight stuck`() {
+        val c = RefreshCoordinator()
+        assertTrue(c.tryBegin())
+        // CancellationException 也会走 catch/finally 路径
+        val continued = try {
+            throw kotlinx.coroutines.CancellationException("模拟取消")
+        } catch (_: Throwable) {
+            c.finishOrContinue()
+        }
+        assertFalse(continued)
+        assertTrue("取消后必须能重新开始", c.tryBegin())
+    }
+
+    /**
+     * 真实多线程版：A 在跑，B 在 A 调 finishOrContinue **之前**到达。
+     *
+     * 用 CountDownLatch 保证顺序确定（不是靠运气）：
+     * - `aRunning` 让 B 知道 A 已在执行
+     * - `bArrived` 让 A 知道 B 已经 markPending 完成
+     * 所以 finishOrContinue 必然在 markPending 之后执行。
+     */
+    @Test
+    fun `threaded handoff keeps the late request`() {
+        val c = RefreshCoordinator()
+        val aRunning = CountDownLatch(1)
+        val bArrived = CountDownLatch(1)
+        val aDone = CountDownLatch(1)
+        val executed = AtomicInteger(0)
+        val aContinued = AtomicBoolean(false)
+
+        assertTrue(c.tryBegin())
+
+        val a = Thread {
+            aRunning.countDown()
+            // 等 B 完成 markPending，确保进入交接窗口
+            bArrived.await()
+            executed.incrementAndGet()          // 模拟 update()
+            aContinued.set(c.finishOrContinue()) // 交接
+            if (aContinued.get()) {
+                // 补跑一轮
+                executed.incrementAndGet()
+                c.finishOrContinue()
+            }
+            aDone.countDown()
+        }
+        a.start()
+
+        aRunning.await()
+        // B 到达：抢不到执行权 → 标记 pending
+        if (!c.tryBegin()) c.markPending()
+        bArrived.countDown()
+
+        aDone.await()
+        a.join()
+
+        assertTrue("A 的交接必须发现 B 的请求并继续", aContinued.get())
+        assertEquals("总执行轮数应为 2（原轮 + 补跑）", 2, executed.get())
+        assertTrue("最终应能重新开始（无永久 inFlight）", c.tryBegin())
+    }
+
 }

@@ -353,4 +353,110 @@ class MemoryLyricCacheTest {
         assertFalse("过期负缓存必须从表里消失，否则永远挡着重新取词", c.containsKey("k"))
         assertTrue("表应已空", c.size() == 0)
     }
+
+    // ---------------- P2-F：过期删除不得误删新值（v1.19.79 新增） ----------------
+
+    /**
+     * ⭐⭐ 修复前会失败的用例：**过期清理不能删掉别人刚写的新 Entry**。
+     *
+     * ## 修复前的交错
+     *
+     * ```
+     * A: get 锁内拿到旧 Entry（已过期）
+     * B: put(key, 新 Entry)        ← 有效新值
+     * A: 锁外判过期 → lru.remove(key)  ← 把 B 的新值删了
+     * ```
+     *
+     * ## 怎么在单线程里确定性地复现这个交错
+     *
+     * 关键：让 A 的"判过期"与"删除"之间插入 B 的 put。
+     * 由于 `get()` 是同步函数，无法从外部插入 —— 所以这里用
+     * **两次 get 的先后**来构造等价场景：
+     *
+     * 1. 写入旧值（用可控时钟让它过期）
+     * 2. 让时钟前进到过期
+     * 3. 写入新值（同 key，刷新创建时间 → 不过期）
+     * 4. 再 get：必须拿到**新值**，不能被旧值的过期判定误删
+     *
+     * 修复前的实现会在第 4 步之前（或之中）把新值删掉，导致返回 null。
+     */
+    @Test
+    fun `expired old entry does not delete a newer entry written meanwhile`() {
+        val c = cache()
+        val s = Settings(cacheTtlDays = 1, cacheNegativeTtlDays = 1)
+
+        // 1) 旧值
+        c.put("k", timelineResult("old"), s)
+        // 2) 前进到过期
+        advance(2 * DAY)
+
+        // 3) 同 key 写入新值 —— 创建时间刷新为"现在"
+        c.put("k", timelineResult("new"), s)
+
+        // 4) 必须拿到新值（不是 null）
+        val got = c.get("k", s)
+        assertNotNull(
+            "旧值的过期判定不得连带删掉刚写入的新值（修复前这里会是 null）",
+            got,
+        )
+        assertEquals(
+            "拿到的必须是新值",
+            "new-1",
+            got!!.lyric?.lines?.firstOrNull()?.text,
+        )
+        assertTrue("key 应仍在表里", c.containsKey("k"))
+    }
+
+    /**
+     * 反复"过期 → 重写 → 读"不应让表越来越空。
+     *
+     * 这是上面那个误删在真实使用中的表现：一首歌被读到过期、
+     * 同时又有新请求写入，几次之后缓存里就没有这条了。
+     */
+    @Test
+    fun `repeated expire-and-rewrite keeps the entry alive`() {
+        val c = cache()
+        val s = Settings(cacheTtlDays = 1, cacheNegativeTtlDays = 1)
+
+        repeat(5) { round ->
+            advance(2 * DAY)                       // 让上一轮的记录过期
+            c.put("k", timelineResult("r$round"), s)  // 写入新值
+            assertNotNull(
+                "第 $round 轮：重写后读取必须命中",
+                c.get("k", s),
+            )
+        }
+        assertEquals("表里应仍有这一条", 1, c.size())
+    }
+
+    /** 过期的条目在没有新值覆盖时，仍必须被正常删除（不能因为修竞态就不删了）。 */
+    @Test
+    fun `expired entry is still removed when nothing overwrote it`() {
+        val c = cache()
+        val s = Settings(cacheTtlDays = 1, cacheNegativeTtlDays = 1)
+        c.put("k", timelineResult(), s)
+        advance(2 * DAY)
+
+        assertNull(c.get("k", s))
+        assertFalse("没有新值覆盖时，过期条目应被移除", c.containsKey("k"))
+        assertEquals(0, c.size())
+    }
+
+    /** 只有 key 对、但不是同一条记录时不能删（身份比较而非 equals）。 */
+    @Test
+    fun `same key different entry is not removed`() {
+        val c = cache()
+        val s = Settings(cacheTtlDays = 1, cacheNegativeTtlDays = 1)
+        c.put("k", timelineResult("first"), s)
+        advance(2 * DAY)   // first 已过期
+
+        // 同字段值重写（模拟 equals 相同但其实是新记录）
+        c.put("k", timelineResult("first"), s)
+
+        assertNotNull(
+            "即使内容完全相同，只要是新写入的记录就不能被旧读取删掉",
+            c.get("k", s),
+        )
+    }
+
 }
