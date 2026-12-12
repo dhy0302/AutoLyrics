@@ -19,6 +19,9 @@ import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.HandlerThread
@@ -249,7 +252,7 @@ object MediaSessionWatcher {
         Failed,
     }
 
-    private val _state = kotlinx.coroutines.flow.MutableStateFlow(State.NotStarted)
+    private val _state = MutableStateFlow(State.NotStarted)
 
     /**
      * 链路状态流。UI 直接订阅它，**不要再读 [isLinked]**。
@@ -257,7 +260,7 @@ object MediaSessionWatcher {
      * 用 StateFlow 而不是普通字段：状态变化要能主动推给 Compose，
      * 而不是让 UI 在某个时机去"读一下看看"（那正是本轮 bug 的成因）。
      */
-    val state: kotlinx.coroutines.flow.StateFlow<State> = _state.asStateFlow()
+    val state: StateFlow<State> = _state.asStateFlow()
 
     /** 监听器是否注册成功（与 [State.Ready] 等价，但便于按维度查询）。 */
     @Volatile
@@ -612,6 +615,27 @@ object MediaSessionWatcher {
      * 真正的结果由 `start()` 发布。**调用方不要再读 [isLinked] 判断结果** ——
      * 那正是本次回归的第二个成因（提交后立刻读，必然读到旧值）。
      */
+    /**
+     * 串行执行初始化与扫描的单线程（v1.19.92 引入，v1.20.1 保留）。
+     *
+     * ## 为什么是单线程
+     *
+     * init 与 refresh 都涉及共享状态，串行能保证"先建链、后刷新"的顺序，
+     * 也不会因为并发 `start()` 打乱注册/注销的配对。
+     *
+     * ## ⚠️ 这条线程**没有 Looper**
+     *
+     * 这正是本轮 P0 的根因所在：不能在这条线程上做任何依赖 Looper 的事
+     *（例如不带 handler 注册 `addOnActiveSessionsChangedListener`）。
+     * 注册必须显式传 [callbackHandler] —— 见 [start] 的 KDoc。
+     *
+     * 用 daemon 线程：进程退出时不该被它拖住。
+     */
+    private val initExecutor: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "media-session-watcher-init").apply { isDaemon = true }
+        }
+
     fun ensureStarted(context: Context) {
         val app = context.applicationContext
 

@@ -29,6 +29,30 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.102 · build180
+
+### Fixes: missing executor field and a missing flow import / 缺少执行器字段与 flow import
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.101.
+
+Rewriting `start()` replaced a range that also contained `ensureStarted` and `initExecutor`,
+so the executor field disappeared while `ensureStarted` still referenced it. It is restored
+with a note explaining that this thread deliberately has no `Looper` — the reason registration
+must pass an explicit handler. `asStateFlow` was used without importing it.
+
+**中文**
+
+仅构建修复。行为与 v1.19.101 相同。
+
+重写 `start()` 时替换的范围也吃掉了 `ensureStarted` 与 `initExecutor`，
+于是执行器字段消失、而 `ensureStarted` 仍在引用它。已补回，并注明这条线程
+**刻意没有 Looper** —— 这正是注册必须显式传 handler 的原因。
+另外 `asStateFlow` 用了但没 import。
+
+---
+
 ## v1.19.101 · build179
 
 ### 🔧 Playback detection stopped working after the background-init change / 后台初始化改动后播放检测失效
