@@ -255,9 +255,21 @@ class PlainTextFallbackTest {
         assertNull("不应是纯文本", result.lyric?.plainText)
     }
 
-    /** 只有一行且不是占位标记时，按占位处理（行数不足）。 */
+    /**
+     * 单行**非占位标记**的时间轴歌词 → 视为有效命中。
+     *
+     * ## 这条测试最初写错了（记录下来）
+     *
+     * 我一开始断言它「行数不足应被拒」。实际跑下来是错的：
+     * `isPlaceholder` 的 `lines.size < MIN_VALID_LINES` 分支里，
+     * 只有文本含「暂无歌词 / 纯音乐 / instrumental」才判占位；
+     * 普通一行文字（如只有副歌的短歌词）**是有效内容**，不该被丢。
+     *
+     * 这是**测试假设错**，不是产品缺陷 —— 产品行为合理：
+     * 一行真实歌词总比什么都没有好。
+     */
     @Test
-    fun `single generic line is treated as placeholder`() = runBlocking {
+    fun `single non-placeholder line counts as hit`() = runBlocking {
         val src = FakeSource("s1", raws = mapOf(
             "c1" to RawLyric(
                 format = RawFormat.LRC,
@@ -265,8 +277,24 @@ class PlainTextFallbackTest {
                 translation = null,
             ),
         ))
+        val result = selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}
+
+        assertNotNull("单行非占位文字是有效内容，应命中", result)
+        assertEquals("应有一行", 1, result!!.lyric?.lines?.size)
+    }
+
+    /** 单行**是**占位标记时，仍应被拒（与上条对照）。 */
+    @Test
+    fun `single placeholder line is rejected`() = runBlocking {
+        val src = FakeSource("s1", raws = mapOf(
+            "c1" to RawLyric(
+                format = RawFormat.LRC,
+                main = "[00:01.00]暂无歌词",
+                translation = null,
+            ),
+        ))
         assertNull(
-            "只有一行且非占位标记时行数不足，不应命中",
+            "单行但内容是占位标记，应被拒",
             selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {},
         )
     }
