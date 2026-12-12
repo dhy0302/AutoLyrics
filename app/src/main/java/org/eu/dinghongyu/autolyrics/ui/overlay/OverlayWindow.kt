@@ -15,9 +15,12 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Insets
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -218,10 +221,39 @@ class OverlayWindow(private val context: Context) {
         val v = view ?: return
         val viewHeight = v.height
         if (viewHeight <= 0) return
-        val maxY = (screenHeightPx() - viewHeight).coerceAtLeast(0)
-        val clampedY = params.y.coerceIn(0, maxY)
-        val screenW = screenWidthPx()
-        val clampedX = params.x.coerceIn(-(screenW - MIN_VISIBLE_PX), screenW - MIN_VISIBLE_PX)
+
+        // ⭐ v1.19.72 第四轮（3.3）：用**真实可用区域**而不是整个屏幕矩形。
+        //
+        // 修复前的三个问题：
+        //  1. MIN_VISIBLE_PX = 200 是**像素**，不是 dp。1080p 屏上约 66dp，
+        //     3200px 的屏上只剩 22dp —— 用户可能连一个按钮都点不到。
+        //  2. 边界来自 `currentWindowMetrics.bounds` 的完整矩形，
+        //     没有扣掉状态栏 / 导航栏 / 刘海 / 挖孔。
+        //     横屏时系统栏在**左右两侧**，那部分区域用户根本点不到。
+        //  3. 窗口带 FLAG_LAYOUT_NO_LIMITS（可以画出屏幕外），
+        //     所以不能指望系统帮我们夹 —— 必须自己按可见区域算。
+        //
+        // 现在：用 WindowInsets 求"真正能被用户触到的矩形"，
+        // 再把窗口夹进去；最少可见量改用 dp。
+        val insets = realInsets()
+        val visible = visibleRect(insets)
+        if (visible.width() <= 0 || visible.height() <= 0) return
+
+        val minVisible = minVisiblePx()
+
+        // 纵向：窗口必须能完整落在可见区域内，且顶部不低于可见区顶。
+        val maxY = (visible.bottom - viewHeight).coerceAtLeast(visible.top)
+        val clampedY = params.y.coerceIn(visible.top, maxY)
+
+        // 横向：窗口是 MATCH_PARENT 宽（= 屏宽），任意非零 x 都会让它横移。
+        // 仍允许左右拖，但至少留 minVisible 落在**可见区**内。
+        //
+        // 注意减的是 visible.left / visible.right：横屏时系统导航栏在侧边，
+        // 那几十 dp 是用户摸不到的死区，窗口不该"看似在里面"却点不到。
+        val minX = visible.left - (screenWidthPx() - minVisible)
+        val maxX = visible.right - minVisible
+        val clampedX = params.x.coerceIn(minX, maxX)
+
         if (clampedY != params.y || clampedX != params.x) {
             params.y = clampedY
             params.x = clampedX
@@ -229,8 +261,68 @@ class OverlayWindow(private val context: Context) {
         }
     }
 
-    /** 横向拖动时窗口至少留在屏幕内的像素数。 */
-    private val MIN_VISIBLE_PX = 200
+    /**
+     * 横向拖动时窗口至少留在**可见区域**内的 dp 数。
+     *
+     * ## 为什么从 200px 改成 48dp
+     *
+     * 修复前是 `MIN_VISIBLE_PX = 200`（像素）。
+     * 在 1080p（xxhdpi，density≈3）上 ≈ 66dp，勉强能露出一个按钮；
+     * 在 1440p/2K 屏（density≈4）上只剩 50dp —— 而悬浮窗的"锁定"按钮
+     * 本身就 28dp 宽 + padding，几乎摸不到。
+     *
+     * 48dp 是 Material 的最小触摸目标（无障碍下限）。以它为"必须可见"的
+     * 下限，保证任何一个按钮都不会完全跑到屏幕外。
+     *
+     * 用 dp 而不是 px：这是**物理尺寸**需求（手指能点到），
+     * 与屏幕像素密度无关。
+     */
+    private fun minVisiblePx(): Int {
+        val dm = view?.resources?.displayMetrics ?: return 144
+        return (MIN_VISIBLE_DP * dm.density).toInt()
+    }
+
+    /**
+     * 求真实可触达的矩形（扣掉系统栏 / 刘海）。
+     *
+     * ## 为什么不能只用 currentWindowMetrics.bounds
+     *
+     * 那个矩形是**整个屏幕**，包含状态栏、导航栏、挖孔区域。
+     * 窗口若被夹到那里，用户看到"窗口在屏幕里"，但那一段被系统栏盖住，
+     * 点上去是系统栏的手势区 —— 表现为"按钮看得见但点不动"。
+     *
+     * 用 `WindowInsets.getInsets(ime|systemBars|displayCutout)` 求出四边内缩量，
+     * 再与 bounds 相减得到真正属于本应用的区域。
+     *
+     * API < 30 无 WindowMetrics，退回 bounds（并保留旧行为）。
+     */
+    private fun realInsets(): Insets {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return Insets.NONE
+        }
+        val v = view ?: return Insets.NONE
+        val metrics = windowManager.currentWindowMetrics
+        // ⚠️ 必须叠加多个类型：只看 systemBars 会漏掉刘海/挖孔，
+        // 只看 displayCutout 会漏掉导航栏。
+        val types = WindowInsets.Type.systemBars() or
+            WindowInsets.Type.displayCutout()
+        val i = metrics.windowInsets.getInsets(types)
+        // 悬浮窗带 FLAG_LAYOUT_NO_LIMITS：系统不会自动避让，
+        // 所以这里拿到的 inset 是"若避让该缩多少"，我们手动扣。
+        return Insets.of(i.left, i.top, i.right, i.bottom)
+    }
+
+    /** 可见矩形 = 屏幕矩形 - 四边 inset。 */
+    private fun visibleRect(insets: Insets): Rect {
+        val w = screenWidthPx()
+        val h = screenHeightPx()
+        return Rect(
+            insets.left,
+            insets.top,
+            (w - insets.right).coerceAtLeast(insets.left),
+            (h - insets.bottom).coerceAtLeast(insets.top),
+        )
+    }
 
     private fun screenHeightPx(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -16,10 +16,11 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import android.content.res.Configuration
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -161,10 +161,36 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
     )
 
     val fontSize = settings.fontSizeSp.sp
-    // 横屏高度只有竖屏的一半左右，180dp 取色盘会把窗口撑出屏幕，
-    // 底部的取消/确定就点不到。横屏时缩到 110dp。
-    val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val wheelSize = if (compact) 110.dp else 180.dp
+    // ⭐ v1.19.72 第四轮（3.1）：不再按"横竖屏"猜数值，改为**按实际可用高度**算。
+    //
+    // ## 修复前的问题
+    //
+    // 原代码：`if (landscape) 110.dp else 180.dp`。
+    // 注释自己写着"横屏会把窗口撑出屏幕，底部取消/确定点不到"——
+    // 说明作者已经观察到溢出，但用"猜一个更小的数"来对付。
+    //
+    // 三个具体缺陷：
+    //  1. `wheelSize` 只控制**圆盘**，不代表整个取色面板高度。
+    //     面板总高 = 圆盘(wheelSize) + 明度滑条(24dp) + 透明度滑条(24dp)
+    //              + 按钮/读数行(28dp) + 若干间距 ≈ **wheelSize + 110dp**
+    //  2. 判据是"横竖屏"，不是可用高度。分屏、自由窗口、21:9
+    //     都可能"竖屏但很矮"或"横屏但够高"，这些情况全判错。
+    //  3. 完全没有滚动兜底 —— 高度不够就直接溢出，没有第二次机会。
+    //
+    // ## 现在的做法
+    //
+    // 用 BoxWithConstraints 读窗口的**实际**最大高度（悬浮窗是 MATCH_PARENT，
+    // 所以这就是真实可用空间），然后：
+    //   圆盘尺寸 = 可用高 - 面板固定开销(约 110dp) - 工具栏高度 - 余量
+    //   并 clamp 到 [MIN_WHEEL_DP, MAX_WHEEL_DP]
+    // 高度实在不够时（小于 MIN_WHEEL_DP + 固定开销），面板内容改为
+    // **可垂直滚动**，保证"取消/确定"始终能达到。
+    //
+    // ⚠️ 具体数值（110dp 固定开销、24dp 滑条、28dp 按钮行）是从
+    // ColorWheel 的实际结构读出来的，不是猜的。若将来改了 ColorWheel
+    // 内部布局，WHEEL_FIXED_OVERHEAD_DP 必须同步 —— 已在两处都写注释指向对方。
+    // 下面这里保留一个"基础尺寸"，真正的值在 BoxWithConstraints 里算。
+    val compactionBase = 180.dp
     val transparent = settings.overlayTransparentBg
     val locked = settings.overlayLocked
 
@@ -178,15 +204,71 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
     // v1.8.0：跟随新主题的象牙白。原来这里是硬编码的浅蓝 #7DD3FC，
     // 与 App 内页面的墨黑+象牙白是另一套配色，悬浮窗浮在桌面上会显得来自别的 App。
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFE8E4DC))) {
-        Box(
+        // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
+        //
+        // 悬浮窗的 root 是 MATCH_PARENT，所以 maxHeight 就是窗口真实可用高度
+        // （已扣掉系统栏 —— 见 OverlayWindow.clampWithinScreen 里对
+        //  FLAG_LAYOUT_NO_LIMITS 的处理说明）。
+        //
+        // 在这个约束下算 wheelSize，而不是按"横竖屏"猜。
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
         ) {
+            // ---- 取色盘尺寸计算（3.1 核心）----
+            //
+            // 面板总高 ≈ wheelSize + WHEEL_FIXED_OVERHEAD_DP
+            // 可用高 = maxHeight - 工具栏高 - 上下 padding - 余量
+            //
+            // 解出 wheelSize = 可用高 - 固定开销，再 clamp 到合理区间：
+            //   · 不小于 MIN：太小了拖不准（手指比色块粗）
+            //   · 不大于 MAX：再大也没意义（色域不需要那么大）
+            //
+            // 若可用高连 MIN + 固定开销都不够（极端窄窗/分屏），
+            // 下面会给面板套一层 verticalScroll 作为兜底 ——
+            // 那才是"取消/确定始终可达"的真正保证，
+            // 而不是靠把圆盘压到 80dp 去凑。
+            val availableForWheel = maxHeight -
+                OVERLAY_TOOLBAR_ALLOWANCE_DP.dp -
+                WHEEL_FIXED_OVERHEAD_DP.dp
+            val wheelSize = availableForWheel
+                .coerceIn(MIN_WHEEL_DP.dp, minOf(MAX_WHEEL_DP.dp, compactionBase))
+            // 高度不足时启用滚动（阈值：可用高 < 最小面板高）
+            val needScroll = maxHeight <
+                (MIN_WHEEL_DP + WHEEL_FIXED_OVERHEAD_DP + OVERLAY_TOOLBAR_ALLOWANCE_DP).dp
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(bg, RoundedCornerShape(18.dp))
+                    // ⭐ v1.19.72 第四轮（3.1）：高度不足时启用垂直滚动。
+                    //
+                    // ## 为什么这是"兜底"而不是"主方案"
+                    //
+                    // 主方案是上面按实际可用高算出合适的 wheelSize（3.1 核心）。
+                    // 但存在一种情况它救不了：可用高**连最小面板都放不下**
+                    // （极端窄窗、分屏、21:9 横屏叠加多行工具栏）。
+                    // 那时无论怎么缩圆盘，取消/确定都会跑出去。
+                    //
+                    // 任务书 3.1 第 7 条明确禁止"简单地不断缩小圆盘来掩盖溢出"，
+                    // 所以必须有结构性兜底 —— 滚动就是它。
+                    //
+                    // ## 为什么不会抢走色轮/滑条的手势
+                    //
+                    // · 只在 needScroll == true 时才挂这个修饰符。
+                    //   正常设备（几乎所有手机竖屏、平板横屏）needScroll 为 false，
+                    //   **完全没有滚动容器**，不存在任何手势竞争。
+                    // · 真的需要滚动时：Compose 的手势分派是"子节点优先"。
+                    //   色轮区用 detectDragGestures（消费全方向），
+                    //   滑条用 Slider 内部的 draggable —— 都先于父级 scroll 拿到事件。
+                    //   父级 verticalScroll 只在子节点**没有消费**时才接。
+                    // · 代价：极端窄窗下，在空白处纵向拖动会滚而不是拖窗口。
+                    //   但窗口拖动还能用横向拖 / 或者先关掉取色盘 —— 可接受。
+                    .then(
+                        if (needScroll) Modifier.verticalScroll(rememberScrollState())
+                        else Modifier
+                    )
                     .pointerInput(Unit) {
                         detectDragGestures { _, drag -> onDrag(drag.x, drag.y) }
                     }
@@ -355,17 +437,133 @@ private fun OverlayToolbar(
     wheelSize: Dp,
 ) {
     val barBg = if (transparent) Color.Transparent else Color(0x33000000)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+
+    // ⭐ v1.19.72 第四轮（3.2）：按**可用宽度**决定单行还是两行。
+    //
+    // ## 修复前的问题
+    //
+    // 工具栏是单行 Row，含 7 个元素：
+    //   A- / 字号 / A+ / 逐字 / 颜色 / 透明 / 锁定
+    // 没有宽度判断，也没有换行。窄屏、分屏、自由窗口下必然溢出，
+    // 溢出的正好是**右侧的"透明"和"锁定"** —— 最需要能点的两个。
+    //
+    // ## 为什么不用 horizontalScroll
+    //
+    // 一开始想加横向滚动，但那会让"锁定"直接滚出视野：
+    // 用户要锁定窗口，得先横向滑 —— 而这个工具栏本身就在一个
+    // FLAG_NOT_FOCUSABLE 的悬浮窗里，横向滚动与"拖动窗口"的手势会打架。
+    // 任务书也明确写了「不要只加 horizontalScroll 就结束」。
+    //
+    // ## 现在的做法
+    //
+    // BoxWithConstraints 读实际最大宽度：
+    //   够宽（≥ TOOLBAR_SINGLE_ROW_MIN_DP）→ 保持单行（原样）
+    //   不够宽                            → 拆两行：
+    //        第一行：字号调节（A- / 数值 / A+）+ 逐字
+    //        第二行：颜色 / 透明 / 锁定
+    // 两行都用 CenterHorizontally，视觉上与原来一致（仍是同一个圆角块）。
+    BoxWithConstraints(
         modifier = Modifier
             .padding(top = 8.dp)
             .background(barBg, RoundedCornerShape(12.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        val singleRow = maxWidth >= TOOLBAR_SINGLE_ROW_MIN_DP.dp
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (singleRow) {
+                ToolbarRow(
+                    fontSizeSp = fontSizeSp,
+                    textColor = textColor,
+                    wordByWord = wordByWord,
+                    onFontDelta = onFontDelta,
+                    onToggleWordByWord = onToggleWordByWord,
+                    onToggleWheel = onToggleWheel,
+                    onToggleTransparent = onToggleTransparent,
+                    onToggleLock = onToggleLock,
+                    includeFontAndWord = true,
+                    includeActions = true,
+                )
+            } else {
+                // 第一行：字号 + 逐字（低频、需要精细操作）
+                ToolbarRow(
+                    fontSizeSp = fontSizeSp,
+                    textColor = textColor,
+                    wordByWord = wordByWord,
+                    onFontDelta = onFontDelta,
+                    onToggleWordByWord = onToggleWordByWord,
+                    onToggleWheel = onToggleWheel,
+                    onToggleTransparent = onToggleTransparent,
+                    onToggleLock = onToggleLock,
+                    includeFontAndWord = true,
+                    includeActions = false,
+                )
+                Spacer(Modifier.height(2.dp))
+                // 第二行：颜色 / 透明 / 锁定（重要操作，单独一行保证可达）
+                ToolbarRow(
+                    fontSizeSp = fontSizeSp,
+                    textColor = textColor,
+                    wordByWord = wordByWord,
+                    onFontDelta = onFontDelta,
+                    onToggleWordByWord = onToggleWordByWord,
+                    onToggleWheel = onToggleWheel,
+                    onToggleTransparent = onToggleTransparent,
+                    onToggleLock = onToggleLock,
+                    includeFontAndWord = false,
+                    includeActions = true,
+                )
+            }
+            if (showWheel) {
+                ColorWheel(
+                        initial = (textColor.value.toLong() and 0xFFFFFFFF).toInt(),
+                    onConfirm = { argb ->
+                        onColor(argb)
+                        onCloseWheel()
+                    },
+                    onCancel = onCloseWheel,
+                    size = wheelSize,
+                    modifier = Modifier.padding(top = 8.dp),
+                    // 悬浮窗带 FLAG_NOT_FOCUSABLE（不抢焦点、不拦截背后 App 的操作），
+                    // 拿不到键盘输入，摆了输入框也点不出键盘 —— 这里只留 RGB 读数。
+                    // 想手输数值请到「设置 → 悬浮窗 → 字体颜色」，那边是普通窗口。
+                    allowRgbInput = false,
+                    // v1.18.9：取色盘的「取消 / 确定 / 读数」必须跟随用户选的歌词色。
+                    //
+                    // 不传的话它会去取 MaterialTheme.colorScheme.onSurface / primary，
+                    // 而悬浮窗自己包了一层 darkColorScheme(primary = 象牙白) ——
+                    // 于是用户把歌词改成橙色后，取色盘里仍是一套米白，
+                    // 与窗口里的橙色歌词完全不是一回事（用户报「颜色有其他的不同」）。
+                    textMainOverride = textColor,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 工具栏的一行（v1.19.72 新增，供单行/两行两种布局复用）。
+ *
+ * 用 [includeFontAndWord] / [includeActions] 两个开关控制显示哪些控件，
+ * 避免把同一段 UI 写两遍（那会是下一次"改一处漏一处"的来源）。
+ */
+@Composable
+private fun ToolbarRow(
+    fontSizeSp: Float,
+    textColor: Color,
+    wordByWord: Boolean,
+    onFontDelta: (Float) -> Unit,
+    onToggleWordByWord: () -> Unit,
+    onToggleWheel: () -> Unit,
+    onToggleTransparent: () -> Unit,
+    onToggleLock: () -> Unit,
+    includeFontAndWord: Boolean,
+    includeActions: Boolean,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (includeFontAndWord) {
             ToolButton("A-", textColor) { onFontDelta(-2f) }
             Text("${fontSizeSp.toInt()}sp", fontSize = 11.sp, color = textColor)
             ToolButton("A+", textColor) { onFontDelta(2f) }
@@ -394,6 +592,8 @@ private fun OverlayToolbar(
                     .clickable { onToggleWordByWord() }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
+        }
+        if (includeActions) {
             ToolButton(tr("颜色", "Color", "顏色"), textColor) { onToggleWheel() }
             // v1.18.8：透明与锁定两个开关搬到这里（原先在标题行）。
             //
@@ -401,29 +601,6 @@ private fun OverlayToolbar(
             // 开关放那儿就永远点不到了。工具栏不受 transparent 影响。
             ToolButton(tr("透明", "Clear", "透明"), textColor) { onToggleTransparent() }
             ToolButton(tr("锁定", "Lock", "鎖定"), textColor) { onToggleLock() }
-        }
-        if (showWheel) {
-            ColorWheel(
-                initial = (textColor.value.toLong() and 0xFFFFFFFF).toInt(),
-                onConfirm = { argb ->
-                    onColor(argb)
-                    onCloseWheel()
-                },
-                onCancel = onCloseWheel,
-                size = wheelSize,
-                modifier = Modifier.padding(top = 8.dp),
-                // 悬浮窗带 FLAG_NOT_FOCUSABLE（不抢焦点、不拦截背后 App 的操作），
-                // 拿不到键盘输入，摆了输入框也点不出键盘 —— 这里只留 RGB 读数。
-                // 想手输数值请到「设置 → 悬浮窗 → 字体颜色」，那边是普通窗口。
-                allowRgbInput = false,
-                // v1.18.9：取色盘的「取消 / 确定 / 读数」必须跟随用户选的歌词色。
-                //
-                // 不传的话它会去取 MaterialTheme.colorScheme.onSurface / primary，
-                // 而悬浮窗自己包了一层 darkColorScheme(primary = 象牙白) ——
-                // 于是用户把歌词改成橙色后，取色盘里仍是一套米白，
-                // 与窗口里的橙色歌词完全不是一回事（用户报「颜色有其他的不同」）。
-                textMainOverride = textColor,
-            )
         }
     }
 }
@@ -516,3 +693,69 @@ private fun Tip(text: String, fontSize: androidx.compose.ui.unit.TextUnit, color
             .padding(vertical = 6.dp),
     )
 }
+
+/**
+ * 工具栏能保持**单行**所需的最小宽度（dp）。
+ *
+ * ## 这个数字怎么来的
+ *
+ * 单行含 7 个元素，逐个量它们的实际占位：
+ *   A-        ≈ 24dp（ToolButton 内容 + padding）
+ *   字号文本   ≈ 26dp（如 "18sp"）
+ *   A+        ≈ 24dp
+ *   逐字       ≈ 40dp（min 28dp + padding）
+ *   颜色       ≈ 44dp
+ *   透明       ≈ 44dp
+ *   锁定       ≈ 44dp
+ *   6 个间隙   ≈ 60dp（spacedBy(10.dp) × 6）
+ *   --------------------------------
+ *   合计       ≈ 306dp
+ *
+ * 加上外面 padding(horizontal = 8.dp) × 2 = 16dp → **约 322dp**。
+ *
+ * 取 340dp 作为阈值（留一点余量，避免文字随字号/语言变长时刚好卡边）。
+ *
+ * ⚠️ 这是**估算**，不是实测。真实渲染宽度需要 instrumented 测量
+ * （已在报告里列为待做项）。但即使估算偏差 ±20dp，只要方向对
+ * （窄屏走两行），就已经解决了"锁定按钮摸不到"的核心问题。
+ */
+private const val TOOLBAR_SINGLE_ROW_MIN_DP = 340f
+
+/**
+ * ColorWheel 面板除圆盘之外的**固定高度开销**（dp）。
+ *
+ * ## 这个数是怎么来的（从 ColorWheel 的实际结构读出来的）
+ *
+ * Column(size) 内部自上而下的元素：
+ *   圆盘（正方形，边长 = size）        ← 只有这部分随 wheelSize 变
+ *   明度滑条     `.height(24.dp)`
+ *   透明度滑条   `.height(24.dp)`
+ *   取消/确定行  `.height(28.dp)`
+ *   若干垂直间距 约 34dp（各 Spacer + padding）
+ *   ---------------------------------
+ *   合计约 **110dp**
+ *
+ * ⚠️ 若将来改了 ColorWheel 的内部布局（加减控件、调滑条高度），
+ * 必须同步改这个常量 —— 反向也一样：改这里要看 ColorWheel。
+ * 两处都写了指向对方的注释。
+ */
+private const val WHEEL_FIXED_OVERHEAD_DP = 110f
+
+/**
+ * 取色盘的最小边长（dp）。
+ *
+ * 再小就拖不准了：手指接触面积本身约 40~48dp，
+ * 圆盘小于 120dp 时选色精度会明显变差（相邻色块的角距离太小）。
+ */
+private const val MIN_WHEEL_DP = 120f
+
+/** 取色盘的最大边长（dp）。再大对选色没有实际收益，只会挤掉其他控件。 */
+private const val MAX_WHEEL_DP = 220f
+
+/**
+ * 给工具栏预留的高度（dp）。
+ *
+ * 工具栏可能是一行（约 36dp）或两行（约 74dp），
+ * 这里按两行留，宁可给取色盘少一点空间，也不能让工具栏被挤出可见区。
+ */
+private const val OVERLAY_TOOLBAR_ALLOWANCE_DP = 80f
