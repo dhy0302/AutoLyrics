@@ -29,6 +29,31 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.76 · build154
+
+### Fixes: build errors from the cache rework, plus disk TTL/LRU/capacity tests / 缓存改造的编译修复 + 磁盘 TTL/LRU/容量测试
+
+**English**
+
+Fixes compile errors introduced by the previous two commits and adds the disk-side
+regression tests. No behaviour change beyond what v1.19.74/v1.19.75 already described.
+
+Compile fixes: `AsyncPrune` was missing its coroutine import; the settings snapshot
+returns `Settings` directly (not wrapped); the performance stage constant is
+`DISK_CACHE`, not `CACHE`; and `LyricCacheStats` had been inserted *inside*
+`LyricDiskCache` instead of beside it.
+
+**中文**
+
+修复前两个提交引入的编译错误，并补上磁盘侧的回归测试。
+除 v1.19.74/v1.19.75 已说明的内容外，行为无变化。
+
+编译修复：`AsyncPrune` 缺协程 import；设置快照直接返回 `Settings`（无包装层）；
+性能阶段常量是 `DISK_CACHE` 而非 `CACHE`；`LyricCacheStats` 被误插到
+`LyricDiskCache` **类内部**而不是类旁边。
+
+---
+
 ## v1.19.75 · build153
 
 ### Fixes: real disk LRU, runtime capacity upkeep, honest cache figures / 真正的磁盘 LRU、运行期容量维护、诚实的缓存数字

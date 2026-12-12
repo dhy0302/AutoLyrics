@@ -13,6 +13,7 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import kotlinx.coroutines.launch
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
 import org.eu.dinghongyu.autolyrics.util.Settings
@@ -590,6 +591,7 @@ internal class LyricDiskCache(
         private const val FMT_YRC = "YRC"
         private const val FMT_KRC = "KRC"
     }
+}
 
 /**
  * 歌词缓存的真实占用（v1.19.74 新增）。
@@ -604,4 +606,3 @@ data class LyricCacheStats(
     val fileCount: Int,
     val totalBytes: Long,
 )
-}

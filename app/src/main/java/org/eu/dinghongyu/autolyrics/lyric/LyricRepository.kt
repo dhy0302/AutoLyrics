@@ -214,7 +214,7 @@ object LyricRepository {
 
     /** 读内存缓存。过期条目会被移除并返回 null。 */
     private fun memoryGet(key: String): LyricResult? =
-        memory.get(key, requestSettings.snapshot().settings)
+        memory.get(key, requestSettings.snapshot())
 
     /** 从内存缓存移除（pin 失败时清掉，避免同 session 内错误命中）。 */
     private fun memoryRemove(key: String) {
@@ -222,7 +222,7 @@ object LyricRepository {
     }
 
     private fun memoryPut(key: String, value: LyricResult) {
-        memory.put(key, value, requestSettings.snapshot().settings)
+        memory.put(key, value, requestSettings.snapshot())
     }
 
     /**
@@ -382,7 +382,7 @@ object LyricRepository {
             // `forceRefresh = true`（用户手动重取）时跳过 —— 否则"重取"没意义。
             if (!forceRefresh) {
                 readCache(forcedKey)?.let {
-                    stage = LyricPerfTrace.Stage.CACHE
+                    stage = LyricPerfTrace.Stage.DISK_CACHE
                     return it
                 }
             }
