@@ -176,39 +176,52 @@ if en_sizes and zh_sizes:
 else:
     notes.append('README 体积数字提取失败（EN 或 ZH 格式变化？）')
 
-# ---------- 7. 技术栈一致性（v1.19.68 工程整改 P1-2）----------
+# ---------- 7. 技术栈一致性（v1.19.68 加入，v1.19.69 加固）----------
 #
 # 【为什么需要这一段】
-# README 的技术栈表曾经落后实际配置整整一个大版本（AGP 8.6.1 vs 9.4.1、
-# Gradle 8.7 vs 9.6.0、compileSdk 34 vs 37.1），新开发者按文档配环境会直接失败。
-# 人工核对在多次升级后必然失效，所以把这件事交给脚本。
+# README 的技术栈表曾经落后实际配置整整一个大版本（AGP 8.6.1 vs 9.4.1），
+# 新开发者按文档配环境会直接失败。人工核对在多次升级后必然失效。
 #
-# 【必须从配置读，不能硬编码第二套版本号】
-# 若脚本里写死 "9.4.1"，那么升级 AGP 时脚本仍会用旧值通过校验——
-# 等于把过时信息固化进校验器。这里一律从 build 文件解析真实值。
+# 【v1.19.69 修了什么】
+# 上一版存在**静默通过**漏洞，实测确认：
+#   - 删掉 README 的 AGP 表格行 → 脚本 EXIT=0（因为「找到才比对」）
+#   - 改坏 root gradle 让 AGP 解析不到 → 脚本只打提示，EXIT=0
+#   - JDK 取的是 JavaVersion.VERSION_21（编译目标），不是 CI 实际跑的 JDK
+#   - BUILD.md 根本没纳入校验
+# 校验器给出绿色但没真正校验，比没有校验器更危险——它制造虚假信心。
+# 现在：解析失败、字段缺失、未匹配到，**全部失败**。
 
 def _first(pattern, text):
     m = re.search(pattern, text or '')
     return m.group(1) if m else None
 
-# --- 真实值（唯一权威来源）---
+# --- 真实值（唯一权威来源：构建配置，不硬编码第二套）---
 root_gradle = read('build.gradle.kts')
 app_gradle = read('app/build.gradle.kts')
 wrapper_props = read('gradle/wrapper/gradle-wrapper.properties')
+workflow = read('.github/workflows/build.yml')
 
 actual_agp = _first(r'id\(\s*"com\.android\.application"\s*\)\s*version\s*"([^"]+)"', root_gradle)
 actual_kotlin = _first(r'id\(\s*"org\.jetbrains\.kotlin\.plugin\.compose"\s*\)\s*version\s*"([^"]+)"', root_gradle)
 actual_gradle = _first(r'gradle-([\d.]+)-bin\.zip', wrapper_props)
-# compileSdk 有两种写法：新式 release(37){minorApiLevel=1} 与旧式 37
+
 _compile_major = _first(r'compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)', app_gradle)
 _compile_minor = _first(r'compileSdk\s*\{\s*version\s*=\s*release\(\d+\)\s*\{\s*minorApiLevel\s*=\s*(\d+)\s*\}', app_gradle)
 if _compile_major:
     actual_compile = f'{_compile_major}.{_compile_minor}' if _compile_minor else _compile_major
 else:
     actual_compile = _first(r'compileSdk\s*=\s*(\d+)', app_gradle)
+
 actual_target = _first(r'targetSdk\s*=\s*(\d+)', app_gradle)
-actual_jdk = _first(r'JavaVersion\.VERSION_(\d+)', app_gradle)
 actual_bom = _first(r'compose-bom:([\d.]+)', app_gradle)
+
+# JDK：任务书 F1 明确要求「必须核对 GitHub Actions 的 setup-java 配置，
+# 不能仅用 Java 编译目标代替」。这两者语义不同：
+#   - java-version: CI 实际安装的 JDK（开发者需要装的那个）
+#   - JavaVersion.VERSION_21: 编译目标字节码版本
+# README 里的 "JDK 21" 指的是前者。
+actual_jdk = _first(r"java-version:[^0-9]*([0-9]+)", workflow)
+actual_java_target = _first(r'JavaVersion\.VERSION_(\d+)', app_gradle)
 
 actual = {
     'AGP': actual_agp,
@@ -216,73 +229,96 @@ actual = {
     'Gradle': actual_gradle,
     'compileSdk': actual_compile,
     'targetSdk': actual_target,
-    'JDK': actual_jdk,
     'Compose BOM': actual_bom,
+    'JDK': actual_jdk,
+    'Java target': actual_java_target,
 }
 print('实际技术栈: ' + ', '.join(f'{k}={v}' for k, v in actual.items() if v))
 
-if any(v is None for v in actual.values()):
-    notes.append('部分技术栈版本未能从构建配置解析（配置写法可能变了）')
+# --- 关键修正：解析不到就是错误，不是提示 ---
+_missing_parse = [k for k, v in actual.items() if v is None]
+if _missing_parse:
+    errors.append(
+        '无法从构建配置解析这些技术栈字段：' + ', '.join(_missing_parse) +
+        '（可能是配置写法变了，或字段被删除——无论哪种都必须修）'
+    )
 
-# --- 文档声明值 ---
-readme = read('README.md')
-readme_zh = read('README_ZH.md')
+# --- Java target 与 CI 实际 JDK 应当一致（同为 21 时无需比较，不一致时提示风险）---
+if actual_jdk and actual_java_target and actual_jdk != actual_java_target:
+    notes.append(
+        f'CI JDK ({actual_jdk}) 与编译目标 ({actual_java_target}) 不同，'
+        f'这是允许的，但请确认这是有意为之'
+    )
 
 
-def check_declared(doc_name, text, label, actual_value, patterns):
-    """在文档里找某个技术栈名对应的版本，与实际值比对。"""
-    if not actual_value or not text:
+def _doc_text(name):
+    t = read(name)
+    if not t:
+        errors.append(f'{name} 读不到（文件被删除或改名？）')
+    return t
+
+
+docs = {n: _doc_text(n) for n in ('README.md', 'README_ZH.md', 'BUILD.md')}
+
+
+def check_tech(doc, label, actual_value, patterns):
+    """在文档里找技术栈声明并与实际值比对。
+
+    ⚠️ 关键：**未匹配到也算失败**。
+    上一版这里是「找到才比对，找不到就 return」，正是静默通过的根源。
+    """
+    text = docs.get(doc) or ''
+    if not text:
         return
     for pat in patterns:
         for m in re.finditer(pat, text):
             declared = m.group(1)
             if declared != actual_value:
-                errors.append(
-                    f'{doc_name} 的 {label} 写的是 {declared}，实际 {actual_value}'
-                )
+                errors.append(f'{doc} 的 {label} 写的是 {declared}，实际 {actual_value}')
             else:
-                print(f'{doc_name} {label}: {declared} ✓')
-            return  # 只看第一处匹配
+                print(f'{doc} {label}: {declared} ✓')
+            return
+    # 走完所有 pattern 都没匹配到
+    errors.append(f'{doc} 里找不到 {label} 的声明（正则未命中）')
 
 
-# README.md（英文）
-check_declared('README.md', readme, 'AGP', actual_agp,
-               [r'Android Gradle Plugin\s*\|\s*([\d.]+)'])
-check_declared('README.md', readme, 'Kotlin', actual_kotlin,
-               [r'Language\s*\|\s*Kotlin\s*([\d.]+)'])
-check_declared('README.md', readme, 'Gradle', actual_gradle,
-               [r'Gradle\s*\|\s*([\d.]+)'])
-check_declared('README.md', readme, 'Compose BOM', actual_bom,
-               [r'Compose \(BOM ([\d.]+)\)'])
-check_declared('README.md', readme, 'JDK', actual_jdk,
-               [r'\|\s*JDK\s*\|\s*(\d+)'])
+# README.md（英文表格）
+check_tech('README.md', 'AGP', actual_agp, [r'Android Gradle Plugin\s*\|\s*([\d.]+)'])
+check_tech('README.md', 'Kotlin', actual_kotlin, [r'Language\s*\|\s*Kotlin\s*([\d.]+)'])
+check_tech('README.md', 'Gradle', actual_gradle, [r'\|\s*Gradle\s*\|\s*([\d.]+)'])
+check_tech('README.md', 'Compose BOM', actual_bom, [r'Compose \(BOM ([\d.]+)\)'])
+check_tech('README.md', 'JDK', actual_jdk, [r'\|\s*JDK\s*\|\s*(\d+)'])
 
-# README_ZH.md（中文）
-check_declared('README_ZH.md', readme_zh, 'AGP', actual_agp,
-               [r'Android Gradle Plugin\s*\|\s*([\d.]+)'])
-check_declared('README_ZH.md', readme_zh, 'Kotlin', actual_kotlin,
-               [r'语言\s*\|\s*Kotlin\s*([\d.]+)'])
-check_declared('README_ZH.md', readme_zh, 'Gradle', actual_gradle,
-               [r'Gradle\s*\|\s*([\d.]+)'])
-check_declared('README_ZH.md', readme_zh, 'Compose BOM', actual_bom,
-               [r'Compose（BOM ([\d.]+)）'])
-check_declared('README_ZH.md', readme_zh, 'JDK', actual_jdk,
-               [r'\|\s*JDK\s*\|\s*(\d+)'])
+# README_ZH.md（中文表格）
+check_tech('README_ZH.md', 'AGP', actual_agp, [r'Android Gradle Plugin\s*\|\s*([\d.]+)'])
+check_tech('README_ZH.md', 'Kotlin', actual_kotlin, [r'语言\s*\|\s*Kotlin\s*([\d.]+)'])
+check_tech('README_ZH.md', 'Gradle', actual_gradle, [r'\|\s*Gradle\s*\|\s*([\d.]+)'])
+check_tech('README_ZH.md', 'Compose BOM', actual_bom, [r'Compose（BOM ([\d.]+)）'])
+check_tech('README_ZH.md', 'JDK', actual_jdk, [r'\|\s*JDK\s*\|\s*(\d+)'])
 
-# compileSdk / targetSdk 是成对出现的 "37.1 / 35" 形式
-for doc, text in (('README.md', readme), ('README_ZH.md', readme_zh)):
+# BUILD.md（自然语言行，v1.19.69 新增纳入）
+check_tech('BUILD.md', 'AGP', actual_agp, [r'AGP ([\d.]+)'])
+check_tech('BUILD.md', 'Kotlin', actual_kotlin, [r'Kotlin ([\d.]+)'])
+check_tech('BUILD.md', 'Gradle', actual_gradle, [r'Gradle ([\d.]+)'])
+check_tech('BUILD.md', 'Compose BOM', actual_bom, [r'Compose BOM (\d+\.\d+\.\d+)'])
+
+# compileSdk / targetSdk 成对：必须存在且一致
+for doc in ('README.md', 'README_ZH.md'):
+    text = docs.get(doc) or ''
     if not text or not actual_compile or not actual_target:
         continue
     m = re.search(r'compileSdk / targetSdk\s*\|\s*([\d.]+)\s*/\s*(\d+)', text)
-    if m:
-        dc, dt = m.group(1), m.group(2)
-        if dc != actual_compile or dt != actual_target:
-            errors.append(
-                f'{doc} 的 compileSdk/targetSdk 写的是 {dc}/{dt}，'
-                f'实际 {actual_compile}/{actual_target}'
-            )
-        else:
-            print(f'{doc} compileSdk/targetSdk: {dc}/{dt} ✓')
+    if not m:
+        errors.append(f'{doc} 里找不到 compileSdk / targetSdk 声明')
+        continue
+    dc, dt = m.group(1), m.group(2)
+    if dc != actual_compile or dt != actual_target:
+        errors.append(
+            f'{doc} 的 compileSdk/targetSdk 写的是 {dc}/{dt}，'
+            f'实际 {actual_compile}/{actual_target}'
+        )
+    else:
+        print(f'{doc} compileSdk/targetSdk: {dc}/{dt} ✓')
 
 # ---------- 输出 ----------
 print()
