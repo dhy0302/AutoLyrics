@@ -15,6 +15,7 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import android.content.Context
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
+import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.util.Settings
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions

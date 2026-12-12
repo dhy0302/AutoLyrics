@@ -29,6 +29,20 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.97 · build175
+
+### Fixes: missing TrackInfo import / 缺 TrackInfo import
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.96.
+
+**中文**
+
+仅构建修复。行为与 v1.19.96 相同。
+
+---
+
 ## v1.19.96 · build174
 
 ### Fixes: a declaration landed inside an argument list / 一条声明落在了实参列表里
