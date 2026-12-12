@@ -278,9 +278,29 @@ class OverlayWindow(private val context: Context) {
      * 与屏幕像素密度无关。
      */
     private fun minVisiblePx(): Int {
-        val dm = view?.resources?.displayMetrics ?: return 144
+        val dm = view?.resources?.displayMetrics ?: return MIN_VISIBLE_DP_FALLBACK_PX
         return (MIN_VISIBLE_DP * dm.density).toInt()
     }
+
+    /**
+     * 横向拖动时窗口至少留在**可见区域**内的 dp 数。
+     *
+     * 48dp = Material 无障碍最小触摸目标。旧值是 `200`（像素）：
+     * - xxhdpi（density≈3）上约 66dp，勉强能露出一个按钮
+     * - 2K 屏（density≈4）上只剩 50dp，而"锁定"按钮本身 28dp+padding，
+     *   几乎完全摸不到
+     *
+     * 用 dp 而不是 px：这是**物理尺寸**需求（手指能点到），
+     * 与像素密度无关。
+     */
+    private val MIN_VISIBLE_DP = 48f
+
+    /**
+     * 拿不到 displayMetrics 时的兜底像素值（48dp × density 3 的近似）。
+     *
+     * 这个分支实际不会走到（view 非空才调用），但避免用魔法数字。
+     */
+    private val MIN_VISIBLE_DP_FALLBACK_PX = 144
 
     /**
      * 求真实可触达的矩形（扣掉系统栏 / 刘海）。
