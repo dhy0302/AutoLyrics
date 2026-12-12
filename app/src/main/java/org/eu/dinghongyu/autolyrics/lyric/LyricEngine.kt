@@ -118,12 +118,9 @@ object LyricEngine {
     private val RETRY_DELAYS_MS = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L, 120_000L)
 
     /**
-     * v1.12.1：取词请求的递增序号，用于丢弃过期结果。
+     * 取词代号（v1.12.1 引入，v1.19.72 P0-3 改为原子）。
+     *
      * 每次 [fetch] 自增；协程写回状态前比对，发现自己不是最新一次就直接放弃。
-     */
-    @Volatile
-    /**
-     * 取词代号（v1.19.72 P0-3：改用 AtomicInteger）。
      *
      * ## 为什么必须是原子的
      *
@@ -371,13 +368,9 @@ object LyricEngine {
         private set
 
     /**
-     * v1.18.5：换代序号。
+     * 下标循环代号（v1.18.5 引入，v1.19.72 P0-3 改为原子）。
      *
      * 每次 [startIndexLoop] 自增；协程内部记住自己诞生时的值，不一致就退出。
-     */
-    @Volatile
-    /**
-     * 下标循环代号（v1.19.72 P0-3：改用 AtomicInteger）。
      *
      * 同 [loadGeneration]：并发 `startIndexLoop` 可能拿到相同代号，
      * 导致两个协程都认为自己是最新一代、同时写 `_index`。
