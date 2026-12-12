@@ -87,6 +87,16 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
     Column {
         // ---- 明暗 ----
         GroupHeader(tr("明暗", "Appearance mode", "外觀模式"))
+        // ⭐ v1.19.72 第四轮（2.1）：**在使用之前**取全局唯一来源。
+        //
+        // 修复前这里写的是
+        //     if (s.darkModeFollowSystem) **false** else s.darkMode
+        // —— 跟随系统时硬编码为浅色，系统夜间 + 跟随开时会判"不是深色"，
+        // 于是既不显示深色参考色块、夜间模式开关也显示错误状态。
+        //
+        // 现在读 LocalEffectiveDark，与 App 其余部分完全一致。
+        // ⚠️ 必须在第一个使用者之前声明（Kotlin 局部变量有顺序要求）。
+        val effectiveDark = org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
         SettingCard {
             // v1.19.54：跟随系统开关。打开后手动值被系统深色开关覆盖，
             // 下面的白天/夜间开关置灰（而不是隐藏——让用户看到它被接管了）。
@@ -126,14 +136,6 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 },
             )
             // OLED 纯黑只在夜间有意义，白天模式下隐藏而不是禁用。
-            // ⭐ v1.19.72 第四轮（2.1）：修复前的写法是
-            //     if (s.darkModeFollowSystem) **false** else s.darkMode
-            // 跟随系统时**硬编码为浅色** —— 系统夜间 + 跟随开时，
-            // 下面那句 `if (followSystem || effectiveDark)` 会判"不是深色"，
-            // 于是不显示深色参考色块。
-            //
-            // 现在读全局唯一来源，与 App 其余部分完全一致。
-            val effectiveDark = org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
             if (s.darkModeFollowSystem || effectiveDark) {
                 SettingDivider()
                 SwitchRow(
