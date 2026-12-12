@@ -29,6 +29,29 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.96 · build174
+
+### Fixes: a declaration landed inside an argument list / 一条声明落在了实参列表里
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.95.
+
+The fourth flow added to `combine` was written as `val trackFlow = PlaybackMonitor.track,`
+— a local declaration sitting where a value expression belongs, which the parser rejects.
+It is now just `PlaybackMonitor.track`. The `OverlayInputs` fields are also read by name
+rather than by destructuring order.
+
+**中文**
+
+仅构建修复。行为与 v1.19.95 相同。
+
+给 `combine` 加第四个流时写成了 `val trackFlow = PlaybackMonitor.track,` ——
+一条局部声明出现在本该是值表达式的位置，解析器直接拒绝。现在是
+`PlaybackMonitor.track`。另外 `OverlayInputs` 改为按字段名读取，不再依赖解构顺序。
+
+---
+
 ## v1.19.95 · build173
 
 ### Fixes: installing a font could destroy the working one, animation used wall-clock time, and an empty overlay window could appear / 装字体可能毁掉正在用的那个、动画用墙钟、空悬浮窗

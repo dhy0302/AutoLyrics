@@ -140,14 +140,14 @@ object OverlayController {
                 //
                 // 用户视角：打开悬浮窗开关、还没放歌 / 播放器被杀之后，
                 // 屏幕上多出一个看不见内容却吃触摸的窗口。
-                val trackFlow = PlaybackMonitor.track,
+                PlaybackMonitor.track,
             ) { settings, playing, lyricsFg, track ->
                 OverlayInputs(settings, playing, lyricsFg, track)
             }.collect { quad ->
-                val settings = quad.a
-                val playing = quad.b
-                val lyricsFg = quad.c
-                val track = quad.d
+                val settings = quad.settings
+                val playing = quad.playing
+                val lyricsFg = quad.lyricsPageForeground
+                val track = quad.track
                 // 播放中 = settings 开关打开 + 有悬浮窗权限；
                 // 暂停时若开启了「暂停时自动隐藏」，则连窗口一起收掉；
                 // 歌词页在前台时按设置额外收掉（同一份歌词出现两次没有意义）。
