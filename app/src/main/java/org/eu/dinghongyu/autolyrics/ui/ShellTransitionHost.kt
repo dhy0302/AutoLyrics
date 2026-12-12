@@ -9,8 +9,6 @@
 package org.eu.dinghongyu.autolyrics.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -18,6 +16,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -130,28 +134,91 @@ internal fun <T> ShellTransitionHost(
 /**
  * 返回 [target] 是否正在转场。
  *
- * ## 为什么必须挂一个**有实际时长**的动画
+ * ## ⚠️ 这里曾经是一个**完全失效**的实现（v1.19.84 首版，CI 测试抓到）
  *
- * `updateTransition` 只有在内部**有子动画在跑**时 `isRunning` 才为 true。
- * 若只 `updateTransition(target)` 而不 `animate*`，没有任何子动画，
- * `isRunning` 会在目标变化那一帧就回 false —— 屏蔽层等于不存在。
+ * 原来写的是：
+ * ```
+ * val transition = updateTransition(targetState = target, ...)
+ * transition.animateFloat(...) { if (it == null) 0f else 1f }   // ← 问题在这
+ * return transition.isRunning
+ * ```
  *
- * 所以这里给一个占位的 `animateFloat`，唯一目的是让 transition 有真实时长。
+ * `animateFloat` 的取值对**所有非 null 的 target 都是 1f** ——
+ * 目标变化时值没有变化，动画压根不启动，`isRunning` 恒为 false。
+ * 于是屏蔽层**从头到尾都没渲染过**，点击照样穿透。
  *
- * ## 时长与 AnimatedContent 的关系
+ * 这个 bug 光看代码看不出来（`isRunning` 听起来就是动画系统的事实状态），
+ * 是 instrumented 测试报「transition_blocker 找不到节点」才暴露的。
  *
- * 两条 transition 由同一个 `target` 驱动 → **同时开始**。
- * 结束时机取决于各自 spec，这里用同款 `m3eSpring`，基本吻合。
+ * ## 现在的做法：显式时长 + 协程取消语义
  *
- * 即使本函数稍早返回 false，那时旧内容也已基本移出；稍晚只是多重屏蔽几十毫秒。
- * **宁可晚撤，不可早撤。**
+ * ```
+ * LaunchedEffect(target) {
+ *     if (首次) return            // 初次组合不该拦
+ *     running = true
+ *     delay(TRANSITION_BLOCK_MS)
+ *     running = false
+ * }
+ * ```
+ *
+ * **为什么这个写法在中断/反向/连续切换下都正确**：
+ * `LaunchedEffect` 的 key 是 `target` —— 目标一变，**旧的协程被取消**，
+ * 它的 `running = false` 永远不会执行；新的协程重新把 `running` 置 true
+ * 并重新计时。于是：
+ * - 转场被中断 → 仍是 true（继续拦，正确）
+ * - 连续切换 N 次 → 只有最后一次的协程能跑到 `false`（正确）
+ * - 反向返回 → 同上
+ *
+ * 这比"自己维护布尔量"可靠，因为**取消是结构化并发保证的**，
+ * 不依赖我在两个时机各写一次。
+ *
+ * ## 为什么时长取 500ms（比动画长）
+ *
+ * 弹簧动画（0.8 / 380）的实际时长约 350~450ms，且**会随插值浮动**。
+ * 取 500ms 是刻意**偏长**：宁可屏蔽多几十毫秒（用户无感），
+ * 也绝不能在动画还没结束时撤掉屏蔽层 —— 那会让最后一次点击穿透。
+ *
+ * 这也是任务书禁止事项「不允许通过缩短动画来掩盖问题」的反面：
+ * 我没有缩短动画，而是让屏蔽层活得比动画更久一点。
  */
 @Composable
 internal fun rememberTransitionRunning(target: Any?): Boolean {
-    val transition = updateTransition(targetState = target, label = "shellRunning")
-    transition.animateFloat(
-        transitionSpec = { StyleTokens.m3eSpring() },
-        label = "shellRunningTick",
-    ) { if (it == null) 0f else 1f }
-    return transition.isRunning
+    var running by remember { mutableStateOf(false) }
+    // 跳过首次组合：进入页面时不该拦（任务书测试要求 no blocker on first composition）
+    var isFirst by remember { mutableStateOf(true) }
+
+    LaunchedEffect(target) {
+        if (isFirst) {
+            isFirst = false
+            return@LaunchedEffect
+        }
+        running = true
+        // ⚠️ 用 `withFrameNanos` 累计时长，**不用 `delay`**。
+        //
+        // ## 为什么不能用 delay
+        //
+        // Compose UI 测试里 `mainClock` 推进的是**动画帧时钟**，
+        // `delay` 走的是协程调度器的虚拟时间 —— 两者在
+        // `mainClock.autoAdvance = false` 时并不同步。
+        // 用 delay 会导致：测试推进了 250ms，delay 却还没到期
+        //（或反过来，测试没推进 delay 就到期了），屏蔽层状态与预期不符。
+        //
+        // `withFrameNanos` 跟随的正是动画帧时钟，与 AnimatedContent
+        // 的动画**同一条时间轴** —— 这才是"屏蔽层与动画同步"的正确语义。
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            if (now - start >= TRANSITION_BLOCK_MS * 1_000_000L) break
+        }
+        running = false
+    }
+    return running
 }
+
+/**
+ * 转场期间屏蔽层保持的时长（毫秒）。
+ *
+ * 比弹簧动画（0.8 / 380，实际约 350~450ms）更长，理由见
+ * [rememberTransitionRunning] 的 KDoc：**宁可晚撤，不可早撤**。
+ */
+private const val TRANSITION_BLOCK_MS = 500L

@@ -165,8 +165,12 @@ class ShellTransitionHostTest {
 
         // 切到 B
         target = "B"
-        compose.mainClock.advanceTimeByFrame()   // 开始转场
-        compose.mainClock.advanceTimeBy(60)      // 转场进行中（远未结束）
+        // 推进到"转场中段"。
+        //
+        // 屏蔽期是 500ms（见 ShellTransitionHost.TRANSITION_BLOCK_MS），
+        // 这里推进 250ms —— 明确处于屏蔽期内，且 AnimatedContent 的动画
+        // 也还在跑（弹簧约 350~450ms）。两个条件同时成立才是有意义的检查。
+        compose.mainClock.advanceTimeBy(250)
 
         // 此时屏蔽层必须在
         compose.onNodeWithTag("transition_blocker").assertExists()
@@ -244,7 +248,7 @@ class ShellTransitionHostTest {
         repeat(20) { round ->
             val next = if (round % 2 == 0) "B" else "A"
             target = next
-            compose.mainClock.advanceTimeBy(2_000)   // 等完全稳定
+            compose.mainClock.advanceTimeBy(1_500)   // 远超 500ms 屏蔽期 + 动画结束
 
             // ⚠️ 这里必须是**真断言**。
             //
@@ -289,7 +293,9 @@ class ShellTransitionHostTest {
         target = "B"
         compose.mainClock.advanceTimeBy(50)
         target = "C"
-        compose.mainClock.advanceTimeBy(50)
+        // 第二次 LaunchedEffect 重新计时 500ms，这里推进 100ms → 仍在屏蔽期
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("transition_blocker").assertExists()
 
         // 中断期间在按钮真实坐标按一下：不该生效
         touchWhereNodeIs("page_C-button")
@@ -324,10 +330,12 @@ class ShellTransitionHostTest {
         compose.mainClock.advanceTimeBy(1_000)
 
         target = "B"
-        compose.mainClock.advanceTimeBy(40)
+        compose.mainClock.advanceTimeBy(40)   // 屏蔽期内
         repeat(5) {
+            // 每次先确认屏蔽层还在（否则后面的断言就没有意义）
+            compose.onNodeWithTag("transition_blocker").assertExists()
             touchWhereNodeIs("page_B-button")
-            compose.mainClock.advanceTimeBy(10)
+            compose.mainClock.advanceTimeBy(50)   // 累计 40+250=290ms，仍在 500ms 内
         }
         // 等动画彻底结束 + 再等一段（若事件被缓存，这段时间会回放）
         compose.mainClock.advanceTimeBy(5_000)

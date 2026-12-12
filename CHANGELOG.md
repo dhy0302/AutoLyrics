@@ -29,6 +29,48 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.87 · build165
+
+### Fixes: the interaction lock never actually rendered / 交互锁其实从未渲染
+
+**English**
+
+The previous commit's transition guard was dead code, and only the instrumented test
+revealed it.
+
+The condition was derived from `updateTransition(...).isRunning` with a placeholder
+`animateFloat` whose value was `if (it == null) 0f else 1f`. Every non-null target yields
+the same value, so nothing ever animated, `isRunning` stayed false, and the blocking layer
+was never composed — taps went straight through, exactly as before the fix.
+
+It is now a `LaunchedEffect(target)` that sets a flag, waits 500 ms on the animation frame
+clock, then clears it. The correctness under interruption comes from structured
+concurrency rather than bookkeeping: changing the target cancels the previous effect, so
+its "clear" never runs and only the last one can turn the guard off. The wait uses
+`withFrameNanos` instead of `delay` because the test clock advances animation frames, not
+the coroutine dispatcher — mixing the two makes the guard's state disagree with the
+animation it is supposed to cover. 500 ms is deliberately longer than the spring
+(≈350–450 ms): blocking a few extra frames is invisible, whereas dropping the guard early
+lets the final tap through.
+
+**中文**
+
+上一个提交里的转场保护是**死代码**，只有 instrumented 测试才暴露出来。
+
+判据取自 `updateTransition(...).isRunning`，配一个占位的
+`animateFloat`，取值是 `if (it == null) 0f else 1f`。所有非 null 目标都得到同一个值，
+于是没有任何动画启动，`isRunning` 恒为 false，屏蔽层**从未被组合** ——
+点击照旧穿透，与修复前完全一样。
+
+现在改为 `LaunchedEffect(target)`：置标志、在动画帧时钟上等 500ms、再清除。
+中断时仍正确，这一点由**结构化并发**保证而不是靠记账：目标一变，上一个 effect 被取消，
+它那句"清除"永远不会执行，只有最后一个能把保护关掉。等待用 `withFrameNanos`
+而不是 `delay`，因为测试时钟推进的是动画帧、不是协程调度器 —— 两者混用会让
+保护状态与它本该覆盖的动画不同步。500ms 刻意长于弹簧（约 350~450ms）：
+多屏蔽几帧用户看不出来，而提早撤掉会让最后一次点击漏过去。
+
+---
+
 ## v1.19.86 · build164
 
 ### Fixes: androidTest method names with spaces cannot be dexed / androidTest 里带空格的方法名无法 dex
