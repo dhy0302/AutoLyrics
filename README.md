@@ -501,13 +501,13 @@ structures in `data/Model.kt`.
 
 | Item | Version |
 | --- | --- |
-| Language | Kotlin 2.0.21 |
-| UI | Jetpack Compose (BOM 2024.10.01) + Material 3 |
-| Android Gradle Plugin | 8.6.1 |
-| Gradle | 8.7 |
-| compileSdk / targetSdk | 34 |
+| Language | Kotlin 2.4.21 |
+| UI | Jetpack Compose (BOM 2026.09.00) + Material 3 |
+| Android Gradle Plugin | 9.4.1 |
+| Gradle | 9.6.0 |
+| compileSdk / targetSdk | 37.1 / 35 |
 | minSdk | 26 |
-| JDK | 17 |
+| JDK | 21 |
 | Component library | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 |
 | Networking | OkHttp 4.12 + kotlinx-coroutines |
 | Image loading | Coil 2.6 |
@@ -547,7 +547,7 @@ when they are missing it warns and falls back to an unsigned build. This is
 **intentional**, so passwords never end up hard-coded in the source. See
 [`BUILD.md`](BUILD.md).
 
-CI runs on GitHub Actions (`.github/workflows/build.yml`): JDK 17 + Gradle 8.7
+CI runs on GitHub Actions (`.github/workflows/build.yml`): JDK 21 + Gradle 9.6.0
 in the cloud, producing both debug and release packages and publishing them to
 Releases. When signing credentials are available **the debug package is signed
 with the release key too** (`debuggable` is still true), so it can be

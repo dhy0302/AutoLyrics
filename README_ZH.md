@@ -416,11 +416,11 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 
 | 项 | 版本 |
 | --- | --- |
-| 语言 | Kotlin 2.0.21 |
+| 语言 | Kotlin 2.4.21 |
 | UI | Jetpack Compose（BOM 2026.09.00）+ Material 3 |
 | Android Gradle Plugin | 9.4.1（内建 Kotlin） |
 | Gradle | 9.6.0 |
-| compileSdk / targetSdk | 37.1 / 34 |
+| compileSdk / targetSdk | 37.1 / 35 |
 | minSdk | 26 |
 | JDK | 21 |
 | 组件库 | [moriafly/salt-ui](https://github.com/moriafly/salt-ui) 2.0.10 · [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.3 |
