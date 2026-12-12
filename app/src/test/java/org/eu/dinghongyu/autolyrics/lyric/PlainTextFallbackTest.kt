@@ -9,7 +9,6 @@
 package org.eu.dinghongyu.autolyrics.lyric
 
 import kotlinx.coroutines.runBlocking
-import org.eu.dinghongyu.autolyrics.data.Candidate
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.LyricLine
 import org.eu.dinghongyu.autolyrics.data.TrackInfo

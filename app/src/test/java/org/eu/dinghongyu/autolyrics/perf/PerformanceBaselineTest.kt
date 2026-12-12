@@ -144,7 +144,9 @@ class PerformanceBaselineTest {
      * 数字只在**同一类 runner 的多次运行之间**可比，
      * 不能与真机、也不能与本地开发机比较。
      */
-    private inline fun benchStats(
+    // 注意：**不能加 inline** —— 函数体里定义了局部函数 pct()，
+    // Kotlin 不允许 inline 函数包含局部函数。
+    private fun benchStats(
         name: String,
         warmup: Int = 3,
         rounds: Int = 30,
