@@ -18,7 +18,6 @@ import org.eu.dinghongyu.autolyrics.R
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,10 +41,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +62,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,7 +71,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,6 +85,7 @@ import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.ui.components.AlbumArtCard
 import org.eu.dinghongyu.autolyrics.ui.components.AlbumBackdrop
+import org.eu.dinghongyu.autolyrics.ui.components.CornerIcon
 import org.eu.dinghongyu.autolyrics.ui.components.FluidBackdrop
 import org.eu.dinghongyu.autolyrics.ui.components.LyricText
 import org.eu.dinghongyu.autolyrics.ui.components.rememberKaraokeClock
@@ -561,6 +557,7 @@ fun HomeScreen(
                     playing = playing,
                     wordByWord = settings.wordByWordEnabled,
                     showTranslation = settings.showTranslation,
+                    centered = settings.lyricCentered,
                     highlight = lyricColor,
                     dim = lyricDim,
                     // 渐隐遮罩挖的是**背景实际颜色**（v1.19.34）：浅色主题遇到深封面时，
@@ -706,32 +703,6 @@ lyricColor: Color,
 }
 }
 
-@Composable
-private fun CornerIcon(
-icon: Int,
-description: String,
-tint: Color,
-    /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
-    glassColor: Color,
-onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            // 半透明底：任何背景下都能撑住图标，同时不切断背景
-            .background(glassColor)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = description,
-            tint = tint.copy(alpha = 0.82f),
-            modifier = Modifier.size(19.dp),
-        )
-    }
-}
 
 /* ------------------------------ 歌词列表 ------------------------------ */
 
@@ -760,6 +731,18 @@ private fun AppleLyricList(
     playing: Boolean,
 wordByWord: Boolean,
 showTranslation: Boolean,
+    /**
+     * v1.19.70：是否居中对齐。
+     *
+     * 此前这里写的是 `SettingsStore.settings.collectAsState().value.lyricCentered`，
+     * 与 HomeScreen 顶层第 213 行的订阅**重复**——同一个 StateFlow 被订阅两次，
+     * 每次设置变化产生两份通知，且第二份会让整个歌词列表重组。
+     *
+     * 改为由父层已有的订阅下发：通知只有一份，重组范围由父层决定。
+     * 这是本次重构里**唯一改动生产行为**的地方，但改动的是订阅数量
+     * （2 → 1），不是视觉或交互。
+     */
+    centered: Boolean,
     /** 已唱/当前行的高亮色（用户可自定义） */
     highlight: Color,
     /** 未唱部分的颜色，由高亮色派生 */
@@ -778,15 +761,10 @@ onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
 val listState = rememberLazyListState()
-    // v1.19.53：歌词对齐方式在这里读一次，传给每一行。
-    // 不在 item 里订阅：那会让每行各建一个 snapshot 观察者（几十份冗余订阅），
-    // 而且设置变化时逐行触发重组。在这里读一次，整列表只订阅一份，
-    // 变化时由父层重组统一下发，代价最小。
-    val lyricTextAlign = if (SettingsStore.settings.collectAsState().value.lyricCentered) {
-        TextAlign.Center
-    } else {
-        TextAlign.Start
-    }
+    // v1.19.53 的原始设计：不在每个 item 里订阅（否则每行各建一个
+    // snapshot 观察者、几十份冗余订阅）；v1.19.70 进一步把它提到
+    // 父层参数，彻底去掉这里的重复订阅。
+    val lyricTextAlign = if (centered) TextAlign.Center else TextAlign.Start
     val dragging by listState.interactionSource.collectIsDraggedAsState()
     var suppressUntil by remember { mutableLongStateOf(0L) }
     var wasDragging by remember { mutableStateOf(false) }
