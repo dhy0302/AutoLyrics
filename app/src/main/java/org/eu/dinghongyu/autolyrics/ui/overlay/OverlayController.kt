@@ -15,6 +15,7 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import android.content.Context
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
+import org.eu.dinghongyu.autolyrics.util.Settings
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
@@ -128,15 +129,40 @@ object OverlayController {
                 PlaybackMonitor.isPlaying,
                 // lyricsPageForeground 本身就是 StateFlow，直接参与combine 即可
                 lyricsPageForeground,
-            ) { settings, playing, lyricsFg ->
-                Triple(settings, playing, lyricsFg)
-            }.collect { (settings, playing, lyricsFg) ->
+                // ⭐ v1.19.95（第七轮 10.1）：把当前曲目也纳入判定。
+                //
+                // 修复前 shouldShow **不看 track**：
+                //   shouldShow = permitted && !hiddenByLyricsPage && (!autoHideOnPause || playing)
+                //
+                // 而 `OverlayContent` 在 `state.track == null` 时直接 return
+                //（第 121 行）—— 于是"没有播放信息"时窗口照样被创建，
+                // 却什么都画不出来：一个**空白悬浮窗**挂在屏幕上。
+                //
+                // 用户视角：打开悬浮窗开关、还没放歌 / 播放器被杀之后，
+                // 屏幕上多出一个看不见内容却吃触摸的窗口。
+                val trackFlow = PlaybackMonitor.track,
+            ) { settings, playing, lyricsFg, track ->
+                OverlayInputs(settings, playing, lyricsFg, track)
+            }.collect { quad ->
+                val settings = quad.a
+                val playing = quad.b
+                val lyricsFg = quad.c
+                val track = quad.d
                 // 播放中 = settings 开关打开 + 有悬浮窗权限；
                 // 暂停时若开启了「暂停时自动隐藏」，则连窗口一起收掉；
                 // 歌词页在前台时按设置额外收掉（同一份歌词出现两次没有意义）。
                 val permitted = settings.overlayEnabled && Permissions.overlayGranted(app)
                 val hiddenByLyricsPage = lyricsFg && settings.hideOverlayInLyricsPage
-                val shouldShow = permitted && !hiddenByLyricsPage && (!settings.autoHideOnPause || playing)
+                // ⭐ 无 track 时不建窗口（v1.19.95 10.1）。
+                //
+                // 与 `OverlayContent` 的 `if (state.track == null) return` 对齐：
+                // 内容层不画，窗口层就不该存在。否则会出现一个空白却可交互的悬浮窗。
+                //
+                // 注意：这里**只是不建窗口**，不是"清除用户设置"。
+                // 一旦有 track（用户开始播放），下一次 combine 发射就会正常建窗口。
+                val hasTrack = track != null
+                val shouldShow = permitted && !hiddenByLyricsPage &&
+                    hasTrack && (!settings.autoHideOnPause || playing)
 
                 applyOnMain {
                     if (shouldShow && window == null) {
@@ -219,3 +245,17 @@ object OverlayController {
         lyricsPageForeground.value = false
     }
 }
+
+/**
+ * `OverlayController` 的判定输入（v1.19.95 新增）。
+ *
+ * 原本 combine 3 个流用 `Triple`，加第 4 个（track）后没有现成的四元组。
+ * 用一个具名 data class 比 `List<Any>` 或嵌套 Pair 清楚得多 ——
+ * 字段名能表达含义，解构也不会搞错顺序。
+ */
+private data class OverlayInputs(
+    val settings: Settings,
+    val playing: Boolean,
+    val lyricsPageForeground: Boolean,
+    val track: TrackInfo?,
+)

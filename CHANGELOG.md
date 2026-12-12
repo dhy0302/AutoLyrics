@@ -29,6 +29,57 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.95 · build173
+
+### Fixes: installing a font could destroy the working one, animation used wall-clock time, and an empty overlay window could appear / 装字体可能毁掉正在用的那个、动画用墙钟、空悬浮窗
+
+**English**
+
+No new features.
+
+**A failed font install no longer takes the previous font with it.** The old code deleted the
+existing font file *before* copying the new one, so every failure mode in between — a revoked
+SAF permission, a full disk, the process being killed, a renamed zip that fails to parse —
+left the user with no font at all. Installation now copies to a temporary file, verifies it
+parses as a typeface, and only then swaps it in; the previous file is renamed aside rather
+than deleted, and is renamed back if the swap fails. Every failure point returns to the
+original state.
+
+**The flowing-light animation measures time with a monotonic clock.** Frame pacing and the
+elapsed-time accumulator used `System.currentTimeMillis()`. That is wall-clock time: an
+automatic time sync or a manual change makes `now - last` jump by hours (the animation leaps)
+or go negative (it runs backwards), and the frame throttle breaks the same way. All four
+reads are interval measurements, never absolute times, so `elapsedRealtime()` is the correct
+source.
+
+**No overlay window without something to show.** The visibility check never looked at whether
+a track existed, while the content composable returns early when it is null — so enabling the
+overlay before playback, or after the player process died, produced an invisible window that
+still consumed touches. The track is now part of the visibility decision, matching what the
+content layer already did. Nothing about the setting changes: as soon as playback starts, the
+window appears.
+
+**中文**
+
+本版**不含新功能**。
+
+**字体安装失败不再连累正在用的那个。** 旧代码在拷贝新字体**之前**就删掉了原文件，
+于是中间的每一种失败 —— SAF 权限被撤销、磁盘满、进程被杀、选到改名的 zip 解析不了 ——
+都会让用户一个字体都不剩。现在先拷到临时文件、校验能解析成 typeface、才替换；
+原文件是**改名备份**而不是删除，替换失败就改回去。任何一个失败点都能回到原状态。
+
+**流光动画改用单调时钟计时。** 帧节流与 elapsed 累加用的是
+`System.currentTimeMillis()`。那是墙钟：自动校时或手动改时间会让 `now - last`
+突然跳几小时（动画瞬移）或变成负数（动画倒退），帧节流判据同样失效。
+四处读取全部是**间隔测量**、从不用于绝对时间，所以 `elapsedRealtime()` 才是正确来源。
+
+**没有内容就不该有窗口。** 可见性判断从不看是否存在曲目，而内容层在曲目为空时
+直接返回 —— 于是在播放前打开悬浮窗、或播放器进程死掉之后，会出现一个看不见内容
+却仍然吃触摸的窗口。曲目现在参与可见性判断，与内容层此前的行为一致。
+设置本身不受影响：一旦开始播放，窗口就出现。
+
+---
+
 ## v1.19.94 · build172
 
 ### Fixes: a partially failed search threw away the candidates it had already found / 部分搜索失败会丢掉已经拿到的候选

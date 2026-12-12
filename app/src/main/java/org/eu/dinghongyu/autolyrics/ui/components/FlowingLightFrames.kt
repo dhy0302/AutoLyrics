@@ -133,10 +133,23 @@ internal class FlowingLightFrames(
      *   这样调用方的开关变化能被循环读到，而不必重启循环（重启会丢角度进度）。
      */
     suspend fun loop(runningProvider: () -> Boolean) {
+        // ⭐ v1.19.95（第七轮 9）：**时间基准改用单调时钟**。
+        //
+        // 修复前用 `System.currentTimeMillis()`（墙钟）计算 elapsed 与帧节流。
+        // 墙钟会被外部改变：
+        //  · 自动校时 / 用户手改时间 / 时区调整 → now - last 突然变成巨大正数
+        //    → elapsed 一步跳几小时 → 流光角度瞬间跳变
+        //  · 时间往回调 → now - last 变成负数 → elapsed 减少 → 动画倒退
+        //  · 帧节流判据（`now - lastXxx >= interval`）同理失效
+        //
+        // 这里每一处时间读取都只用于**测量间隔**，不用于显示绝对时间，
+        // 所以 `elapsedRealtime()` 是正确语义：单调、不受墙钟影响、
+        // 包含深睡时间（本动画在息屏时本来就被 runningProvider 冻住）。
+        //
         // 第一帧立刻出一张，避免首屏空白
         var elapsed = 0L
         render(elapsed)
-        var last = System.currentTimeMillis()
+        var last = android.os.SystemClock.elapsedRealtime()
         // 交叉淡化的计时（v1.19.34）
         var fadeStart = 0L
         var fading = false
@@ -144,11 +157,11 @@ internal class FlowingLightFrames(
             if (!runningProvider()) {
                 // 冻结：把基准时间往后挪，恢复时角度从冻结处继续
                 delay(120)
-                last = System.currentTimeMillis()
+                last = android.os.SystemClock.elapsedRealtime()
                 continue
             }
             delay(42)  // 目标 ~24fps。Salt 自己也是 postInvalidateDelayed(42)
-            val now = System.currentTimeMillis()
+            val now = android.os.SystemClock.elapsedRealtime()
             elapsed += now - last
             last = now
             render(elapsed)
@@ -271,7 +284,7 @@ internal class FlowingLightFrames(
         //
         // 这里限流到约 2 次/秒：取色结果依旧跟得上背景变化（背景明暗是
         // 缓慢变化的），但重组压力降到原来的 1/12。
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastBackgroundReportAt >= BACKGROUND_REPORT_INTERVAL_MS) {
             lastBackgroundReportAt = now
             backgroundColor = avg

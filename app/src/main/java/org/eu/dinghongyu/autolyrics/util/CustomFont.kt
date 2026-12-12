@@ -86,25 +86,93 @@ object CustomFont {
         val target = fontFile(ctx)
         val name = queryDisplayName(ctx, uri) ?: "custom_font"
 
-        // 先清理旧字体，避免复制失败时留下半截文件——半截字体
-        // Typeface.createFromFile 会抛异常，比没有字体更糟。
-        target.delete()
-        val ok = runCatching {
+        // ⭐ v1.19.95（第七轮 8）：**安全替换** —— 先写临时文件，全部校验通过才换。
+        //
+        // ## 修复前的破坏性顺序
+        //
+        // ```
+        // target.delete()                              // ① 先删旧字体
+        // input.copyTo(target.outputStream())          // ② 再拷新字体
+        // ```
+        //
+        // ①② 之间任何失败都会让用户**丢失原来的字体**：
+        //  · SAF 读失败（用户撤销了权限、文件被移走）
+        //  · 磁盘满 / 复制中断
+        //  · 进程被杀（换字体时退到后台被系统回收）
+        //  · 新文件是改名的 zip，`Typeface.createFromFile` 抛异常
+        //
+        // 自定义字体属于**用户数据**。装新的失败不该毁掉正在用的。
+        //
+        // ## 现在的顺序
+        //
+        // ```
+        // 1. 写到 fonts/custom_font.tmp（独立文件，不碰正式文件）
+        // 2. 校验：存在、非空
+        // 3. 校验：Typeface.createFromFile(tmp) 能解析
+        // 4. 以上都过 → renameTo(target) 原子替换
+        // 5. 元数据（名字）最后写，且失败也不影响字体本身可用
+        // ```
+        //
+        // `renameTo` 在同一文件系统内是原子的（都写在 `filesDir/fonts` 下），
+        // 所以正式文件任何时刻都是"完整旧版本"或"完整新版本"，不存在半截。
+        //
+        // rename 失败时**不做 fallback 覆盖**（那会退回破坏性行为）：
+        // 删临时文件、保留原字体、返回 null 让调用方提示失败。
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        // 清掉上一次可能残留的临时文件（进程被杀会留下）
+        runCatching { tmp.delete() }
+
+        val copied = runCatching {
             ctx.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-        }.isSuccess
-        if (!ok || !target.exists() || target.length() == 0L) {
-            target.delete()
-            return null
+                tmp.outputStream().use { output -> input.copyTo(output) }
+                true
+            } ?: false
+        }.getOrDefault(false)
+        if (!copied || !tmp.exists() || tmp.length() == 0L) {
+            runCatching { tmp.delete() }
+            return null    // ← 原字体**原封不动**
         }
 
         // 校验：能解析成 Typeface 才算合法字体文件（用户可能选到改名的 zip）。
-        val typeface = runCatching { Typeface.createFromFile(target) }.getOrNull()
+        val typeface = runCatching { Typeface.createFromFile(tmp) }.getOrNull()
         if (typeface == null) {
-            target.delete()
+            runCatching { tmp.delete() }
+            return null    // ← 原字体仍然不动
+        }
+
+        // 全部校验通过 → 替换。
+        //
+        // ## 为什么先备份再换（而不是直接删旧的）
+        //
+        // `File.renameTo` 在 Java 里**不保证覆盖已存在文件**
+        //（取决于底层文件系统，Android 上多数会失败）。
+        // 所以必须先腾出目标名 —— 但那一步会让"旧字体已删、新字体还没就位"。
+        //
+        // 解法：**先把旧字体改名成 .bak**（而不是删掉），
+        // 新字体就位成功后再删 .bak；若新字体就位失败，把 .bak 改回去。
+        //
+        // 这样"原字体始终可用"是**可恢复的**，而不是"尽量少丢"：
+        // 任何一个失败点都能回到原状态。
+        val backup = File(target.parentFile, target.name + ".bak")
+        val hadOld = target.exists()
+        if (hadOld) {
+            runCatching { backup.delete() }            // 清上次残留
+            if (!target.renameTo(backup)) {
+                // 连备份都做不到：放弃这次安装，**一个字都不动**
+                runCatching { tmp.delete() }
+                return null
+            }
+        }
+
+        if (!tmp.renameTo(target)) {
+            // 新字体就位失败 → 把旧字体改回来，恢复原状
+            runCatching { tmp.delete() }
+            if (hadOld) runCatching { backup.renameTo(target) }
             return null
         }
+
+        // 新字体已就位，删掉备份（失败也无害，只是个多余文件）
+        if (hadOld) runCatching { backup.delete() }
 
         runCatching { nameFile(ctx).writeText(name) }
         family = FontFamily(typeface)
