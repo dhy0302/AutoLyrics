@@ -63,6 +63,32 @@ class LyricDiskCacheTtlLruTest {
     private fun cache(policy: () -> Settings = { Settings(cacheMaxFiles = 0, cacheMaxMegabytes = 0) }) =
         LyricDiskCache(cacheDir, policy)
 
+    /**
+     * 构造一个 TTL 可指定的缓存实例。
+     *
+     * ⚠️ **这是本轮我写错过的地方，记下来**：
+     * `read()` 内部的 settings 来自构造时传入的 `policy()` lambda，
+     * 不是调用时传的局部变量。我最初在断言处 new 了一个 `Settings(ttl=30)`
+     * 却忘了传给 cache —— 于是 read 用的是默认 policy（cacheTtlDays 默认 0 = 无限），
+     * 永远不判过期，4 个用例全挂。
+     *
+     * 这不是"测试写错了改断言就行"，而是**测试根本没把被测参数喂进去**。
+     * 断言是对的，构造错了。
+     */
+    private fun cacheWithTtl(
+        posDays: Int,
+        negDays: Int,
+        maxFiles: Int = 0,
+        maxMegabytes: Int = 0,
+    ) = LyricDiskCache(cacheDir) {
+        Settings(
+            cacheTtlDays = posDays,
+            cacheNegativeTtlDays = negDays,
+            cacheMaxFiles = maxFiles,
+            cacheMaxMegabytes = maxMegabytes,
+        )
+    }
+
     private fun lyricsDir() = File(cacheDir, "lyrics").also { it.mkdirs() }
 
     private fun timelineResult(text: String = "x") = LyricResult(
@@ -93,35 +119,28 @@ class LyricDiskCacheTtlLruTest {
 
     @Test
     fun `positive entry valid before ttl`() {
-        val c = cache()
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 3)
+        val c = cacheWithTtl(posDays = 30, negDays = 3)
         c.write("k", timelineResult())
         assertNotNull("新写入应能读回", c.read("k"))
-        s.toString()
     }
 
     @Test
     fun `positive entry expires by positive ttl`() {
-        val c = cache()
+        // 用 cacheWithTtl 而不是 cache()：read 的 settings 来自构造传入的 policy
+        val c = cacheWithTtl(posDays = 30, negDays = 3)
         c.write("k", timelineResult())
-        val f = files().single()
-        ageFileByTs(f, 31 * DAY)   // 超过 30 天
+        ageFileByTs(files().single(), 31 * DAY)   // 超过 30 天
 
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 3)
         assertNull("超过正 TTL 应失效", c.read("k"))
-        s.toString()
     }
 
     @Test
     fun `negative entry expires by negative ttl`() {
-        val c = cache()
+        val c = cacheWithTtl(posDays = 30, negDays = 3)
         c.write("neg", negativeResult())
-        val f = files().single()
-        ageFileByTs(f, 4 * DAY)   // 超过负 TTL(3 天)
+        ageFileByTs(files().single(), 4 * DAY)   // 超过负 TTL(3 天)
 
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 3)
         assertNull("超过负 TTL 应失效", c.read("neg"))
-        s.toString()
     }
 
     /**
@@ -133,36 +152,29 @@ class LyricDiskCacheTtlLruTest {
      */
     @Test
     fun `negative ttl longer than positive is not killed`() {
-        val c = cache()
+        val c = cacheWithTtl(posDays = 3, negDays = 30)
         c.write("neg", negativeResult())
-        val f = files().single()
-        ageFileByTs(f, 10 * DAY)
+        ageFileByTs(files().single(), 10 * DAY)
 
-        val s = Settings(cacheTtlDays = 3, cacheNegativeTtlDays = 30)
         assertNotNull("负 TTL=30d，10 天应仍有效", c.read("neg"))
-        s.toString()
     }
 
     @Test
     fun `infinite positive ttl never expires`() {
-        val c = cache()
+        val c = cacheWithTtl(posDays = 0, negDays = 3)   // 正 TTL=0 → 不限
         c.write("k", timelineResult())
         ageFileByTs(files().single(), 5000 * DAY)
 
-        val s = Settings(cacheTtlDays = 0, cacheNegativeTtlDays = 3)
         assertNotNull("正 TTL=0 表示不限", c.read("k"))
-        s.toString()
     }
 
     @Test
     fun `infinite negative ttl never expires`() {
-        val c = cache()
+        val c = cacheWithTtl(posDays = 30, negDays = 0)   // 负 TTL=0 → 不限
         c.write("neg", negativeResult())
         ageFileByTs(files().single(), 5000 * DAY)
 
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 0)
         assertNotNull("负 TTL=0 表示不限", c.read("neg"))
-        s.toString()
     }
 
     /** ts 缺失 / 非正 → 安全失效（C15）。 */
@@ -222,10 +234,9 @@ class LyricDiskCacheTtlLruTest {
         f.setLastModified(1_600_000_000_000L)
         val before = f.lastModified()
 
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 3)
-        assertNull(c.read("k"))
+        val c2 = cacheWithTtl(posDays = 30, negDays = 3)
+        assertNull(c2.read("k"))
         assertEquals("过期读取不应刷新访问时间", before, f.lastModified())
-        s.toString()
     }
 
     /**
@@ -247,12 +258,11 @@ class LyricDiskCacheTtlLruTest {
         // 但刚刚被访问过（LRU 视角它很"新"）
         f.setLastModified(System.currentTimeMillis())
 
-        val s = Settings(cacheTtlDays = 30, cacheNegativeTtlDays = 3)
+        val c2 = cacheWithTtl(posDays = 30, negDays = 3)
         assertNull(
             "TTL 必须只看创建时间：刚访问过但创建于 100 天前的缓存仍应失效",
-            c.read("k"),
+            c2.read("k"),
         )
-        s.toString()
     }
 
     /** 读取不改变 JSON 里的创建时间。 */

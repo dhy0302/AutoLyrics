@@ -29,6 +29,40 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.77 · build155
+
+### Fixes: disk cache tests were not feeding the TTL they asserted on / 磁盘缓存测试没有把被断言的 TTL 喂进去
+
+**English**
+
+Test-only change. No production behaviour differs from v1.19.76.
+
+Eight disk-cache tests constructed the cache with the default policy and then created a
+local `Settings(cacheTtlDays = 30, ...)` at the assertion site -- but `read()` obtains its
+settings from the policy lambda passed to the constructor, not from anything at call time.
+So every one of those tests was reading with the *default* lifetime (unlimited), and any
+assertion about expiry could never hold. A `cacheWithTtl(...)` helper now wires the
+lifetime into the constructor, which is where the code actually reads it.
+
+This is worth stating plainly: the assertions were right, the *setup* was wrong. The
+failure looked like "the fix does not work" when in fact the test never exercised the
+parameter at all.
+
+**中文**
+
+仅测试改动。生产行为与 v1.19.76 相同。
+
+八个磁盘缓存测试用默认 policy 构造缓存，然后在断言处另建了一个局部
+`Settings(cacheTtlDays = 30, ...)` —— 但 `read()` 的 settings 来自**构造时传入的
+policy lambda**，不是调用时的任何东西。于是这些测试实际上都在用**默认有效期
+（不限）**读取，任何关于过期的断言都不可能成立。现在用 `cacheWithTtl(...)`
+把有效期接到构造函数里 —— 那才是代码真正读取它的地方。
+
+这点值得直说：断言是对的，**构造错了**。失败看起来像"修复没生效"，
+实际是测试根本没把那个参数喂进去。
+
+---
+
 ## v1.19.76 · build154
 
 ### Fixes: build errors from the cache rework, plus disk TTL/LRU/capacity tests / 缓存改造的编译修复 + 磁盘 TTL/LRU/容量测试
