@@ -835,9 +835,12 @@ jobs:
             exit 1
           fi
 
+          # ⚠️ 产物清单是**逗号分隔**（softprops 的 files 约定），
+          # 不是空格分隔。首版按空格遍历，把 "a.apk,b.apk" 当一个文件名，
+          # 于是永远报"文件不存在"。CI 实测抓到的，已修。
           COUNT=0
           MISSING=0
-          for f in $FILES; do
+          for f in $(echo "$FILES" | tr ',' ' '); do
             COUNT=$((COUNT + 1))
             if [ ! -f "$f" ]; then
               echo "::error::清单里的文件不存在：$f"
