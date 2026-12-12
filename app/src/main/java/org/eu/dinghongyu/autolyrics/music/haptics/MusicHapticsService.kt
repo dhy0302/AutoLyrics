@@ -330,6 +330,7 @@ class MusicHapticsService : Service() {
                 sampleRate = session.actualSampleRate,
                 outputMode = fallback.activeModeName,
                 deviceCapability = describeCapabilities(),
+                outputAvailable = fallback.capabilities.hasVibrator,
             )
         }
 
@@ -373,7 +374,25 @@ class MusicHapticsService : Service() {
                 // 旧实现只取最后一帧，前面全丢了——这是帧率只有 5Hz、
                 // 能量恒为 0 的直接原因之一。
                 frames.clear()
-                a.analyzeAll(readBuffer, n, now, frames)
+                // v1.19.68：分析阶段的异常单独归类（ANALYSIS_FAILED），
+                // 与初始化失败区分开。任务书要求用户能分辨这两者——
+                // 初始化失败基本没救，分析失败往往下一批就好了。
+                // 这里只是保护：真出异常不该让整个服务连带崩掉，
+                // 但也不能静默吞掉，必须让用户看到。
+                val analyzed = runCatching { a.analyzeAll(readBuffer, n, now, frames) }
+                if (analyzed.isFailure) {
+                    val e = analyzed.exceptionOrNull()
+                    MusicHapticsStatus.update {
+                        it.copy(
+                            captureState = CaptureState.ANALYSIS_FAILED,
+                            captureDetail = e?.let { x ->
+                                x.javaClass.simpleName + ": " + (x.message ?: "")
+                            },
+                        )
+                    }
+                    // 跳过这一批，继续下一轮（分析失败通常可恢复）
+                    continue
+                }
                 framesInWindow += a.framesLastBatch
 
                 if (frames.isEmpty()) continue

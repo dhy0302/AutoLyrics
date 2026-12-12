@@ -146,7 +146,27 @@ fun MusicHapticsPage() {
                 }
             }
 
-            // 设备无振动器时明确告知，不假装能用。
+            // v1.19.68：设备无振动器时**单独一行醒目提示**。
+            // 此前只有 deviceCapability 一行技术描述，用户看不出
+            // 「分析在跑但永远不会震」——这正是任务书要求的
+            // 「区分分析有效 与 触感输出正常」。
+            if (!status.outputAvailable && status.captureState == CaptureState.CAPTURING) {
+                SettingDivider()
+                SettingRow(
+                    label = tr(
+                        "此设备无法产生触感",
+                        "This device cannot produce haptics",
+                        "此裝置無法產生觸感",
+                    ),
+                    subtitle = tr(
+                        "音频分析仍在运行，但设备没有可用的振动器，因此不会有任何振动。",
+                        "Audio analysis is running, but this device has no usable vibrator, so nothing will vibrate.",
+                        "音訊分析仍在執行，但此裝置沒有可用的振動器，因此不會有任何振動。",
+                    ),
+                )
+            }
+
+            // 设备能力（技术描述）
             if (status.deviceCapability.isNotEmpty()) {
                 SettingDivider()
                 SettingRow(
@@ -358,7 +378,9 @@ private fun captureStateLabel(state: CaptureState): String = when (state) {
     CaptureState.NO_AUDIO_DATA -> tr("未收到音频数据", "No audio data", "未收到音訊資料")
     CaptureState.CAPTURE_NOT_ALLOWED -> tr("播放器不允许捕获", "Player disallows capture", "播放器不允許擷取")
     CaptureState.PROJECTION_REVOKED -> tr("授权已失效", "Permission revoked", "授權已失效")
-    CaptureState.ERROR -> tr("捕获异常", "Capture error", "擷取異常")
+    CaptureState.ERROR -> tr("初始化失败", "Initialization failed", "初始化失敗")
+    // v1.19.68：运行中分析失败与初始化失败分开显示。
+    CaptureState.ANALYSIS_FAILED -> tr("分析失败", "Analysis failed", "分析失敗")
     CaptureState.STOPPING -> tr("已停止", "Stopped", "已停止")
 }
 
@@ -396,9 +418,14 @@ private fun captureStateHint(state: CaptureState): String = when (state) {
         "授權已被系統或使用者撤銷，需要重新授權。",
     )
     CaptureState.ERROR -> tr(
-        "捕获过程出错，可尝试关闭后重新开启。",
-        "An error occurred; try turning it off and on again.",
-        "擷取過程出錯，可嘗試關閉後重新開啟。",
+        "初始化捕获会话失败，可尝试关闭后重新开启。",
+        "Failed to initialize the capture session; try turning it off and on again.",
+        "初始化擷取工作階段失敗，可嘗試關閉後重新開啟。",
+    )
+    CaptureState.ANALYSIS_FAILED -> tr(
+        "音频分析出错，通常会自动重试；持续出现请尝试重新开启。",
+        "Audio analysis failed. It usually retries automatically; if it persists, try restarting.",
+        "音訊分析出錯，通常會自動重試；持續出現請嘗試重新開啟。",
     )
     CaptureState.STARTING -> tr("正在创建音频会话…", "Creating audio session…", "正在建立音訊工作階段…")
     CaptureState.STOPPING -> tr("正在释放资源…", "Releasing resources…", "正在釋放資源…")

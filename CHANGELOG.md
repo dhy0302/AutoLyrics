@@ -29,6 +29,95 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.68 · build146
+
+### Engineering: quality remediation, no new features / 工程质量整改（无新功能）
+
+**English**
+
+This release contains **no user-facing features**. It is the first batch of the
+quality remediation described in `docs/QUALITY_AUDIT.md` and
+`docs/REFACTOR_PLAN.md`, both committed to the repo.
+
+**P0 — CI now runs the unit tests.** 31 tests existed in the repository but the
+pipeline never executed them, so any change that broke algorithm correctness could
+ship. The step `./gradlew testDebugUnitTest` now runs before compilation and a
+failure blocks the whole release chain. This was verified in practice: a run with
+failing tests skipped build, artifact upload and Release creation entirely. The
+historical "no tests in CI" rule targeted the old network-dependent tests; every
+test in the repo today is pure JVM with no network or device access, which was
+checked file by file before changing the pipeline.
+
+**P0 — two real defects in the haptics service.** The lyric-assist loop caught
+`Throwable`, which swallowed `CancellationException` and made `cancel()` ineffective;
+`AudioRecord` read errors were collapsed into a single opaque error code, discarding
+the original cause. Both are fixed, and the diagnostic screen now shows the actual
+exception.
+
+**P1 — documentation was a full major version out of date.** README claimed Kotlin
+2.0.21 / AGP 8.6.1 / Gradle 8.7 / compileSdk 34 / JDK 17; the real configuration is
+Kotlin 2.4.21 / AGP 9.4.1 / Gradle 9.6.0 / compileSdk 37.1 / targetSdk 35 / JDK 21
+(with Compose BOM 2026.09.00 also stale). Anyone following the old README would fail
+to build. Corrected, and `check_version.py` now **derives** these values from the
+Gradle files and compares them against the docs, so this cannot silently rot again.
+
+**P1 — 36 new tests for the lyric core, which had none.** `TextMatch`,
+`CandidateMatcher` and `LyricParser` were completely uncovered despite being the
+gate that decides "right lyrics vs wrong lyrics". Notably, two pre-existing audio
+tests were found to have **wrong assumptions** the moment they first executed — they
+had been sitting in the repo, never run, asserting things the implementation never
+promised. That is concrete proof of what "CI does not run tests" costs.
+
+**P2 — haptics state is now more honest.** Initialization failure and analysis
+failure are separate states, and "this device has no vibrator" is surfaced as its own
+row instead of hiding inside a technical string — so users can tell "analysis never
+started" from "analysis runs but nothing will ever vibrate".
+
+**P2 — release gate.** Before publishing, the workflow now reads each APK with
+`aapt2 dump badging` and verifies package name, versionName and versionCode against
+the Gradle configuration, independently of what the build script claims.
+
+**中文**
+
+本版**不含任何新功能**，是 `docs/QUALITY_AUDIT.md` 与 `docs/REFACTOR_PLAN.md`
+所述质量整改的第一批（两份文档已入库）。
+
+**P0 —— CI 终于执行单元测试。** 仓库里有 31 个测试，但流水线从不运行，
+任何破坏算法正确性的改动都能直接发布。现在编译前会跑
+`./gradlew testDebugUnitTest`，失败则整条发布链阻断。这不是纸面承诺：
+实测有一次测试失败，构建、产物上传、Release 创建**全部被跳过**。
+历史上「测试不进 CI」针对的是依赖真网的旧测试；现今仓库内每个测试
+都是纯 JVM、无网络无设备依赖，这条在改流水线前已逐文件核实。
+
+**P0 —— 触感服务两个真实缺陷。** 歌词辅助循环用 `catch (Throwable)`
+吞掉了 `CancellationException`，使 `cancel()` 失效；`AudioRecord` 读取错误
+被折叠成一个不透明的错误码，丢失了原始原因。两处均已修复，
+诊断页现在会显示真实异常。
+
+**P1 —— 文档落后整整一个大版本。** README 写 Kotlin 2.0.21 / AGP 8.6.1 /
+Gradle 8.7 / compileSdk 34 / JDK 17，实际是 Kotlin 2.4.21 / AGP 9.4.1 /
+Gradle 9.6.0 / compileSdk 37.1 / targetSdk 35 / JDK 21（Compose BOM
+2026.09.00 也是过时的）。照旧文档配环境根本编不过。已更正，且
+`check_version.py` 现在**从 Gradle 文件解析真实值**再与文档比对，
+不会再悄悄腐坏。
+
+**P1 —— 为歌词核心补了 36 个测试，此前零覆盖。** `TextMatch` /
+`CandidateMatcher` / `LyricParser` 是「拿对歌词 vs 拿错歌词」的闸门，
+却完全没有测试。特别值得一提的是：两条**早已存在**的音频测试在
+第一次真正执行时就暴露了**假设错误**——它们一直躺在仓库里、从没跑过，
+断言的是实现从未承诺过的东西。这就是「CI 不跑测试」的实际代价，
+不是理论风险。
+
+**P2 —— 触感状态更诚实。** 初始化失败与分析失败拆成两个状态；
+「此设备无振动器」单独成行提示，而不是藏在技术描述里——
+用户能分辨「分析根本没起来」和「分析在跑但永远不会震」。
+
+**P2 —— 发布闸门。** 发布前用 `aapt2 dump badging` 读取每个 APK，
+独立核验包名 / versionName / versionCode 与 Gradle 配置是否一致，
+不依赖构建脚本自己的报告。
+
+---
+
 ## v1.19.67 · build145
 
 ### Change: Music haptics moved into a new Labs section / 音乐触感移入新的「实验室」

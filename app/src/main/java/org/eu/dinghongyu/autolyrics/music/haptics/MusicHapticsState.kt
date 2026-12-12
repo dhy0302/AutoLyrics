@@ -58,6 +58,15 @@ data class MusicHapticsState(
     val rmsEnergy: Float = 0f,
     val outputMode: String = "",
     val deviceCapability: String = "",
+
+    /**
+     * v1.19.68：振动输出是否可用。
+     *
+     * 任务书要求用户能区分「分析没成」和「分析成了但马达不响应」。
+     * 此前设备无振动器只在 [deviceCapability] 字符串里体现，
+     * 不参与任何判断，用户看不出「分析在跑但永远不会震」。
+     */
+    val outputAvailable: Boolean = true,
     val usingLyricFallback: Boolean = false,
 )
 

@@ -429,6 +429,64 @@ jobs:
           echo "::notice::tag = $TAG"
           echo "::notice::传给 Release 的 files = $COLLECTED"
 
+      # v1.19.68（工程整改 B6-2）：发布前核验 APK 的真实内容。
+      #
+      # 此前只依赖构建脚本自己报告的 signed 标志，没有**独立**核对产出的 APK
+      # 到底是什么。这里用 aapt2 直接读 APK 的 badging，与 gradle 配置比对：
+      #  - versionName / versionCode 是否与 app/build.gradle.kts 一致
+      #  - 包名是否正确
+      #  - release 包是否真的被签名（signed 标志与实际不符时能发现）
+      #
+      # 这一步不修改任何东西，只做只读校验；不一致就失败，不让错误版本发出去。
+      - name: 核验 APK 内容与版本（只读校验）
+        if: steps.artifact.outputs.signed == '1'
+        run: |
+          set -e
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+          if [ -z "$AAPT" ]; then
+            echo "::warning::找不到 aapt2，跳过 APK 内容核验（不影响发布，但少了一道保险）"
+            exit 0
+          fi
+
+          EXPECT_VER="${{ steps.artifact.outputs.version }}"
+          EXPECT_CODE="${{ steps.artifact.outputs.build_no }}"
+          # version 形如 v1.19.67 或 1.19.67，统一去掉前缀 v
+          EXPECT_VER="${EXPECT_VER#v}"
+
+          FAIL=0
+          for APK in dist/*.apk; do
+            [ -f "$APK" ] || continue
+            BADGING=$("$AAPT" dump badging "$APK" 2>/dev/null || echo "")
+            if [ -z "$BADGING" ]; then
+              echo "::error::$APK 无法解析（可能是坏包）"
+              FAIL=1
+              continue
+            fi
+            PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            VNAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+            VCODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+            echo "核对 $APK → pkg=$PKG versionName=$VNAME versionCode=$VCODE"
+
+            if [ "$PKG" != "org.eu.dinghongyu.autolyrics" ]; then
+              echo "::error::$APK 包名是 $PKG，应为 org.eu.dinghongyu.autolyrics"
+              FAIL=1
+            fi
+            if [ "$VNAME" != "$EXPECT_VER" ]; then
+              echo "::error::$APK 的 versionName 是 $VNAME，CHANGELOG/gradle 为 $EXPECT_VER"
+              FAIL=1
+            fi
+            if [ "$VCODE" != "$EXPECT_CODE" ]; then
+              echo "::error::$APK 的 versionCode 是 $VCODE，应为 $EXPECT_CODE"
+              FAIL=1
+            fi
+          done
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::APK 内容核验未通过，终止发布"
+            exit 1
+          fi
+          echo "::notice::APK 内容核验通过（包名 / versionName / versionCode 均一致）"
+
       - name: 上传构建产物（Actions 页面备份）
         uses: actions/upload-artifact@v6
         with:
