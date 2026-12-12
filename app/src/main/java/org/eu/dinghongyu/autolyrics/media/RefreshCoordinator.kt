@@ -72,86 +72,115 @@ internal class RefreshCoordinator {
     private val pending = AtomicBoolean(false)
 
     /**
-     * 尝试开始一轮。
+     * 请求开始一轮（**单一入口**，v1.19.92 第七轮重做）。
      *
-     * @return `true` = 调用方取得了执行权，应执行 [runLoop]；
-     *         `false` = 已有一轮在跑，本次请求已被合并（只留下 pending 标记）
+     * ## 修复前的 lost-wakeup（真实存在）
      *
-     * ⚠️ 必须是 CAS：两个线程同时请求时，只有一个能拿到执行权。
-     * 用 `if (!inFlight) { inFlight = true }` 会让两者都通过。
+     * 修复前有三个分离的入口，且**用的是两套不同的同步协议**：
+     *
+     * ```kotlin
+     * fun tryBegin(): Boolean = inFlight.compareAndSet(false, true)   // CAS，不持锁
+     * fun markPending() { pending.set(true) }                          // 原子写，不持锁
+     * fun finishOrContinue(): Boolean = synchronized(stateLock) { ... } // 持锁
+     * ```
+     *
+     * `tryBegin` 与 `markPending` **不参与 `stateLock`**，于是：
+     *
+     * ```
+     * A: finishOrContinue 进入 lock，读到 pending = false
+     * B: tryBegin() → inFlight 仍为 true → 失败
+     * B: markPending() → pending = true   ← 落在 A 的判定之后、释放之前
+     * A: inFlight = false，返回 false     ← A 退出了
+     *    ⇒ pending = true 但**没有任何执行者** → 最后一次刷新永久丢失
+     * ```
+     *
+     * 之前那版注释声称"把两件事做成一次 CAS 循环"就修好了 ——
+     * 但 `finishOrContinue` 里根本没有 CAS，只有一把锁；
+     * 而另外两个方法压根不碰那把锁。**注释与代码不符**。
+     *
+     * ## 现在：**所有状态转换都走同一把锁**
+     *
+     * 状态只有两个布尔量（`inFlight` / `pending`），任何"先读后写"的
+     * 复合判断都必须在同一个临界区内完成。所以：
+     *
+     * | 操作 | 语义 |
+     * | --- | --- |
+     * | [requestBegin] | 没人跑 → 我来跑（返回 true）；有人在跑 → 标记 pending（返回 false） |
+     * | [finishOrContinue] | 有 pending → 继续（返回 true）；没有 → 释放（返回 false） |
+     *
+     * 两个方法**都持 `stateLock`**，因此不存在"标记落在判定与释放之间"的窗口。
+     *
+     * ## 状态机不变量
+     *
+     * 1. `inFlight == true` ⟺ 有且只有一个执行者在跑
+     * 2. `pending == true` ⟹ 接下来一定会有人消费它
+     *    （要么当前执行者通过 [finishOrContinue] 消费，要么…
+     *      不存在其他可能 —— 因为只有执行者退出时才检查 pending，
+     *      而标记 pending 的前提是 inFlight 为 true，即必有执行者）
+     * 3. `inFlight == false` ⟹ `pending == false`
+     *    （[finishOrContinue] 释放前一定先清空 pending）
+     *
+     * 不变量 2 的证明：`markPending` 只在 `requestBegin` 看到
+     * `inFlight == true` 时发生。那一刻存在一个执行者，而它退出时必经
+     * `finishOrContinue`，在**同一把锁**内检查 pending。
+     * 由于标记与检查互斥，pending 要么在检查前已置位（被消费），
+     * 要么在检查后才置位 —— 而后者不可能，因为检查时若 inFlight 被置 false，
+     * 后续 `requestBegin` 会**成功取得执行权**而不是标记 pending。
+     *
+     * @return `true` = 调用方取得了执行权，应开始跑；
+     *         `false` = 已有执行者，本次请求已被记入 pending
      */
-    fun tryBegin(): Boolean = inFlight.compareAndSet(false, true)
-
-    /** 标记"还有请求在等"，当前轮结束后要补跑。线程安全。 */
-    fun markPending() {
-        pending.set(true)
+    fun requestBegin(): Boolean = synchronized(stateLock) {
+        if (inFlight.get()) {
+            // 有人在跑：只标记，不再启动第二个执行者
+            pending.set(true)
+            false
+        } else {
+            inFlight.set(true)
+            // 取得执行权时清掉可能残留的 pending（理论上不该有，
+            // 但保险 —— 见不变量 3）
+            pending.set(false)
+            true
+        }
     }
 
     /**
-     * 当前轮是否应该再跑一轮（即期间又来了请求）。
+     * 结束一轮：有 pending 就继续，否则释放执行权（**原子交接**）。
      *
-     * 调用会**消费** pending 标记：返回 true 的同时把它清掉，
-     * 这样连续多轮不会因为一次标记而无限循环。
-     *
-     * ⚠️ 单独使用它有 lost-wakeup 风险，见 [finishOrContinue]。
-     */
-    fun consumePending(): Boolean = pending.getAndSet(false)
-
-    /** 结束执行权。必须在 finally 里调，否则一次异常就会永久卡住。 */
-    fun finish() {
-        inFlight.set(false)
-    }
-
-    /**
-     * ⭐ **原子交接**：结束本轮执行权，并告知"是否还有请求在等我继续"。
-     *
-     * ## 修复的 lost-wakeup（v1.19.79 第六轮，P1-D）
-     *
-     * 修复前 `requestRefresh` 是：
-     * ```
-     * do { update() } while (consumePending())
-     * ...
-     * finally { finish() }
-     * ```
-     *
-     * `consumePending()` 与 `finish()` 是两个独立原子操作，中间存在窗口：
-     *
-     * ```
-     * A: consumePending() → false        ← 循环判定退出
-     * B: tryBegin() → false              ← 看到 inFlight 仍为 true
-     * B: markPending()                   ← pending = true
-     * A: finish()                        ← inFlight = false
-     *    ↑ pending=true，但已无执行者 → 最后一次请求永久丢失
-     * ```
-     *
-     * ## 现在
-     *
-     * 把"释放执行权"与"检查 pending"做成**一次** CAS 循环：
-     * - 若 `inFlight` 为 true 且 pending 为 true → 由**当前执行者**继续跑
-     *   （返回 true，inFlight 保持不动，交接在自己手里，不会丢）
-     * - 若 `inFlight` 为 true 且 pending 为 false → 才真正释放（返回 false）
-     *
-     * ## 为什么不用两把锁或再加一个字段
-     *
-     * 状态只有两个布尔量，任何"先读后写"的复合判断都必须在一个原子区内完成。
-     * 这里用 `synchronized` 而不是多次 CAS：临界区只有几次布尔读写，
-     * 无挂起、无 IO，纳秒级。比手写多步 CAS 循环更易读、更不易错。
-     *
-     * @return `true` = 还有 pending，**调用方应继续跑下一轮**（不要退出）；
+     * @return `true` = 还有请求在等，调用方应**继续跑下一轮**（不要退出）；
      *         `false` = 已释放执行权，可以安全退出。
      */
     fun finishOrContinue(): Boolean = synchronized(stateLock) {
         if (pending.get()) {
-            // 有人在我退出前又请求了：先消费掉，继续持有执行权
+            // 有人在我退出前请求了：消费掉，继续持有执行权
             pending.set(false)
             true
         } else {
-            // 没有 pending：现在释放。注意必须把 inFlight 置 false，
-            // 否则后续请求永远只能 markPending。
+            // 没有 pending：现在释放
             inFlight.set(false)
             false
         }
     }
+
+    /**
+     * 强制释放执行权（异常/取消路径用）。
+     *
+     * 与 [finishOrContinue] 的区别：**不消费 pending**，直接释放。
+     * 用于"这一轮彻底失败，但仍有请求在等"的场景 ——
+     * 释放后那些请求可以重新发起（[requestBegin] 会成功）。
+     *
+     * ⚠️ 正常路径请用 [finishOrContinue]，它保证 pending 不被漏掉。
+     */
+    fun abandon() = synchronized(stateLock) {
+        inFlight.set(false)
+        pending.set(false)
+    }
+
+    /** 当前是否有一轮在跑（诊断/测试用）。 */
+    fun isInFlight(): Boolean = synchronized(stateLock) { inFlight.get() }
+
+    /** 当前是否有 pending 未被消费（诊断/测试用，**不消费**）。 */
+    fun hasPending(): Boolean = synchronized(stateLock) { pending.get() }
 
     /**
      * 领取一个新代号。

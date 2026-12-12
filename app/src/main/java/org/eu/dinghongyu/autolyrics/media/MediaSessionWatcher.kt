@@ -400,7 +400,56 @@ object MediaSessionWatcher {
      * 整条链路就永久失灵——只能靠用户手动关开权限来触发。
      * 现在改为：App 启动 / Activity 恢复时主动调用本方法，与服务回调解耦。
      */
+    /**
+     * 搭起/刷新媒体会话监听（v1.19.92：**不再阻塞调用者**）。
+     *
+     * ## 修复前的问题
+     *
+     * 这个方法会被 5 个地方调用（`App.onCreate`、`LyricsForegroundService`
+     * 的 onCreate 与看门狗、`MediaNotificationListener`、`MainActivity`、
+     * `HomeScreen` 两处）。它们**全在主线程**。
+     *
+     * 而它内部会同步执行：
+     * - `MediaSessionManager.getActiveSessions()` —— 跨进程 Binder
+     * - 每个会话 `new MediaController(...)` + `registerCallback(...)`
+     *
+     * Binder 耗时受系统服务与设备状态影响，在主线程做这些会造成 UI 卡顿；
+     * 在前台服务启动路径上还会挤压 `startForeground()` 的 5 秒预算
+     *（任务书十一与 3.3 都点到了这一点）。
+     *
+     * ## 现在
+     *
+     * 把实际工作投到**专用单线程**，调用者立即返回。
+     *
+     * 为什么不在入口处逐个改成异步：本方法有 5 个调用点，
+     * 逐个改容易漏，而且未来新增入口还会犯同样的错。
+     * 把"不阻塞"放在方法内部，一次修好所有入口 —— 这是更稳的位置。
+     *
+     * ## 线程安全
+     *
+     * `start()` / `refresh()` 内部已用 `synchronized(lock)` 保护共享状态，
+     * 且 `attach` 是幂等的。用**单线程**而非线程池，避免两次并发
+     * `start()` 竞争（虽然内部有锁，但单线程能保证顺序更直观）。
+     *
+     * ## 需要"立即就绪"的场景
+     *
+     * 用 [ensureStartedBlocking] —— 目前只有测试与诊断需要。
+     * 生产路径不应阻塞 UI 线程等这件事。
+     */
     fun ensureStarted(context: Context) {
+        val app = context.applicationContext
+        initExecutor.execute {
+            runCatching { ensureStartedBlocking(app) }
+        }
+    }
+
+    /**
+     * 同步版本：调用者线程上完成搭建/刷新。
+     *
+     * ⚠️ **不要在主线程调用**。保留它是为了让测试能确定性地等到"链路已就绪"，
+     * 以及给诊断面板用。生产路径请用 [ensureStarted]。
+     */
+    fun ensureStartedBlocking(context: Context) {
         if (linked) {
             // 已建立，只需重新扫一次（会话可能在这期间才出现）
             refresh()
@@ -408,6 +457,17 @@ object MediaSessionWatcher {
         }
         start(context)
     }
+
+    /**
+     * 串行执行 init/refresh 的单线程（v1.19.92 新增）。
+     *
+     * 用单线程而不是缓存的线程池：init 与 refresh 都涉及共享状态，
+     * 串行能保证"先建链、后刷新"的顺序，也不会因为并发 start() 打乱。
+     */
+    private val initExecutor: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "media-session-watcher-init").apply { isDaemon = true }
+        }
 
     /** 抓取链路是否就绪（等价于「权限已授予且监听已注册」）。 */
     val isLinked: Boolean get() = linked

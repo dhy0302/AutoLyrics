@@ -29,6 +29,57 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.93 · build171
+
+### Fixes: refresh requests could still be lost, despite an earlier fix claiming otherwise / 刷新请求仍会丢失，尽管上一版声称已修好
+
+**English**
+
+No new features.
+
+`RefreshCoordinator` kept its execution slot and its "someone is waiting" flag under two
+different synchronisation schemes: acquiring the slot was a CAS that took no lock, marking a
+waiting request was an atomic write that took no lock, and only the hand-off used a lock.
+That is not enough. A request can be marked during the hand-off, after the hand-off has
+already decided nothing is waiting but before it releases the slot — the flag is set, nobody
+is left to act on it, and the last refresh is dropped.
+
+The three entry points are now one. `requestBegin()` takes the lock, and either claims the
+slot or records that a request is waiting; `finishOrContinue()` takes the same lock and
+either continues or releases. Because both use one lock, the interleaving above cannot
+happen: the mark lands either before the check (and is consumed) or after the release (in
+which case the marker *acquires* the slot instead of marking it).
+
+Two supporting methods were added: `abandon()` for the error and cancellation paths, which
+releases both flags so a waiting request can start over, and the `isInFlight()` / `hasPending()`
+probes the state machine invariants are asserted against.
+
+The previous round's comment claimed this had already been fixed by "combining the two steps
+into one CAS loop". There was no CAS loop — only a lock in one of the three methods. The
+comment described an intention that the code did not implement.
+
+**中文**
+
+本版**不含新功能**。
+
+`RefreshCoordinator` 的执行权与"有人在等"标记跑在**两套同步方案**下：
+抢执行权是不持锁的 CAS，标记等待是不持锁的原子写，只有交接用了锁。这不够。
+一个请求可以在交接期间被标记 —— 交接已经判定"没人等"，但还没释放执行权 ——
+于是标记被置上、却没有任何执行者去消费它，最后一次刷新就这样丢了。
+
+三个入口现在合并成一个。`requestBegin()` 持锁，要么抢到执行权、要么记下有人在等；
+`finishOrContinue()` 持同一把锁，要么继续、要么释放。两者共用一把锁，
+上面那个交错就不可能发生：标记要么落在检查之前（被消费），要么落在释放之后
+——那时它**取得执行权**，而不是标记。
+
+另加两个配套方法：`abandon()` 供异常与取消路径使用，同时清掉两个旗标让等待的请求
+重新发起；以及断言不变量用的 `isInFlight()` / `hasPending()`。
+
+上一轮的注释声称这已经通过"把两步合并成一次 CAS 循环"修好了。代码里并没有 CAS 循环
+——三个方法中只有一个用了锁。那条注释描述的是意图，不是实现。
+
+---
+
 ## v1.19.92 · build170
 
 ### Fixes: foreground service start ordering, swallowed start failures, and the Android 15 timeout / 前台服务启动顺序、被吞掉的启动失败、Android 15 超时

@@ -141,41 +141,10 @@ class LyricsForegroundService : Service() {
         // · `OverlayController.attach` / `NotifyLyrics.attach` 都是轻量投递
         //   （内部自己切线程），留在 onCreate 无妨；
         // · `MediaSessionWatcher` 移到 onStartCommand 的 **startForeground 之后**，
-        //   且显式投到后台线程（见 ensureMediaWatcherAsync）。
+        //   且 MediaSessionWatcher 内部已改为异步（投专用单线程）。
         OverlayController.attach(this)
         NotifyLyrics.attach(this)
         startWatchdog()
-    }
-
-    /**
-     * 在**后台线程**搭起媒体会话监听（v1.19.92 新增）。
-     *
-     * ## 为什么必须异步
-     *
-     * `MediaSessionWatcher.start()` 会同步执行：
-     * - `MediaSessionManager.getActiveSessions()`（跨进程 Binder）
-     * - 每个会话 `new MediaController(...)` + `registerCallback(...)`
-     *
-     * 这些都在**调用者线程**上跑。若从主线程调用（onCreate/onStartCommand 都是），
-     * 会造成 UI 卡顿，且在服务启动路径上会挤压 startForeground 的 5 秒预算
-     * （任务书十一明确要求"不要让 UI 线程承担耗时 Binder 工作"）。
-     *
-     * ## 为什么用单线程而不是 Dispatchers.IO
-     *
-     * `MediaSessionWatcher` 内部已有自己的 `HandlerThread` 处理回调；
-     * 这里只需要"不要在调用者线程上做这次初始化"。
-     * 用一个短命的单线程 executor 即可，不需要长期占用 IO 池线程。
-     * 且 watcher 的 attach 是幂等的，重复调用无害。
-     */
-    private fun ensureMediaWatcherAsync() {
-        kotlin.concurrent.thread(
-            name = "lyrics-media-watcher-init",
-            isDaemon = true,
-        ) {
-            // runCatching：watcher 初始化失败不该让服务崩溃
-            //（歌词功能降级为"只能手动刷新"，但通知与悬浮窗仍然可用）。
-            runCatching { MediaSessionWatcher.ensureStarted(this@LyricsForegroundService) }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -192,10 +161,15 @@ class LyricsForegroundService : Service() {
         }
         startForegroundCompat()
         running = true
-        // ⭐ 3.3：媒体会话监听放在 startForeground **之后**、且投到后台线程。
-        // 修复前在 onCreate 里同步做（含 getActiveSessions Binder），
-        // 会挤压 startForeground 的 5 秒预算。
-        ensureMediaWatcherAsync()
+        // ⭐ 3.3：媒体会话监听放在 startForeground **之后**。
+        //
+        // 修复前在 onCreate 里、且在 startForeground 之前同步做
+        //（内含 getActiveSessions Binder），会挤压那 5 秒预算。
+        //
+        // 注意：`MediaSessionWatcher.ensureStarted` 本身已在 v1.19.92 改为
+        // **内部异步**（投到专用单线程），所以这里直接调不会阻塞 ——
+        // 不需要再包一层线程（那会双重异步）。
+        MediaSessionWatcher.ensureStarted(this)
         NotifyLyrics.attach(this)
         startWatchdog()
         // START_STICKY：进程被回收后系统会重新拉起并回调 onStartCommand，

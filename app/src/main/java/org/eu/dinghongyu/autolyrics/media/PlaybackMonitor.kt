@@ -410,8 +410,8 @@ object PlaybackMonitor {
      * 2. 先发起的可能后完成 → 旧结果覆盖新状态
      *
      * 所以：
-     * - 用 [RefreshCoordinator.tryBegin] 的**原子 CAS** 抢执行权；
-     *   抢不到则 [RefreshCoordinator.markPending]
+     * - 用 [RefreshCoordinator.requestBegin] 抢执行权（**单一入口**，
+     *   v1.19.92 起把"抢权或标记 pending"合并为一次原子判断）
      * - 当前轮结束时若 pending 为 true，再补跑一轮（保证不丢）
      * - 顺序保证由 [update] 内部领取代号 + [applySession] 校验完成
      *   （v1.19.73 修正：原先写"每轮取代号"但从未校验，是假实现）
@@ -426,9 +426,15 @@ object PlaybackMonitor {
         //     refreshInFlight = true
         // 这不是原子操作 —— 两个线程可以同时通过 if 判断，
         // 各自启动一轮，等于"合并"完全失效（正是上一版注释声称已解决的事）。
-        if (!refreshCoordinator.tryBegin()) {
-            // 已有一轮在跑：只标记补跑，不新建
-            refreshCoordinator.markPending()
+        // ⭐ v1.19.92（第七轮 4）：**单一入口**。
+        //
+        // 修复前是两个分离调用（tryBegin 失败后再 markPending），
+        // 而它们用的是两套不同的同步协议 —— 标记会落在
+        // "判定无 pending"与"释放执行权"之间，于是最后一次请求丢失。
+        //
+        // 现在 requestBegin 在一次临界区内完成"抢执行权 / 标记 pending"的判断。
+        if (!refreshCoordinator.requestBegin()) {
+            // 已有一轮在跑：这次请求已被记入 pending，由那个执行者消费
             return
         }
         AppScope.io.launch {
@@ -461,10 +467,12 @@ object PlaybackMonitor {
                     if (!refreshCoordinator.finishOrContinue()) break
                 }
             } catch (t: Throwable) {
-                // 走到这里说明 finishOrContinue 之前的逻辑抛了非 runCatching 覆盖的异常
-                //（理论上不会有 —— update 已被 runCatching 包住）。
-                // 仍然必须保证执行权被释放，否则永久卡死。
-                refreshCoordinator.finish()
+                // 走到这里说明循环体抛了 runCatching 没覆盖到的异常
+                //（理论上不会有 —— update 已被包住）。
+                // 用 abandon（同时清 inFlight 与 pending）保证执行权一定释放，
+                // 否则永久卡死；pending 也一并清掉，让等着的请求重新发起
+                //（requestBegin 会成功）。
+                refreshCoordinator.abandon()
                 throw t
             }
         }
