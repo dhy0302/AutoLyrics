@@ -543,6 +543,30 @@ private fun MainScaffold(
 
         AnimatedContent(
             targetState = target,
+            // ⭐ v1.19.71 修复（用户报「设置 → 关于」「歌词源 → 实验室」串页）：
+            //
+            // AnimatedContent 在过渡期间会**同时持有新旧两个 content**。
+            // 若不告诉它「什么算同一个目标」，它用 targetState 的 equals 判等
+            // ——而 `ShellTarget.Sub(page)` 是 data class，看起来能区分。
+            //
+            // 但 content lambda 的**槽位复用**是按 targetState 的类型与顺序来的：
+            // Sub(ABOUT) → Sub(LAB) 时两者都是 ShellTarget.Sub，
+            // 复用了同一个 composable 槽位，导致：
+            //   · SettingsSubPageContent 的 page 参数读到**上一个**枚举值
+            //   · 用户看到「点设置进了关于」「点歌词源进了实验室」
+            //     （LAB 与 ABOUT 在枚举里相邻，正是错位一位的表现）
+            //
+            // contentKey 让每个页面拥有独立的槽位与独立的状态树，
+            // 切换时不会互相复用。这是官方推荐的写法：
+            // 「当 targetState 的变化需要重建 content 而非复用，必须提供 contentKey」。
+            contentKey = { t ->
+                when (t) {
+                    is ShellTarget.Sub -> "sub:" + t.page.name
+                    ShellTarget.SettingsHome -> "settings"
+                    ShellTarget.Sources -> "sources"
+                    ShellTarget.None -> "none"
+                }
+            },
             transitionSpec = {
                 val tokens = StyleTokens
                 when (uiStyle) {
@@ -601,7 +625,18 @@ private fun MainScaffold(
                         title = null,
                         onBack = { nav.back() },
                     ) { pad ->
-                        SettingsScreen(permTick = permTick, onOpenPage = { nav.openSettings(it) }, modifier = pad)
+                        // ⭐ v1.19.71：显式传 from = null。
+                        //
+                        // 原来用默认参数 `from = subPage`——它在**调用瞬间**读
+                        // nav.subPage。而设置一级页本应 subPage == null，
+                        // 但在 AnimatedContent 双 content 过渡期间，
+                        // 读到的是当前 nav 的值，可能已被另一条内容改掉。
+                        // 从一级目录进去的页面，来源恒为「一级页」，显式写死更安全。
+                        SettingsScreen(
+                            permTick = permTick,
+                            onOpenPage = { nav.openSettings(it, from = null) },
+                            modifier = pad,
+                        )
                     }
                 }
 

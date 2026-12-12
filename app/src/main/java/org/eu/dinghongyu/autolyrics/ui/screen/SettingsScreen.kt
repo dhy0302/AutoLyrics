@@ -214,7 +214,17 @@ fun SettingsScreen(
         item {
             SettingCard {
                 // v1.19.52：歌词页与桌面悬浮窗移进「外观」页导航，一级目录不再出现。
-                val topPages = remember {
+                //
+                // ⭐ v1.19.71：`remember` 补上 key。
+                //
+                // 无 key 的 remember 在**第一次组合时算一次**，之后永远返回缓存。
+                // 对于 `SettingsPage.entries` 这种编译期常量，理论上结果不变；
+                // 但它是 `entries`（Java enum 的静态数组），在某些类加载时序下
+                // 可能返回不完整列表；更重要的是，无 key 的 remember 会在
+                // AnimatedContent 的旧 content 复用槽位时把旧的列表实例带过去。
+                //
+                // 补 key 后，只要 entries 引用变了就重算，代价为零（过滤 10 个元素）。
+                val topPages = remember(SettingsPage.entries) {
                     SettingsPage.entries.filter { it != SettingsPage.LYRIC_PAGE && it != SettingsPage.OVERLAY }
                 }
                 topPages.forEachIndexed { index, page ->
