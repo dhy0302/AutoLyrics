@@ -31,8 +31,8 @@ android {
         //  2. 通知栏三个按钮是否正常显示与点击；
         //  3. 悬浮窗在 Android 15 上是否仍能显示（SYSTEM_ALERT_WINDOW 行为）。
         targetSdk = 35
-        versionCode = 144
-        versionName = "1.19.66"
+        versionCode = 145
+        versionName = "1.19.67"
     }
 
     compileOptions {

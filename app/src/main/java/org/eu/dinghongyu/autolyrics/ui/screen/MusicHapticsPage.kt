@@ -10,6 +10,7 @@ package org.eu.dinghongyu.autolyrics.ui.screen
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.eu.dinghongyu.autolyrics.i18n.tr
@@ -105,7 +107,13 @@ fun MusicHapticsPage() {
     }
 
     Column {
-        // ---------------- 总开关 ----------------
+        // ---------------- 实验室状态提示（v1.19.67）----------------
+        // 用户要求：在实验室页面用文字明确说明功能仍在开发测试中。
+        // 放在最顶部而不是折叠起来，是因为「这块可能不完善」属于
+        // 用户决定要不要开启之前就必须知道的信息。
+        LabNoticeCard()
+
+        // ---------------- 功能条目 ----------------
         GroupHeader(tr("音乐触感", "Music haptics", "音樂觸感"))
         SettingCard {
             SwitchRow(
@@ -394,4 +402,57 @@ private fun captureStateHint(state: CaptureState): String = when (state) {
     )
     CaptureState.STARTING -> tr("正在创建音频会话…", "Creating audio session…", "正在建立音訊工作階段…")
     CaptureState.STOPPING -> tr("正在释放资源…", "Releasing resources…", "正在釋放資源…")
+}
+
+/**
+ * 实验室状态说明卡（v1.19.67）。
+ *
+ * ## 为什么单独做一个醒目的卡片
+ *
+ * 这个页面里的功能有几个明确的现状：
+ *  - 依赖 `AudioPlaybackCapture`，**播放器可以选择不让抓**（Spotify 就是）；
+ *  - 拿到的是混音不是分轨，节拍识别在某些曲风上不稳；
+ *  - 参数（阈值、强度映射）仍在按真机反馈调整。
+ *
+ * 这些都写在卡片里，而不是让用户自己撞出来。规格亦要求
+ * 「不能把所有失败都显示成播放器不支持」，所以这里把已知限制列清楚。
+ */
+@Composable
+private fun LabNoticeCard() {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(
+                text = tr("实验性功能", "Experimental", "實驗性功能"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = tr(
+                "本页功能仍在测试与改进中，行为可能随版本调整，也可能在某些设备或播放器上不可用。请把它当作尝鲜而不是成品。",
+                "These features are still being tested and refined. Behaviour may change between versions and may not work on every device or player. Treat them as a preview, not a finished product.",
+                "本頁功能仍在測試與改進中，行為可能隨版本調整，也可能在某些裝置或播放器上不可用。請把它當作搶先體驗而不是成品。",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = tr(
+                "已知限制：① 部分播放器禁止被捕获音频（如 Spotify），此时只能回退到歌词辅助，而歌词辅助不是音乐分析；② 捕获到的是混合音频，无法分离人声与乐器；③ 节奏识别在口播、古典等弱鼓点内容上可能不稳定。",
+                "Known limits: (1) some players disallow audio capture (Spotify among them); the app then falls back to lyric assist, which is not music analysis; (2) captured audio is a mix — vocals and instruments cannot be separated; (3) tempo detection may be unstable on speech, classical, or other drum-light content.",
+                "已知限制：① 部分播放器禁止被擷取音訊（如 Spotify），此時只能回退到歌詞輔助，而歌詞輔助不是音樂分析；② 擷取到的是混合音訊，無法分離人聲與樂器；③ 節奏辨識在口播、古典等弱鼓點內容上可能不穩定。",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+        )
+    }
 }

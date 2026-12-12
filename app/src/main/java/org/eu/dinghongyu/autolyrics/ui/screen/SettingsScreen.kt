@@ -131,15 +131,21 @@ enum class SettingsPage(
         titleEn = "Advanced",
         summaryEn = "Cache lifetime and size",
     ),
-    /** v1.19.63：音乐触感——独立的系统级振动反馈功能。 */
-    HAPTICS(
-        titleZh = "音乐触感",
-        summaryZh = "随音乐节奏振动",
-        icon = R.drawable.ic_cat_haptics,
-        titleEn = "Music haptics",
-        summaryEn = "Vibrate with the music",
-        titleZhTw = "音樂觸感",
-        summaryZhTw = "隨音樂節奏振動",
+    /**
+     * v1.19.67：实验室——收纳仍在测试改进中的功能（当前只有音乐触感）。
+     *
+     * 单独成一级目录而不是塞进「高级」：实验室里的东西状态不一样
+     * （可能不完善、可能随版本变化），用户需要一眼知道「这块不稳定」。
+     * 位置上按用户要求放在「高级」之后、「关于」之前。
+     */
+    LAB(
+        titleZh = "实验室",
+        summaryZh = "音乐触感（测试中）",
+        icon = R.drawable.ic_cat_lab,
+        titleEn = "Labs",
+        summaryEn = "Music haptics (testing)",
+        titleZhTw = "實驗室",
+        summaryZhTw = "音樂觸感（測試中）",
     ),
     ABOUT(
         titleZh = "关于",
@@ -338,7 +344,7 @@ private fun summaryOf(
     }.joinToString(" · ")
 
     // v1.19.63：音乐触感的摘要给「当前捕获状态」，这是用户最想一眼确认的。
-    SettingsPage.HAPTICS -> when {
+    SettingsPage.LAB -> when {
         !s.hapticsEnabled -> tr("已关闭", "Off", "已關閉")
         else -> {
             val intensity = when (s.hapticsIntensity) {
@@ -392,7 +398,7 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
             SettingsPage.ALIASES -> ArtistAliasesPage()
             SettingsPage.ENGINE -> EngineSettings()
             SettingsPage.ADVANCED -> AdvancedPage()
-            SettingsPage.HAPTICS -> MusicHapticsPage()
+            SettingsPage.LAB -> MusicHapticsPage()
             SettingsPage.ABOUT -> AboutPage()
         }
     }

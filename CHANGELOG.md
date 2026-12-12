@@ -29,6 +29,41 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.67 · build145
+
+### Change: Music haptics moved into a new Labs section / 音乐触感移入新的「实验室」
+
+**English**
+
+A new top-level **Labs** entry sits between Advanced and About (as requested).
+Music haptics now lives there instead of being a peer of the stable settings pages,
+which reflects its actual state: still being tuned against real-device feedback.
+
+The page opens with an explicit notice — the feature is unfinished, behaviour may
+change between versions, and it may not work on every device or player. The notice
+also lists the three concrete limitations rather than leaving users to discover them:
+
+1. some players disallow audio capture (Spotify is one), in which case only lyric
+   assist is available, and lyric assist is **not** music analysis;
+2. captured audio is a mix — vocals and instruments cannot be separated;
+3. tempo detection may be unstable on speech, classical, or drum-light content.
+
+**中文**
+
+按你的要求新增一级入口「实验室」，位置在「高级」之后、「关于」之前。
+音乐触感移入其中，不再与稳定设置项并列——这也更符合它真实的成熟度。
+
+页面顶部有一段明确的说明：功能尚未完成，行为可能随版本变化，
+也可能在某些设备或播放器上不可用。说明里同时列出三条已知限制，
+而不是让用户自己去撞：
+
+1. 部分播放器禁止被捕获音频（Spotify 就是），此时只能用歌词辅助，
+   而歌词辅助**不是**音乐分析；
+2. 捕获到的是混合音频，无法分离人声与乐器；
+3. 节奏识别在口播、古典等弱鼓点内容上可能不稳定。
+
+---
+
 ## v1.19.66 · build144
 
 ### Fix: lyric assist never fired — it depended on a loop that may not run / 修复：歌词辅助从不触发
