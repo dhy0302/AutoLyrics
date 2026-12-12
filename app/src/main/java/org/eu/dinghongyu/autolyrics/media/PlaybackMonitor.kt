@@ -172,64 +172,53 @@ object PlaybackMonitor {
      *
      * @param myGate 本代的令牌。换代后本协程应主动退出，不再重建 tickJob。
      */
-    private suspend fun runTickerCollector(myGate: Any) {
-        run {
-            var tickJob: Job? = null
-            SettingsStore.settings
-                .map { it.precisionMode }
-                .distinctUntilChanged()
-                .collect { mode ->
-                    // ⭐ v1.19.72（第 6 项）：**外层也要换代检查**。
-                    //
-                    // 这是本轮修复的核心：原注释说"靠 gate 让旧循环退出"，
-                    // 但那个判断只在内层 tickJob 的 while 里。外层 collect
-                    // 完全不看 gate，于是旧外层协程在 restartTicker 之后
-                    // 依然活着、依然响应改档、依然新建 tickJob。
-                    //
-                    // 现在：发现换代就退出外层。配合 collectorJob.cancel()，
-                    // 双保险。
-                    if (_tickerGate !== myGate) {
-                        tickJob?.cancel()
-                        return@collect
-                    }
+    private suspend fun kotlinx.coroutines.CoroutineScope.runTickerCollector(myGate: Any) {
+        var tickJob: Job? = null
+        SettingsStore.settings
+            .map { it.precisionMode }
+            .distinctUntilChanged()
+            .collect { mode ->
+                // ⭐ v1.19.72（第 6 项）：**外层也要换代检查**。
+                //
+                // 修复前注释说"靠 gate 让旧循环退出"，但那个判断只在内层
+                // tickJob 的 while 里。外层 collect 完全不看 gate，于是
+                // restartTicker 之后旧外层协程依然活着、依然响应改档、
+                // 依然新建 tickJob —— 两个 tickJob 同时在跑 update()。
+                // 症状：改一次精度档后位置更新频率翻倍（耗电）。
+                if (_tickerGate !== myGate) {
                     tickJob?.cancel()
-                    tickJob = launch {
-                        tickerRunning = true
-                        try {
-                            while (isActive) {
-                                // v1.18.4：换代检查。发现令牌已换就让位给新循环，
-                                // 靠它实现「重启」而不必 cancel（cancel 会在挂起点抛异常）。
-                                if (_tickerGate !== myGate) return@launch
-                                // v1.18.4：**异常必须在这里被吃掉**。
-                                //
-                                // update() 内部是跨进程 Binder 调用，播放器进程被系统
-                                // 回收时会抛 DeadObjectException/RuntimeException。
-                                // 旧版这里**完全没有 try**，异常会穿透 while 直接终止
-                                // 协程 —— 而协程死亡是静默的：不崩溃、不打日志，
-                                // 只是 positionMs 与 track 从此永远不再变化。
-                                // 症状正是「通知栏歌词永久停住，连切歌都不变」。
-                                //
-                                // 循环体还挂在 AppScope 上，子协程死了父协程不会重新拉起，
-                                // 所以**一次异常 = 永久失效**，直到进程重启。
-                                runCatching { update(mode) }
-                                    .onFailure { lastError = "${it.javaClass.simpleName}: ${it.message}" }
-                                    .onSuccess { lastError = null }
-                                // v1.18.5：**心跳必须在 update 之后记，且要在 runCatching 之外**。
-                                //
-                                // 放外面是为了「这一轮跑完了」就算活着 ——
-                                // 若 update 每轮都抛异常，链路的其余部分（曲名、封面）
-                                // 仍在更新，不该被判死；真正要防的是「循环整体停摆」。
-                                markHeartbeat()
-                                delay(if (hasActivePlayback()) mode.pollMs else IDLE_POLL_MS)
-                            }
-                        } finally {
-                            // 只有「自己仍是当前这一代」才置 false，
-                            // 否则交接班时会误把新一代的状态抹掉。
-                            if (_tickerGate === myGate) tickerRunning = false
+                    return@collect
+                }
+                tickJob?.cancel()
+                tickJob = launch {
+                    tickerRunning = true
+                    try {
+                        while (isActive) {
+                            // v1.18.4：换代检查。发现令牌已换就让位给新循环。
+                            if (_tickerGate !== myGate) return@launch
+                            // v1.18.4：**异常必须在这里被吃掉**。
+                            //
+                            // update() 内部是跨进程 Binder 调用，播放器进程被系统
+                            // 回收时会抛 DeadObjectException/RuntimeException。
+                            // 旧版这里完全没有 try，异常会穿透 while 直接终止协程
+                            // —— 协程死亡是静默的：不崩溃、不打日志，只是
+                            // positionMs 与 track 从此永远不再变化。
+                            runCatching { update(mode) }
+                                .onFailure { lastError = "${it.javaClass.simpleName}: ${it.message}" }
+                                .onSuccess { lastError = null }
+                            // v1.18.5：心跳在 update 之后、runCatching **之外**记。
+                            // 放外面是为了「这一轮跑完了」就算活着 —— 若 update
+                            // 每轮都抛异常，链路其余部分仍在更新，不该被判死。
+                            markHeartbeat()
+                            delay(if (hasActivePlayback()) mode.pollMs else IDLE_POLL_MS)
                         }
+                    } finally {
+                        // 只有「自己仍是当前这一代」才置 false，
+                        // 否则交接班时会误把新一代的状态抹掉。
+                        if (_tickerGate === myGate) tickerRunning = false
                     }
                 }
-        }
+            }
     }
 
     /**
