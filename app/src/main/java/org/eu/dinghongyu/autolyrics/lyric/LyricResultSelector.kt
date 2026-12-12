@@ -78,6 +78,17 @@ internal class LyricResultSelector(
         attempts: MutableList<SourceAttempt>,
         onFetchFailed: () -> Unit,
     ): LyricResult? {
+        // ⭐ v1.19.72（P0-1）：纯文本降级的暂存位。
+        //
+        // 修复前的行为：某源返回无时间轴的纯文本 → isPlaceholder 判 false
+        // → 立刻 return，不再试后面的源，且写进普通正缓存（30 天）。
+        // 用户看到「歌词不滚动、重取也无效」。
+        //
+        // 修复后：纯文本不再算命中，但**不丢弃**——第一个纯文本结果存这里，
+        // 等所有池、所有阈值都试完仍无有效时间轴歌词时，才作为降级返回。
+        // 这样既不会错过更好的结果，也不会让用户什么都看不到。
+        var plainTextFallback: LyricResult? = null
+
         for (pool in pools) {
             val source = pool.source
             // 本轮只考虑达到本档、且前面几轮没试过的候选。
@@ -139,6 +150,28 @@ internal class LyricResultSelector(
 
                 val lyric = parseRaw(raw, source.id)
 
+                // v1.19.72（P0-1）：分三种情况处理
+                //
+                // 1. 有**纯文本但无时间轴** → 存为降级候选，继续找更好的
+                // 2. 真占位（暂无歌词 / 纯音乐 / 空） → 跳过
+                // 3. 有时间轴的正常歌词 → 返回（走下面的成功分支）
+                if (lyric.plainText.isNullOrBlank().not()) {
+                    // 纯文本降级：只在还没暂存过时记录第一个（后面的源也可能有纯文本，
+                    // 保留第一个即可——源顺序代表了用户设定的优先级）
+                    if (plainTextFallback == null) {
+                        plainTextFallback = LyricResult(lyric, source.id, attempts)
+                    }
+                    attempts += failed(
+                        source,
+                        tr(
+                            "《${cand.title}》仅纯文本(无时间轴)，暂存为降级",
+                            "${cand.title} is plain text (no timeline), kept as fallback",
+                            "《${cand.title}》僅純文字(無時間軸)，暫存為降級",
+                        ),
+                    )
+                    continue
+                }
+
                 // 占位歌词（暂无歌词 / 纯音乐）不算命中，继续试下一个候选
                 if (isPlaceholder(lyric)) {
                     attempts += failed(
@@ -170,7 +203,9 @@ internal class LyricResultSelector(
                 return LyricResult(lyric, source.id, attempts)
             }
         }
-        return null
+        // 所有池、所有候选都试完，没有有效时间轴歌词。
+        // 若有纯文本降级，返回它（总比什么都没有好）；否则真没有。
+        return plainTextFallback
     }
 
     /**

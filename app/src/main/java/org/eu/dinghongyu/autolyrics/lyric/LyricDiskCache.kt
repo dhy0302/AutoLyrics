@@ -202,8 +202,28 @@ internal class LyricDiskCache(
             else -> LyricParser.parse(main, trans, from)
         }
 
-    /** 逐字歌词把每个字还原成 `<start,duration>字` 形式，保证读回来仍是逐字。 */
+    /**
+     * 把歌词还原成可读回的文本形态。
+     *
+     * ## v1.19.72（P0-1 第 6 条）：纯文本曾在这里被**静默丢弃**
+     *
+     * 修复前：`if (!lyric.wordLevel) return LyricParser.serialize(lyric.lines)`
+     * —— 纯文本歌词的 `lines` 是**空的**（内容在 `plainText` 里），
+     * 于是序列化结果是空字符串。
+     *
+     * 后果链条：
+     *   1. 某源给出纯文本歌词 → 写入缓存，"main" 是 ""
+     *   2. 下次读缓存 → `LyricParser.parse("")` → 返回**空 Lyric**
+     *   3. 界面显示"没有歌词"，但缓存 30 天不过期，重取也命中同一条
+     *
+     * 现在：纯文本原样写进 main。读回时 `LyricParser` 发现无时间戳，
+     * 会自动重新识别为 `plainText` —— 往返无损，且**不需要改缓存格式版本**
+     * （旧缓存里 main="" 的记录读出来是空歌词，会被当作无内容重新联网，
+     *  属于安全降级，不会错误命中）。
+     */
     private fun serialize(lyric: Lyric): String {
+        // 纯文本：内容不在 lines 里，直接写原文
+        if (lyric.plainText.isNullOrBlank().not()) return lyric.plainText!!
         if (!lyric.wordLevel) return LyricParser.serialize(lyric.lines)
         return lyric.lines.joinToString("\n") { line ->
             if (!line.isWordLevel) "[${line.timeMs},0]${line.text}"

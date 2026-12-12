@@ -721,13 +721,40 @@ object LyricRepository {
      * 典型情况：网易云 VIP/无版权曲返回 "[00:00.00]暂无歌词"、QQ 返回 "纯音乐，请欣赏"。
      * 这些不算命中，应继续尝试下一个候选或下一个源。
      */
-    /**
-     * 判断解析出的歌词是否只是占位（无实际内容）。
-     * 典型情况：网易云 VIP/无版权曲返回 "[00:00.00]暂无歌词"、QQ 返回 "纯音乐，请欣赏"。
-     * 这些不算命中，应继续尝试下一个候选或下一个源。
-     */
     private fun isPlaceholder(lyric: Lyric): Boolean {
-        if (!lyric.plainText.isNullOrBlank()) return false
+        // ⭐ v1.19.72（P0-1 修复）：**纯文本一律不算"正常命中"**。
+        //
+        // ## 修复前的错误行为
+        //
+        // 原第一行是 `if (!lyric.plainText.isNullOrBlank()) return false`
+        // —— 意思是「有纯文本 ⇒ 不是占位 ⇒ 算命中」。
+        //
+        // 后果：某个源返回一份**没有任何时间戳**的纯文本（用户上传的
+        // 无时间轴歌词、或源的降级返回），会被当成有效命中：
+        //   1. 立刻 return 这个结果，不再尝试后面的源
+        //   2. 写进**普通的正缓存**（30 天）
+        // 用户看到的是「歌词不滚动、永远停在同一屏」，而且重取也命中缓存。
+        //
+        // 而本文件的类注释写的是「只有『有时间轴且 ≥2 行』才算命中」——
+        // **实现与文档不一致**，这行就是偏差所在。
+        //
+        // ## 修复后的语义
+        //
+        // 纯文本仍**有价值**（总比什么都没有好），所以不丢弃，
+        // 但它不再阻断后续源的尝试。判定分两步：
+        //   · [isPlaceholder] = true  → 完全没有可用内容（含纯文本也没有）
+        //   · 纯文本但非空            → 不是 placeholder，但由调用方
+        //                               [LyricResultSelector] 标记为
+        //                               「降级结果」并**继续尝试**其他源
+        if (lyric.plainText.isNullOrBlank().not()) {
+            // 有纯文本：不是"空占位"，但不满足"有效时间轴命中"。
+            // 这里返回 true 会让它被当作占位而**继续找下一个候选**——
+            // 那正是我们想要的：纯文本不该阻止更好的结果。
+            //
+            // 但"继续找"不等于"丢弃"：selector 会把第一个纯文本结果
+            // 暂存为 fallback，全部候选都失败时再返回它。
+            return true
+        }
         if (lyric.lines.isEmpty()) return true
         if (lyric.lines.size < MIN_VALID_LINES) {
             val txt = lyric.lines.firstOrNull()?.text.orEmpty()
@@ -737,6 +764,19 @@ object LyricRepository {
         }
         return false
     }
+
+    /**
+     * 是否是「有时间轴的有效歌词」。
+     *
+     * v1.19.72（P0-1）：新增的显式判据，取代原来"非占位即命中"的模糊语义。
+     *
+     * 有效 = 有行 + 行数达标 + **不是**纯文本降级。
+     * 这是要写进正缓存的唯一形态。
+     */
+    private fun isTimelineHit(lyric: Lyric): Boolean =
+        lyric.plainText.isNullOrBlank() &&
+            lyric.lines.isNotEmpty() &&
+            !isPlaceholder(lyric)
 
     // ---------------- 本地缓存 ----------------
     //
