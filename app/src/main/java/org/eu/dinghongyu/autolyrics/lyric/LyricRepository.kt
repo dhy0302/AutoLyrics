@@ -29,6 +29,7 @@ import org.eu.dinghongyu.autolyrics.lyric.source.LrclibSource
 import org.eu.dinghongyu.autolyrics.lyric.source.NeteaseSource
 import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.ChineseConverter
+import org.eu.dinghongyu.autolyrics.util.LyricPerfTrace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
