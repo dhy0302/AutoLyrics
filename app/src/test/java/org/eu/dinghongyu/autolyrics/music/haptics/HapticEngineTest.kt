@@ -43,6 +43,9 @@ class HapticEngineTest {
         midEnergy = 0.2f,
         highEnergy = 0.1f,
         spectralFlux = onset,
+        // v1.19.68：v1.19.65 给 MusicFeatureFrame 加了 bassFlux，
+        // 当时没同步这个测试辅助函数，导致编译失败。这里补上默认值。
+        bassFlux = onset,
         onsetStrength = onset,
         beatConfidence = beat,
         estimatedBpm = null,
