@@ -29,6 +29,67 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.74 · build152
+
+### Fixes: the four cache sliders now actually govern the cache / 四个缓存滑块真正约束整个缓存
+
+**English**
+
+No new features. Every one of the four cache settings under **Settings → Advanced**
+previously managed only part of the cache, or nothing at all.
+
+**The memory cache ignored its own expiry.** It was a bare
+`LinkedHashMap<String, LyricResult>` — no timestamp. `memoryGet` returned on hit without
+consulting `CachePolicy`, so with a one-day lyric lifetime and a process that stays alive
+for longer (trivial with a foreground service) replaying a song handed back a result that
+had expired a day ago. The negative cache behaved the same, which is why unresolved songs
+could stay "no lyrics" forever: `retryIfUnresolved()` uses `forceRefresh = false` and kept
+hitting the stale negative entry. Entries now carry a monotonic creation time and are
+judged against the positive/negative lifetime on every read; an expired entry is dropped
+individually rather than clearing the whole list. The lifetime is read from settings on
+each access, so moving a slider takes effect on the next lookup instead of the next
+process start.
+
+**Two lifetimes, actually two.** Positive results (with a timeline) use the lyric
+lifetime; negative results use their own, longer default. They are evaluated separately —
+a three-day negative entry is no longer killed by a one-day positive lifetime.
+
+**Plain-text results stay out of the cache.** A result with text but no timestamps is a
+fallback, not a hit; caching it would permanently forfeit the chance of finding a
+scrollable version later.
+
+**Also in this release**: `CacheCleaner.sizeBytes()` measured the whole `cacheDir` (which
+Coil's cover images dominate), while eviction only managed `cacheDir/lyrics` — so the
+"currently used" figure and the two capacity sliders were never talking about the same
+files. That is corrected in the following commit together with real access-based
+eviction.
+
+**中文**
+
+本版**不含新功能**。**设置 → 高级**里的四个缓存设置，此前每一个都只管住了缓存的一部分，
+或者完全没起作用。
+
+**内存缓存不认自己的有效期。** 它原来是一个裸的
+`LinkedHashMap<String, LyricResult>`——不带时间戳。`memoryGet` 命中就返回，
+从不查 `CachePolicy`。于是把歌词有效期设为一天、而进程连续活着超过一天
+（有前台服务，这很容易），再播那首歌就会拿到**一天前就已过期**的结果。
+负缓存完全一样，这正是"某首歌永远显示没歌词"的成因：`retryIfUnresolved()` 用的是
+`forceRefresh = false`，反复命中那条过期负缓存。现在每条记录带单调时钟的创建时刻，
+每次读取都按正/负有效期判定；过期条目**单独移除**，而不是清空整张表。
+有效期在每次访问时从设置里读，所以拖动滑块在**下一次查词**就生效，不必等进程重启。
+
+**两个有效期，真的分开。** 有时间轴的正结果用歌词有效期；"确实没有"的负结果用
+它自己那个更长的默认值。两者分开判定——3 天的负缓存不会再被 1 天的正缓存有效期误杀。
+
+**纯文本结果不进缓存。** 有文字但没有时间轴属于降级结果，不是命中；
+缓存它等于永久放弃之后找到可滚动版本的机会。
+
+**另外**：`CacheCleaner.sizeBytes()` 统计的是整个 `cacheDir`（其中大头是 Coil 的封面图），
+而淘汰只管 `cacheDir/lyrics` —— "当前占用"和两个容量滑块从来不是在说同一批文件。
+该问题与"真正的按访问时间淘汰"在下一个提交里一并修正。
+
+---
+
 ## v1.19.73 · build151
 
 ### Fixes: real generation check for playback refresh, notification-path Binder / 播放刷新的真实代号校验、通知路径 Binder

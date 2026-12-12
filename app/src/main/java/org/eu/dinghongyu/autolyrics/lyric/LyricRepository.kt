@@ -141,7 +141,14 @@ object LyricRepository {
      * （DISK_CACHE_MAX_*）已随实现移入 [LyricDiskCache]，这里不再保留。
      * 本常量管的是**内存**层（进程内的最近结果），与磁盘策略无关。
      */
-    private const val MEMORY_CACHE_SIZE = 64
+    /**
+     * 内存缓存容量。
+     *
+     * ⚠️ 任务书 3.2 第 10 条：保留 64。它是**进程内性能缓存**
+     * （省的是切回上一首时的解析开销），与磁盘的 500 文件上限
+     * **不是同一层概念**，不要混为一谈。
+     */
+    private const val MEMORY_CACHE_SIZE = MemoryLyricCache.DEFAULT_CAPACITY
 
     fun sourceName(id: String): String = allSources.firstOrNull { it.id == id }?.displayName ?: id
 
@@ -157,44 +164,38 @@ object LyricRepository {
      */
     internal var requestSettings: LyricRequestSettings = GlobalLyricRequestSettings
 
-    /** 内存缓存：切歌来回切换时不重复读文件。 */
-    private val memory = object : LinkedHashMap<String, LyricResult>(MEMORY_CACHE_SIZE, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricResult>?): Boolean =
-            size > MEMORY_CACHE_SIZE
-    }
-
     /**
-     * v1.12.1：专用于保护 [memory] 的锁。
+     * 内存缓存（v1.19.73 第五轮重写）。
      *
-     * ## 为什么它原先是安全的、现在不安全
+     * ## 修复前
      *
-     * 旧版一把进程级大锁把`memory` 的读写全圈住了，所以它裸着也没事。
-     * v1.12.1 把锁改成按歌曲 key 粒度后，`memory[key] = result`（锁内）
-     * 与 `memory[key]?.let { return it }`（**锁外**）就可能并发了。
+     * 裸 `LinkedHashMap<String, LyricResult>`，**不带创建时间**：
+     * `memoryGet` 命中就返回，完全绕过 `CachePolicy` 与磁盘 TTL。
+     * 用户把有效期设成 1 天、进程连续跑 1 天以上（前台服务很容易做到），
+     * 再播那首歌就直接拿到过期结果。负缓存同理，会让
+     * `retryIfUnresolved()` 反复命中过期负缓存 → 用户看到"永远没歌词"。
      *
-     * 而这个 `LinkedHashMap` 是 **accessOrder = true** 的，
-     * 每次 `get` 都会把命中的节点挪到链表末尾 —— 也就是**读操作会改结构**。
-     * 并发 get + put 时可能把链指成环（死循环）或抛
-     * ConcurrentModificationException，属于最难复现的那类故障。
+     * ## 现在
      *
-     * 刻意用**独立的第二把锁**而不是复用 [locks]：
-     * 两把锁若混用会出现「先持 A 再等 B」的顺序问题，
-     * 而这里只需要一把极短的锁（纯内存读写，微秒级）。
+     * 用 [MemoryLyricCache]：每条带创建时刻，命中时按正/负 TTL 判定，
+     * 过期条目单独移除（不清整个 LRU）。
+     *
+     * ⚠️ TTL 是**每次读取时实时读设置**，不是构造时快照 ——
+     * 用户改完滑块下一次读取立即生效（任务书 3.2 第 9 条）。
      */
-    private val memoryLock = Any()
+    private val memory = MemoryLyricCache(MEMORY_CACHE_SIZE)
 
-    /** 读内存缓存。[memoryLock] 只在纯内存操作期间持有，不含任何 IO。 */
+    /** 读内存缓存。过期条目会被移除并返回 null。 */
     private fun memoryGet(key: String): LyricResult? =
-        synchronized(memoryLock) { memory[key] }
+        memory.get(key, requestSettings.snapshot().settings)
 
-    /** 写内存缓存。 */
-    /** 从内存缓存移除（v1.19.72：pin 失败时清掉，避免同 session 内错误命中）。 */
+    /** 从内存缓存移除（pin 失败时清掉，避免同 session 内错误命中）。 */
     private fun memoryRemove(key: String) {
-        synchronized(memoryLock) { memory.remove(key) }
+        memory.remove(key)
     }
 
     private fun memoryPut(key: String, value: LyricResult) {
-        synchronized(memoryLock) { memory[key] = value }
+        memory.put(key, value, requestSettings.snapshot().settings)
     }
 
     /**
@@ -215,7 +216,7 @@ object LyricRepository {
      * 内存吃紧时该舍弃的显然是后者。
      */
     fun trimMemoryCache() {
-        synchronized(memoryLock) { memory.clear() }
+        memory.clear()
     }
 
     /**
