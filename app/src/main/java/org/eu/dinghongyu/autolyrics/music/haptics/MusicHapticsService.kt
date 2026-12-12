@@ -136,8 +136,16 @@ class MusicHapticsService : Service() {
                         val pulse = lyricFallback.tickPulse(SystemClock.elapsedRealtime())
                         if (pulse != null) fallback.play(pulse)
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // v1.19.68（工程整改 B1-1）：取消必须放出去。
+                    // 此前这里是 catch (_: Throwable)，而 CancellationException
+                    // 是 Throwable 的子类，于是 stopLyricFallback() 里的
+                    // job.cancel() 语义失效——循环要到下一次 delay 才发现被取消，
+                    // 最坏情况会多输出一次幽灵触感。
+                    throw e
                 } catch (_: Throwable) {
-                    // 歌词引擎未就绪等情况：静默跳过，不中断循环
+                    // 歌词引擎未就绪（还没取到词、切歌瞬间）等：跳过这一轮，
+                    // 下一轮再试。这里吞掉是合理的——单个采样失败不该终止循环。
                 }
                 delay(120)
             }
@@ -344,10 +352,14 @@ class MusicHapticsService : Service() {
 
                 if (n < 0) {
                     // AudioRecord.ERROR_DEAD_OBJECT 等：会话已失效，无法就地恢复。
+                    // v1.19.68：带上原始错误原因，而不是只报一个数字。
+                    // AudioRecord 的负返回码本身信息量很低，
+                    // 真正能定位问题的是 section 里保留的异常。
                     MusicHapticsStatus.update {
                         it.copy(
                             captureState = CaptureState.ERROR,
-                            captureDetail = "AudioRecord read error $n",
+                            captureDetail = "AudioRecord read error $n" +
+                                (session.lastReadError?.let { " · $it" } ?: ""),
                         )
                     }
                     break

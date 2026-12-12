@@ -64,6 +64,22 @@ class AudioCaptureSession(
         private set
 
     /**
+     * v1.19.68（工程整改 B1-2）：最近一次读取失败的原始原因。
+     *
+     * 此前 `read()` 把所有 Throwable 折叠成 `AudioRecord.ERROR_INVALID_OPERATION`，
+     * 上层只看到"读了负数"，无法区分：
+     *  - `ERROR_DEAD_OBJECT`（设备/会话掉线，不可恢复）
+     *  - `SecurityException`（权限被撤，需重新授权）
+     *  - `IllegalStateException`（未初始化/已释放）
+     *
+     * 任务书要求"诊断信息应尽可能保留原始错误原因"，所以这里把
+     * 异常类名与消息留下来供诊断页读取，而不是丢弃。
+     */
+    @Volatile
+    var lastReadError: String? = null
+        private set
+
+    /**
      * 启动捕获。
      *
      * @return null 表示成功；非 null 是失败原因（用于状态机与诊断）
@@ -170,10 +186,19 @@ class AudioCaptureSession(
      * @return 读取的字节数；负数表示错误（AudioRecord.ERROR_*）
      */
     fun read(buffer: ByteArray): Int {
-        val rec = record ?: return AudioRecord.ERROR_INVALID_OPERATION
+        val rec = record ?: run {
+            lastReadError = "session not started"
+            return AudioRecord.ERROR_INVALID_OPERATION
+        }
         return try {
-            rec.read(buffer, 0, buffer.size)
+            // 成功时清掉历史错误，避免诊断页一直显示过期的失败原因。
+            val n = rec.read(buffer, 0, buffer.size)
+            if (n >= 0) lastReadError = null else lastReadError = "read returned $n"
+            n
         } catch (t: Throwable) {
+            // 保留原始原因再做折叠：调用方仍按负数分支处理，
+            // 但诊断页能读到到底为什么。
+            lastReadError = t.javaClass.simpleName + ": " + (t.message ?: "no message")
             AudioRecord.ERROR_INVALID_OPERATION
         }
     }
