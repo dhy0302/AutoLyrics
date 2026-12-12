@@ -11,25 +11,35 @@ package org.eu.dinghongyu.autolyrics.music.haptics.analysis
 import org.eu.dinghongyu.autolyrics.music.haptics.model.MusicFeatureFrame
 
 /**
- * 音频特征分析总入口（v1.19.63 新增）。
+ * 音频特征分析总入口（v1.19.63 新增，v1.19.64 重写为流式处理）。
  *
  * 把 [PcmPreprocessor] → [FftAnalyzer] → [BandEnergyAnalyzer] →
  * [OnsetDetector] / [BeatDetector] 串成一条流水线，输出
  * [MusicFeatureFrame]。
  *
+ * ## v1.19.64：为什么必须重写（用户实测「帧率 5.4Hz、能量全 0」）
+ *
+ * 旧实现有两个硬伤：
+ *
+ * 1. **丢掉数据**：`process(bytes, length)` 只解码**前 fftSize 个样本**，
+ *    而 `read()` 一次可能读到远超一帧的字节，多出来的被直接丢弃。
+ *    音频被切断后，分析出的能量自然趋近 0。
+ * 2. **累积判断错误**：用 `accumulated += filled` 判断「够不够一帧」，
+ *    但 `filled` 已经是「这一批处理了多少样本」，而处理本身又按整帧做了，
+ *    `accumulated` 与真实可用样本数完全脱节，导致帧率被压到个位数。
+ *
+ * 现在改成**真正的流式**：
+ *  - 有一个滑动缓冲；
+ *  - 每次喂入的字节**全部**解码追加进去；
+ *  - 只要够 fftSize 个样本就分析一帧，然后滑动 [stepSamples]；
+ *  - 一批数据可能产出 0 到多帧，不丢弃任何样本。
+ *
+ * 44.1kHz / 步长 512 时理论帧率约 86Hz。
+ *
  * ## 线程与分配
  *
- * **非线程安全**，且所有内部缓冲在构造时分配。调用方必须：
- *  - 在同一个后台线程里反复调用 [analyze]（不要跨线程共享实例）；
- *  - 不要在多处同时构造（每个采集会话一个实例）。
- *
- * 这样设计是为了满足规格的「不在主线程执行 FFT」「避免实时路径频繁分配对象」。
- *
- * ## 窗口与步长
- *
- * 默认 FFT 窗 2048、步长 512：在 44.1kHz 下窗长约 46ms、步长约 11.6ms，
- * 输出约 86 帧/秒。这个密度足够让触感跟得上鼓点，又不至于让 CPU 吃力。
- * 若设备性能不足，可以把步长调大（[stepSamples]），代价是时间分辨率下降。
+ * **非线程安全**，所有内部缓冲在构造时分配。调用方必须固定在一个
+ * 后台线程反复调用（规格：不在主线程执行 FFT / 读取 PCM）。
  */
 class AudioFeatureAnalyzer(
     private val sampleRate: Int = 44100,
@@ -43,109 +53,182 @@ class AudioFeatureAnalyzer(
     private val onset = OnsetDetector()
     private val beat = BeatDetector()
 
-    /** 已累积的样本数（用于判断是否够一帧）。 */
-    private var accumulated = 0
+    /** 滑动样本缓冲（已解码的单声道浮点）。 */
+    private var ring = FloatArray(fftSize * 4)
 
-    /** 上一帧的整体能量，用于趋势计算。 */
+    /** ring 里的有效样本数。 */
+    private var ringCount = 0
+
+    /** 解码临时缓冲。 */
+    private var decodeBuf = FloatArray(8192)
+
     private var prevRms = 0f
-
-    /** 平滑后的 RMS（避免音量轻微波动导致触感乱跳）。 */
     private var smoothedRms = 0f
 
-    /** 最近一次输出的帧（复用，避免每帧 new）。 */
+    /** 最近一帧（一批可能多帧，这里只留最后一帧）。 */
     var lastFrame: MusicFeatureFrame? = null
         private set
 
-    /** 当前估计 BPM，供诊断页显示。 */
-    val estimatedBpm: Float? get() = beat.estimatedBpm
+    /** 本批产出的帧数，供调用方统计真实帧率。 */
+    var framesLastBatch: Int = 0
+        private set
 
-    /** 当前节拍置信度，供诊断页显示。 */
+    val estimatedBpm: Float? get() = beat.estimatedBpm
     val beatConfidence: Float get() = beat.confidence
 
-    /** 每帧的分析耗时（毫秒），用于诊断性能。 */
     @Volatile
     var lastAnalysisCostMs: Long = 0
         private set
 
     /**
-     * 喂入一段 PCM。
+     * 喂入一段 PCM，返回本批产生的**所有**帧。
+     *
+     * 用列表而非单帧：一次 read 可能包含几十毫秒音频（多个分析帧），
+     * 丢掉任何一帧都会让瞬态漏检。
      *
      * @param bytes 原始 PCM16LE 字节
      * @param length 有效长度
-     * @param nowMs 该批数据的采集时刻（单调时钟）
-     * @return 本次产生的特征帧；不足一帧时返回 null
+     * @param nowMsBase 本批数据**起始**时刻（单调时钟）
+     * @param out 输出列表（调用方负责 clear、可复用）
      */
-    fun analyze(bytes: ByteArray, length: Int, nowMs: Long): MusicFeatureFrame? {
+    fun analyzeAll(
+        bytes: ByteArray,
+        length: Int,
+        nowMsBase: Long,
+        out: MutableList<MusicFeatureFrame>,
+    ): MutableList<MusicFeatureFrame> {
         val started = android.os.SystemClock.elapsedRealtime()
+        framesLastBatch = 0
         try {
-            val filled = pre.process(bytes, length)
-            if (filled <= 0) return null
+            // ---- 1) 解码整批（不丢数据）----
+            val decoded = decodeAll(bytes, length)
+            if (decoded <= 0) return out
 
-            accumulated += filled
-            if (accumulated < fftSize) return null
-            accumulated = 0
+            // ---- 2) 追加到 ring ----
+            ensureRingCapacity(ringCount + decoded)
+            System.arraycopy(decodeBuf, 0, ring, ringCount, decoded)
+            ringCount += decoded
 
-            // --- FFT ---
-            pre.windowed.copyInto(fft.real)
-            fft.imag.fill(0f)
-            fft.transform()
-            val mag = fft.magnitudeSpectrum()
-            val band = bands.analyze(mag)
+            // ---- 3) 逐帧滑动分析 ----
+            // 帧时间按「批起点 + 帧在批内偏移」推算。不能用 SystemClock.now()：
+            // 那会把整批算成同一时刻，瞬态间隔失真，BPM 直接算错。
+            val msPerSample = 1000.0 / sampleRate
+            var offset = 0
+            while (ringCount - offset >= fftSize) {
+                val frameNow = nowMsBase + (offset * msPerSample).toLong()
 
-            // --- RMS 与平滑 ---
-            val rawRms = pre.rms()
-            val rmsNorm = pre.normalizeRms(rawRms)
-            // 一阶低通：上升快、下降慢，符合「响度感知」的习惯，
-            // 也避免静音瞬间触感骤然消失。
-            val alpha = if (rmsNorm > smoothedRms) 0.4f else 0.08f
-            smoothedRms += alpha * (rmsNorm - smoothedRms)
+                System.arraycopy(ring, offset, pre.mono, 0, fftSize)
+                pre.applyWindowAndTrackDc()
 
-            // --- 趋势 ---
-            val trend = ((smoothedRms - prevRms) * 8f).coerceIn(-1f, 1f)
-            prevRms = smoothedRms
+                pre.windowed.copyInto(fft.real)
+                fft.imag.fill(0f)
+                fft.transform()
+                val mag = fft.magnitudeSpectrum()
+                val band = bands.analyze(mag)
 
-            // --- 瞬态与节拍 ---
-            val isOnset = onset.detect(band.spectralFlux, nowMs)
-            val onsetStrength = if (isOnset) onset.lastConfidence else 0f
-            val beatConf = if (isOnset) {
-                val hit = beat.onOnset(nowMs)
-                if (hit) beat.confidence else 0f
-            } else 0f
+                val rawRms = pre.rmsOfMono()
+                val rmsNorm = pre.normalizeRms(rawRms)
+                val alpha = if (rmsNorm > smoothedRms) 0.4f else 0.08f
+                smoothedRms += alpha * (rmsNorm - smoothedRms)
 
-            val frame = MusicFeatureFrame(
-                timestampMs = nowMs,
-                rmsEnergy = smoothedRms,
-                bassEnergy = band.bass,
-                lowMidEnergy = band.lowMid,
-                midEnergy = band.mid,
-                highEnergy = band.high,
-                spectralFlux = band.spectralFlux,
-                onsetStrength = onsetStrength,
-                beatConfidence = beatConf,
-                estimatedBpm = beat.estimatedBpm,
-                energyTrend = trend,
-            )
-            lastFrame = frame
-            return frame
+                val trend = ((smoothedRms - prevRms) * 8f).coerceIn(-1f, 1f)
+                prevRms = smoothedRms
+
+                val isOnset = onset.detect(band.spectralFlux, frameNow)
+                val onsetStrength = if (isOnset) onset.lastConfidence else 0f
+                val beatConf = if (isOnset) {
+                    if (beat.onOnset(frameNow)) beat.confidence else 0f
+                } else 0f
+
+                val frame = MusicFeatureFrame(
+                    timestampMs = frameNow,
+                    rmsEnergy = smoothedRms,
+                    bassEnergy = band.bass,
+                    lowMidEnergy = band.lowMid,
+                    midEnergy = band.mid,
+                    highEnergy = band.high,
+                    spectralFlux = band.spectralFlux,
+                    onsetStrength = onsetStrength,
+                    beatConfidence = beatConf,
+                    estimatedBpm = beat.estimatedBpm,
+                    energyTrend = trend,
+                )
+                out.add(frame)
+                lastFrame = frame
+                framesLastBatch++
+
+                offset += stepSamples
+            }
+
+            // ---- 4) 移出已消费部分 ----
+            if (offset > 0) {
+                val remaining = ringCount - offset
+                if (remaining > 0) System.arraycopy(ring, offset, ring, 0, remaining)
+                ringCount = remaining
+            }
+            return out
         } finally {
             lastAnalysisCostMs = android.os.SystemClock.elapsedRealtime() - started
         }
     }
 
+    /** 兼容单帧调用：返回本批最后一帧。 */
+    fun analyze(bytes: ByteArray, length: Int, nowMs: Long): MusicFeatureFrame? {
+        val tmp = ArrayList<MusicFeatureFrame>(8)
+        analyzeAll(bytes, length, nowMs, tmp)
+        return tmp.lastOrNull()
+    }
+
     /**
-     * 切歌时重置全部历史。
-     *
-     * 规格明确要求：「切歌后必须清空或重新初始化相关历史数据，
-     * 避免上一首歌曲的节奏影响下一首」。峰值跟踪、瞬态窗口、节拍统计
-     * 三者都必须清，只清一个等于没清。
+     * 整批解码成单声道浮点样本（真正不丢数据的关键）。
+     */
+    private fun decodeAll(bytes: ByteArray, length: Int): Int {
+        val bytesPerSample = 2
+        val frameBytes = bytesPerSample * channels
+        if (frameBytes <= 0 || length < frameBytes) return 0
+        val frames = length / frameBytes
+        ensureDecodeCapacity(frames)
+
+        for (i in 0 until frames) {
+            var sum = 0f
+            for (c in 0 until channels) {
+                val off = i * frameBytes + c * bytesPerSample
+                val lo = bytes[off].toInt() and 0xFF
+                val hi = bytes[off + 1].toInt()
+                sum += ((hi shl 8) or lo).toShort().toFloat()
+            }
+            decodeBuf[i] = sum / channels
+        }
+        return frames
+    }
+
+    private fun ensureDecodeCapacity(need: Int) {
+        if (decodeBuf.size >= need) return
+        var cap = decodeBuf.size
+        while (cap < need) cap *= 2
+        decodeBuf = FloatArray(cap)
+    }
+
+    private fun ensureRingCapacity(need: Int) {
+        if (ring.size >= need) return
+        var cap = ring.size
+        while (cap < need) cap *= 2
+        val next = FloatArray(cap)
+        System.arraycopy(ring, 0, next, 0, ringCount)
+        ring = next
+    }
+
+    /**
+     * 切歌时重置全部历史（峰值跟踪、瞬态窗口、节拍统计、ring 都要清）。
      */
     fun reset() {
         bands.reset()
         onset.reset()
         beat.reset()
-        accumulated = 0
+        ringCount = 0
         prevRms = 0f
         smoothedRms = 0f
         lastFrame = null
+        framesLastBatch = 0
     }
 }

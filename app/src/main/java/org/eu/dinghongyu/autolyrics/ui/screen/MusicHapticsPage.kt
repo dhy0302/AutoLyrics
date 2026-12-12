@@ -73,6 +73,37 @@ fun MusicHapticsPage() {
         }
     }
 
+    // v1.19.64（用户实测：完全没有振动）：RECORD_AUDIO 是**危险权限**，
+    // 只在 Manifest 里声明是拿不到的，必须运行时请求。
+    // AudioPlaybackCapture 底层走 AudioRecord，没有这个权限时
+    // AudioRecord 会「创建成功但读到全 0」——正是「已授权但静音」的真凶之一。
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            // 录音权限到手，继续请求屏幕录制授权
+            val intent = MusicHapticsManager.createProjectionRequestIntent(ctx)
+            if (intent == null) {
+                SettingsStore.updateNow { st -> st.copy(hapticsEnabled = false) }
+            } else {
+                projectionLauncher.launch(intent)
+            }
+        } else {
+            SettingsStore.updateNow { st -> st.copy(hapticsEnabled = false) }
+            MusicHapticsStatus.update {
+                it.copy(
+                    captureState = CaptureState.CAPTURE_NOT_ALLOWED,
+                    captureDetail = tr(
+                        "需要「录音」权限才能读取播放音频（仅本机处理，不上传）",
+                        "Record-audio permission is required to read playback audio (on-device only, never uploaded)",
+                        "需要「錄音」權限才能讀取播放音訊（僅本機處理，不上傳）",
+                    ),
+                    enabled = false,
+                )
+            }
+        }
+    }
+
     Column {
         // ---------------- 总开关 ----------------
         GroupHeader(tr("音乐触感", "Music haptics", "音樂觸感"))
@@ -87,12 +118,20 @@ fun MusicHapticsPage() {
                 checked = s.hapticsEnabled,
             ) { on ->
                 if (on) {
-                    // 先请求授权，拿到结果才真正启动服务。
-                    val intent = MusicHapticsManager.createProjectionRequestIntent(ctx)
-                    if (intent == null) {
-                        SettingsStore.updateNow { st -> st.copy(hapticsEnabled = false) }
+                    // v1.19.64：顺序改为「先录音权限 → 再屏幕录制授权」。
+                    // 两步都必须拿到，缺任一个都会「看似运行但读不到声音」。
+                    val hasRecord = androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctx, android.Manifest.permission.RECORD_AUDIO,
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (hasRecord) {
+                        val intent = MusicHapticsManager.createProjectionRequestIntent(ctx)
+                        if (intent == null) {
+                            SettingsStore.updateNow { st -> st.copy(hapticsEnabled = false) }
+                        } else {
+                            projectionLauncher.launch(intent)
+                        }
                     } else {
-                        projectionLauncher.launch(intent)
+                        recordAudioLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     }
                 } else {
                     MusicHapticsManager.stop(ctx)
@@ -215,7 +254,19 @@ fun MusicHapticsPage() {
         GroupHeader(tr("测试与诊断", "Test & diagnostics", "測試與診斷"))
         SettingCard {
             SecondaryButton(tr("测试振动", "Test vibration", "測試振動")) {
-                MusicHapticsManager.testHaptic(ctx)
+                // v1.19.64：把结果直接告诉用户。之前静默执行，
+                // 按了没反应也不知道是设备没振动器还是系统关了振动。
+                val r = MusicHapticsManager.testHaptic(ctx)
+                val msg = if (r.contains("no vibrator")) {
+                    tr("此设备没有可用的振动器", "No vibrator available", "此裝置沒有可用的振動器")
+                } else if (r.contains("failed")) {
+                    tr("振动调用失败：$r", "Vibration call failed: $r", "振動呼叫失敗：$r")
+                } else {
+                    tr("已振动（$r）；若无感觉请检查系统“触感反馈”开关",
+                        "Vibrated ($r); if you feel nothing, check the system haptics setting",
+                        "已振動（$r）；若無感覺請檢查系統「觸感回饋」開關")
+                }
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
             }
             SettingDivider()
             SettingRow(

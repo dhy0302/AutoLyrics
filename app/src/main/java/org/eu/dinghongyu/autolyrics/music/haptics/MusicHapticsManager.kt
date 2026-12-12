@@ -108,24 +108,47 @@ object MusicHapticsManager {
     /** 是否有可复用的授权（服务重建时判断）。 */
     fun hasRecentPermission(): Boolean = lastResultData != null
 
-    /** 手动测试一次振动（只测输出，不代表音乐分析可用）。 */
-    fun testHaptic(context: Context) {
+    /**
+     * 手动测试振动（只验证**输出**，不代表音乐分析可用）。
+     *
+     * v1.19.64：把结果写进状态，让界面能诊断「为什么没振」。
+     * 之前这里静默丢弃——用户按了没反应也不知道是没振动器、
+     * 还是系统禁用了振动、还是调用抛异常。
+     *
+     * @return 诊断信息（成功时为引擎名，失败时是原因）
+     */
+    fun testHaptic(context: Context): String {
         val engine = org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy(context)
         val s = SettingsStore.current()
+        // 测试用固定高强度：目的是确认「振动器能不能响」，
+        // 不该被用户当前的低强度设置掩盖成「没反应」。
         val intensity = when (s.hapticsIntensity) {
-            0 -> 0.45f
-            2 -> 0.95f
-            else -> 0.7f
+            0 -> 0.55f
+            2 -> 1.0f
+            else -> 0.85f
         }
-        engine.play(
-            org.eu.dinghongyu.autolyrics.music.haptics.model.MusicHapticEvent(
-                timestampMs = 0L,
-                type = org.eu.dinghongyu.autolyrics.music.haptics.model.HapticEventType.BEAT,
-                intensity = intensity,
-                durationMs = 40L,
-                confidence = 1f,
-            ),
-        )
+
+        val result = runCatching {
+            val caps = engine.capabilities
+            if (!caps.hasVibrator) {
+                return@runCatching "no vibrator"
+            }
+            engine.play(
+                org.eu.dinghongyu.autolyrics.music.haptics.model.MusicHapticEvent(
+                    timestampMs = android.os.SystemClock.elapsedRealtime(),
+                    type = org.eu.dinghongyu.autolyrics.music.haptics.model.HapticEventType.STRONG_BEAT,
+                    intensity = intensity,
+                    durationMs = 60L,
+                    confidence = 1f,
+                ),
+            )
+            val mode = engine.activeModeName
+            val amp = if (caps.hasAmplitudeControl) "amp ok" else "no amp control"
+            "$mode · $amp"
+        }.getOrElse { "failed: " + (it.message ?: it.javaClass.simpleName) }
+
         engine.release()
+        MusicHapticsStatus.update { it.copy(deviceCapability = result) }
+        return result
     }
 }

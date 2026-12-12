@@ -29,6 +29,74 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.64 · build142
+
+### Fix: no vibration at all — four real defects / 修复：完全没有振动（四个真实缺陷）
+
+**English**
+
+Your screenshot was decisive: `5.4 Hz` frame rate with every energy value at
+`0.00` pointed at three concrete bugs plus one missing permission request.
+
+**1. `RECORD_AUDIO` was never requested at runtime.**
+It is a dangerous permission — declaring it in the manifest is not enough. Without
+it `AudioRecord` can still be constructed and "recording" while returning pure
+zeros, which is exactly what "authorized but captured audio is near-silent" was
+reporting. The switch now requests record-audio first, then screen capture, and the
+service re-checks the permission before starting and refuses with a clear message.
+
+**2. The analysis loop discarded almost all PCM.**
+`process(bytes, length)` only decoded the first `fftSize` samples of each batch,
+but one `read()` returns far more. The audio was being cut off mid-stream, so energy
+collapsed toward zero. The analyzer is now genuinely streaming: everything read is
+decoded, appended to a sliding buffer, and every complete window produces a frame.
+
+**3. Frame rate was miscounted and pinned at ~5 Hz.**
+`accumulated += filled` conflated "samples processed" with "samples buffered", and
+the loop only ever inspected the last frame of a batch. The rate is now measured as
+frames-per-second over a one-second window. 5.4 Hz was in fact 160 ms of audio per
+`read()` — one frame per buffer.
+
+**4. Read chunk was as large as the recorder buffer, adding ~160 ms latency.**
+`read()` blocks until the whole buffer fills, so haptics lagged far behind the beat.
+Reads are now ~23 ms each while the recorder keeps its larger internal buffer to
+avoid underruns.
+
+**Diagnostics improved**: the test button now reports what actually happened
+(no vibrator / call failed / which output mode was used) instead of firing silently,
+and it deliberately uses high intensity so a low user setting cannot make it look
+broken.
+
+**中文**
+
+你的截图很关键：帧率 `5.4 Hz`、能量全为 `0.00`，直接指向三个具体 bug 与一个
+漏掉的权限请求。
+
+**1. `RECORD_AUDIO` 从未在运行时申请。**
+它是危险权限，只在 Manifest 声明远远不够。缺了它，`AudioRecord` 仍能构造成功、
+看似在录音，但读到的全是 0——这正是界面报「已授权但捕获到的音频接近静音」
+的真实原因之一。现在开关会先申请录音权限、再申请屏幕录制，服务启动前
+再校验一次，不满足就明确拒绝并说明原因。
+
+**2. 分析循环丢掉了绝大部分 PCM。**
+`process(bytes, length)` 只解码每批的前 `fftSize` 个样本，而一次 `read()`
+返回的远多于此。音频被中途切断，能量自然趋近 0。分析器已改为真正的流式：
+读到的全部解码、追加进滑动缓冲，每个完整窗口产出一帧。
+
+**3. 帧率统计错误且被压在 ~5Hz。**
+`accumulated += filled` 把「处理了多少样本」当成「缓冲了多少样本」，
+且循环只取每批的最后一帧。现在按「一秒窗口内的帧数」计算真实帧率。
+5.4 Hz 其实是「每次 read 拿到 160ms 音频 = 每个缓冲一帧」。
+
+**4. 读取块等于录音器缓冲，带来约 160ms 延迟。**
+`read()` 要等整块填满才返回，触感因此严重滞后于节拍。现在每次只读约 23ms，
+录音器内部仍保留较大缓冲以避免 underrun。
+
+**诊断增强**：测试按钮现在会如实报告结果（无振动器／调用失败／使用了哪种输出模式），
+不再是按了没反应；并且刻意使用高强度，避免被当前的低强度设置掩盖成「坏了」。
+
+---
+
 ## v1.19.63 · build141
 
 ### New: Music Haptics — system-level haptics from captured audio / 新增：音乐触感（系统级）

@@ -39,6 +39,7 @@ import org.eu.dinghongyu.autolyrics.music.haptics.engine.HapticRateLimiter
 import org.eu.dinghongyu.autolyrics.music.haptics.engine.MusicHapticMapper
 import org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy
 import org.eu.dinghongyu.autolyrics.music.haptics.model.CaptureState
+import org.eu.dinghongyu.autolyrics.music.haptics.model.MusicFeatureFrame
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
 /**
@@ -194,6 +195,24 @@ class MusicHapticsService : Service() {
     private fun startCaptureLoop() {
         val mp = projection ?: return
 
+        // v1.19.64：AudioRecord 缺少 RECORD_AUDIO 时**不会报错**，
+        // 而是「创建成功但读到全 0」——这正是用户看到的
+        // 「已授权但捕获到的音频接近静音」。必须在这里显式拦下并说明。
+        val hasRecordPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.RECORD_AUDIO,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasRecordPermission) {
+            fail(
+                CaptureState.CAPTURE_NOT_ALLOWED,
+                tr(
+                    "缺少「录音」权限，无法读取播放音频。请在设置中授予后重试。",
+                    "Missing record-audio permission; cannot read playback audio. Grant it in Settings and retry.",
+                    "缺少「錄音」權限，無法讀取播放音訊。請在設定中授予後重試。",
+                ),
+            )
+            return
+        }
+
         MusicHapticsStatus.update { it.copy(captureState = CaptureState.STARTING, captureDetail = null) }
 
         val settings = SettingsStore.current()
@@ -222,7 +241,11 @@ class MusicHapticsService : Service() {
             stepSamples = step,
         )
         analyzer = a
-        readBuffer = ByteArray(session.bufferSizeBytes.coerceAtLeast(4096))
+        // v1.19.64：读取块**不能**等于 AudioRecord 的内部缓冲——那样
+        // read() 会阻塞到读满整块（约 160ms）才返回，触感延迟会高得无法跟拍。
+        // 内部缓冲保持大（抗 underrun），但我们每次只读一小块（约 23ms），
+        // 于是读得频繁、延迟低，分析器再用滑动窗口累积。
+        readBuffer = ByteArray(READ_CHUNK_BYTES)
 
         MusicHapticsStatus.update {
             it.copy(
@@ -238,16 +261,17 @@ class MusicHapticsService : Service() {
         captureLoop = ioScope.launch {
             var silentFrames = 0
             var lastUiPushMs = 0L
-            var framesSinceSecond = 0
-            var secondStart = SystemClock.elapsedRealtime()
+            var framesInWindow = 0
+            var windowStart = SystemClock.elapsedRealtime()
+            // v1.19.64：复用列表，避免每批分配
+            val frames = ArrayList<MusicFeatureFrame>(32)
 
             while (isActive) {
                 val n = session.read(readBuffer)
                 val now = SystemClock.elapsedRealtime()
 
                 if (n < 0) {
-                    // AudioRecord.ERROR_DEAD_OBJECT 等：设备/会话已失效，
-                    // 无法就地恢复，必须上报并停止（规格：区分可恢复与不可恢复）。
+                    // AudioRecord.ERROR_DEAD_OBJECT 等：会话已失效，无法就地恢复。
                     MusicHapticsStatus.update {
                         it.copy(
                             captureState = CaptureState.ERROR,
@@ -261,11 +285,21 @@ class MusicHapticsService : Service() {
                     continue
                 }
 
-                val frame = a.analyze(readBuffer, n, now)
+                // v1.19.64：一次 read 可能包含多帧，**全部**处理。
+                // 旧实现只取最后一帧，前面全丢了——这是帧率只有 5Hz、
+                // 能量恒为 0 的直接原因之一。
+                frames.clear()
+                a.analyzeAll(readBuffer, n, now, frames)
+                framesInWindow += a.framesLastBatch
 
-                // 判断「有授权但没数据」：连续若干批都是近静音，
-                // 说明播放器禁止捕获或当前没在播放。
-                if (frame != null) {
+                if (frames.isEmpty()) continue
+
+                val s = SettingsStore.current()
+                mapper.intensityLevel = s.hapticsIntensity
+                mapper.sensitivity = s.hapticsSensitivity
+
+                for (frame in frames) {
+                    // ---- 「有授权但没数据」判定 ----
                     if (frame.rmsEnergy < 0.02f) {
                         silentFrames++
                         if (silentFrames == NO_DATA_FRAMES_THRESHOLD) {
@@ -282,7 +316,6 @@ class MusicHapticsService : Service() {
                         }
                     } else {
                         if (silentFrames >= NO_DATA_FRAMES_THRESHOLD) {
-                            // 声音回来了：恢复 CAPTURING
                             MusicHapticsStatus.update {
                                 it.copy(captureState = CaptureState.CAPTURING, captureDetail = null)
                             }
@@ -291,40 +324,38 @@ class MusicHapticsService : Service() {
                     }
 
                     // ---- 触感输出 ----
-                    val s = SettingsStore.current()
                     if (s.hapticsEnabled) {
-                        mapper.intensityLevel = s.hapticsIntensity
-                        mapper.sensitivity = s.hapticsSensitivity
                         val event = mapper.map(frame)
-                        if (event != null && limiter.allow(event.type, now)) {
+                        if (event != null && limiter.allow(event.type, frame.timestampMs)) {
                             fallback.play(event)
                         }
                     }
+                }
 
-                    // ---- 节流推送状态（每 300ms 一次，避免频繁重组）----
-                    if (now - lastUiPushMs >= 300L) {
-                        lastUiPushMs = now
-                        MusicHapticsStatus.publishFrame(frame)
-                        MusicHapticsStatus.update {
-                            it.copy(
-                                bpm = a.estimatedBpm,
-                                bpmConfidence = a.beatConfidence,
-                                bassEnergy = frame.bassEnergy,
-                                rmsEnergy = frame.rmsEnergy,
-                                analysisCostMs = a.lastAnalysisCostMs,
-                                analysisHz = framesSinceSecond.toFloat() /
-                                    ((now - secondStart).coerceAtLeast(1) / 1000f),
-                            )
-                        }
+                // ---- 节流推送状态（300ms 一次，避免频繁重组）----
+                if (now - lastUiPushMs >= 300L) {
+                    lastUiPushMs = now
+                    val last = frames.last()
+                    MusicHapticsStatus.publishFrame(last)
+                    // 真实帧率按窗口内累计帧数 / 窗口时长计算，
+                    // 不能再用「每批 +1」（那测的是 read 次数不是帧数）。
+                    val elapsedMs = (now - windowStart).coerceAtLeast(1L)
+                    val hz = framesInWindow * 1000f / elapsedMs
+                    MusicHapticsStatus.update {
+                        it.copy(
+                            bpm = a.estimatedBpm,
+                            bpmConfidence = a.beatConfidence,
+                            bassEnergy = last.bassEnergy,
+                            rmsEnergy = last.rmsEnergy,
+                            analysisCostMs = a.lastAnalysisCostMs,
+                            analysisHz = hz,
+                        )
                     }
-                    framesSinceSecond++
-                    if (now - secondStart >= 1000L) {
-                        secondStart = now
-                        framesSinceSecond = 0
+                    // 窗口每秒重置一次（用 1s 窗口，帧率读数更稳定）
+                    if (elapsedMs >= 1000L) {
+                        windowStart = now
+                        framesInWindow = 0
                     }
-                } else {
-                    // 数据不足一帧：极短延时让出线程
-                    delay(2)
                 }
             }
         }
@@ -447,6 +478,14 @@ class MusicHapticsService : Service() {
 
         /** 连续多少帧近静音才判定「有授权但没数据」。约 45 帧 ≈ 0.5 秒。 */
         private const val NO_DATA_FRAMES_THRESHOLD = 45
+
+        /**
+         * 每次 read 的字节数。
+         *
+         * 4096 字节 @44.1kHz 立体声 PCM16 = 1024 帧 ≈ 23ms。
+         * 步长 512 时每批约产出 2 个分析帧，既够密又不会让 read 阻塞太久。
+         */
+        private const val READ_CHUNK_BYTES = 4096
 
         /** 构造启动 Intent（需要已获得的 MediaProjection 授权结果）。 */
         fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =

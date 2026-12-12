@@ -108,6 +108,34 @@ class PcmPreprocessor(
         return n
     }
 
+    /**
+     * v1.19.64：对**已写入** [mono] 的样本做 DC 跟踪 + 加窗。
+     *
+     * 流式版本不再由本类解码字节（解码在 AudioFeatureAnalyzer 里做，
+     * 因为需要保留全部样本而不是只取一帧），所以把「DC + 加窗」
+     * 单独暴露成一步，由调用方在每次拷贝完一帧后调用。
+     */
+    fun applyWindowAndTrackDc() {
+        for (i in 0 until fftSize) {
+            val avg = mono[i]
+            dcEstimate += DC_ALPHA * (avg - dcEstimate)
+            mono[i] = avg - dcEstimate
+        }
+        for (i in 0 until fftSize) {
+            windowed[i] = mono[i] * hann[i]
+        }
+    }
+
+    /** v1.19.64：计算 [mono] 全帧 RMS（流式版本用）。 */
+    fun rmsOfMono(): Float {
+        var acc = 0.0
+        for (i in 0 until fftSize) {
+            val v = mono[i].toDouble()
+            acc += v * v
+        }
+        return sqrt(acc / fftSize).toFloat()
+    }
+
     /** 计算 [mono] 前 [count] 个样本的 RMS（未归一化，单位是 PCM 幅值）。 */
     fun rms(count: Int = fftSize): Float {
         val n = minOf(count, mono.size)
