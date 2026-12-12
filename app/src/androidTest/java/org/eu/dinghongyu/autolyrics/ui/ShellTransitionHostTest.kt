@@ -58,6 +58,14 @@ import org.junit.Test
  */
 class ShellTransitionHostTest {
 
+    // ⚠️ 方法名**不要**用反引号写中文/带空格的描述。
+    //
+    // JVM 单元测试允许用反引号包裹带空格的方法名，但 androidTest 会被 dex：
+    //   D8: Space characters in SimpleName '...' are not allowed
+    //        prior to DEX version 040
+    // 也就是编译能过、dex 阶段直接失败（本轮实际踩到，CI 卡在 dexBuilder）。
+    // 所以这里统一用 camelCase，可读性靠底下 `_` 分段与 KDoc 保证。
+
     @get:Rule
     val compose = createComposeRule()
 
@@ -137,7 +145,7 @@ class ShellTransitionHostTest {
      * 修复后：屏蔽层吃掉这次点击，什么都不会记。
      */
     @Test
-    fun `click during transition does not reach the old page`() {
+    fun clickDuringTransition_doesNotReachOldPage() {
         val clicks = mutableListOf<String>()
         var target by mutableStateOf("A")
 
@@ -179,7 +187,7 @@ class ShellTransitionHostTest {
      * 这条守住"屏蔽层残留"（任务书禁止事项第 7 条）。
      */
     @Test
-    fun `blocker is removed after transition and new page is clickable`() {
+    fun blocker_removedAfterTransition_newPageClickable() {
         val clicks = mutableListOf<String>()
         var target by mutableStateOf("A")
 
@@ -206,7 +214,7 @@ class ShellTransitionHostTest {
      * 初始状态（没有发生过转场）不应有屏蔽层。
      */
     @Test
-    fun `no blocker on first composition`() {
+    fun noBlocker_onFirstComposition() {
         compose.setContent {
             ShellTransitionHost(target = "A", transitionKey = { it }) { t ->
                 Box(Modifier.fillMaxSize().testTag("page_$t"))
@@ -221,7 +229,7 @@ class ShellTransitionHostTest {
      * 验证的是"转场结束后不残留 + 不延迟执行 + 不命中旧页"。
      */
     @Test
-    fun `rapid target changes always end on the latest page`() {
+    fun rapidTargetChanges_alwaysEndOnLatestPage() {
         val clicks = mutableListOf<String>()
         var target by mutableStateOf("A")
 
@@ -265,7 +273,7 @@ class ShellTransitionHostTest {
      * 必须保证：中途的点击被拦、最终稳定在最后一个目标、屏蔽层最终消失。
      */
     @Test
-    fun `interrupted transition still ends clean`() {
+    fun interruptedTransition_stillEndsClean() {
         val clicks = mutableListOf<String>()
         var target by mutableStateOf("A")
 
@@ -303,7 +311,7 @@ class ShellTransitionHostTest {
      * 构造：转场中连点 5 次，动画结束后一点反应都不该有。
      */
     @Test
-    fun `clicks during transition are not replayed later`() {
+    fun clicksDuringTransition_notReplayedLater() {
         val clicks = mutableListOf<String>()
         var target by mutableStateOf("A")
 

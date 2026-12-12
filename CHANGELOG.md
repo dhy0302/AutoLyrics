@@ -29,6 +29,31 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.86 · build164
+
+### Fixes: androidTest method names with spaces cannot be dexed / androidTest 里带空格的方法名无法 dex
+
+**English**
+
+Test-only change. No production behaviour differs from v1.19.85.
+
+Kotlin allows `fun \`some description with spaces\`()` and JVM unit tests accept it, so
+the six UI tests in the previous commit compiled fine. But androidTest classes get dexed,
+and D8 rejects method names containing spaces below DEX version 040 — the build failed at
+`dexBuilderDebugAndroidTest`, after Kotlin compilation had already succeeded. The methods
+are now plain camelCase, with the readable phrasing kept in each test's KDoc.
+
+**中文**
+
+仅测试改动。生产行为与 v1.19.85 相同。
+
+Kotlin 允许用反引号包裹带空格的方法名，JVM 单元测试也接受，所以上一个提交里的
+六个 UI 测试编译是通过的。但 androidTest 的 class 要经过 dex，而 D8 在 DEX 版本 040
+以下拒绝含空格的方法名 —— 构建于是失败在 `dexBuilderDebugAndroidTest`，
+此时 Kotlin 编译早已成功。现在方法名改为普通 camelCase，可读的表述保留在各测试的 KDoc 里。
+
+---
+
 ## v1.19.85 · build163
 
 ### Fixes: UI test compile error and one assertion that could never fail / UI 测试编译错误与一条永远不会失败的断言
