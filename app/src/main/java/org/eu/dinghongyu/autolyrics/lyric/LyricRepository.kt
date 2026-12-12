@@ -676,6 +676,28 @@ object LyricRepository {
     }
 
     /**
+     * 构造一条「该源失败」的尝试记录。
+     *
+     * ## v1.19.69 补记
+     *
+     * 抽取 [LyricResultSelector] 时，我把这个函数连同 `pickFromPools` 一起
+     * 删掉了，但 `fetchFromNetwork` 里还有 11 处在用它 —— CI 直接报了
+     * 11 个 `Unresolved reference 'failed'`。
+     *
+     * 教训：`failed()` 是**检索阶段与选择阶段共用**的小工具，
+     * 不该跟着某一个函数一起搬。它留在 Repository 里，
+     * [LyricResultSelector] 内部另有一份同签名的私有实现（两处都只做
+     * 一行数据组装，重复的成本远低于强行共享一个 internal 工具类）。
+     */
+    private fun failed(source: LyricSource, reason: String) =
+        SourceAttempt(source.id, source.displayName, false, reason)
+
+    /**
+     * 判断解析出的歌词是否只是占位（无实际内容）。
+     * 典型情况：网易云 VIP/无版权曲返回 "[00:00.00]暂无歌词"、QQ 返回 "纯音乐，请欣赏"。
+     * 这些不算命中，应继续尝试下一个候选或下一个源。
+     */
+    /**
      * 判断解析出的歌词是否只是占位（无实际内容）。
      * 典型情况：网易云 VIP/无版权曲返回 "[00:00.00]暂无歌词"、QQ 返回 "纯音乐，请欣赏"。
      * 这些不算命中，应继续尝试下一个候选或下一个源。
