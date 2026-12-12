@@ -78,8 +78,13 @@ class ScoreLadderFallbackTest {
         //
         // 造出 1.00 与 ~0.90 两个候选：
         //  · 纯文本候选：标题/歌手/时长全对 → 1.00
-        //  · 时间轴候选：标题歌手全对，但时长差 130s → durationScore≈0.5
-        //    → 0.55 + 0.25 + 0.20×0.5 = 0.90
+        //  · 时间轴候选：标题歌手全对，但时长差 30s → durationScore=0.5
+        //    → 0.55 + 0.25 + 0.20×0.5 = 0.900
+        //
+        // ⚠️ 差 30s 才正好落在 0.90：durationScore 的规则是
+        //   diff≤2→1.0 / ≤5→0.85 / ≤10→0.55 / else→max(0, 1-diff/60)
+        // 我第一版用 diff=130s，算出 1-130/60=-1.17→coerce 成 0，
+        // 总分 0.80，低于断言的 0.85 —— 是**我算错了**，不是产品问题。
         //
         // 注意不能用"歌手带空格"来扣分：TextMatch.normalize 会 trim，
         // 两者归一化后相同，分数仍是 1.00（我第一版就是这么写的，等于没造出 0.90）。
@@ -89,7 +94,7 @@ class ScoreLadderFallbackTest {
         )
         val timelineCand = Candidate(
             sourceId = "tl", id = "t",
-            title = "晴天", artist = "周杰伦", durationMs = 399_000,
+            title = "晴天", artist = "周杰伦", durationMs = 299_000,  // 差 30s
         )
 
         val plainScore = CandidateMatcher.score(track, plainCand)

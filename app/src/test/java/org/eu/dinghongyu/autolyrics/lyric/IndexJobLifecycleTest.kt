@@ -77,17 +77,10 @@ class IndexJobLifecycleTest {
         val aliveCount = AtomicInteger(0)
         val maxAlive = AtomicInteger(0)
 
-        // 每个协程启动后自增存活计数，直到被取消
-        suspend fun body(myGen: Int) {
-            aliveCount.incrementAndGet()
-            maxAlive.updateAndGet { maxOf(it, aliveCount.get()) }
-            try {
-                // 模拟被换代：一直挂着直到被 cancel
-                CompletableDeferred<Unit>().await()
-            } finally {
-                aliveCount.decrementAndGet()
-            }
-        }
+        // ⚠️ 不能用局部 `suspend fun`：Kotlin 的局部 suspend 函数在
+        // lambda/协程作用域里会触发 IndexJobLifecycleTest.initializationError
+        // （JUnit 加载类时就失败，不是断言失败）。
+        // 改为顶层私有函数 + 参数传状态。
 
         val threads = 16
         val latch = CountDownLatch(1)
@@ -98,8 +91,10 @@ class IndexJobLifecycleTest {
                 latch.await()
                 synchronized(lock) {
                     job?.cancel()
-                    val g = genCounter.incrementAndGet()
-                    job = launch(Dispatchers.Default) { body(g) }
+                    genCounter.incrementAndGet()
+                    job = launch(Dispatchers.Default) {
+                        countingBody(aliveCount, maxAlive)
+                    }
                 }
                 done.countDown()
             }.start()
@@ -137,16 +132,6 @@ class IndexJobLifecycleTest {
             val aliveCount = AtomicInteger(0)
             val maxAlive = AtomicInteger(0)
 
-            suspend fun body() {
-                aliveCount.incrementAndGet()
-                maxAlive.updateAndGet { maxOf(it, aliveCount.get()) }
-                try {
-                    CompletableDeferred<Unit>().await()
-                } finally {
-                    aliveCount.decrementAndGet()
-                }
-            }
-
             val threads = 16
             val latch = CountDownLatch(1)
             val done = CountDownLatch(threads)
@@ -157,7 +142,9 @@ class IndexJobLifecycleTest {
                     val prev = job
                     prev?.cancel()
                     genCounter.incrementAndGet()
-                    job = launch(Dispatchers.Default) { body() }
+                    job = launch(Dispatchers.Default) {
+                        countingBody(aliveCount, maxAlive)
+                    }
                     done.countDown()
                 }.start()
             }
@@ -328,5 +315,25 @@ class IndexJobLifecycleTest {
         done.await()
 
         assertEquals("代号必须全部唯一", threads * per, seen.size)
+    }
+}
+
+/**
+ * 计数型协程体：进入时 +1、退出时 -1，并记录峰值。
+ *
+ * 提成顶层函数是因为 Kotlin **不允许在 lambda 内定义局部 `suspend fun`**
+ * 后再在另一个协程里调用 —— 那会让 JUnit 在加载类时抛 initializationError
+ * （实测：`IndexJobLifecycleTest > initializationError FAILED`）。
+ */
+private suspend fun countingBody(
+    alive: java.util.concurrent.atomic.AtomicInteger,
+    maxAlive: java.util.concurrent.atomic.AtomicInteger,
+) {
+    alive.incrementAndGet()
+    maxAlive.updateAndGet { maxOf(it, alive.get()) }
+    try {
+        kotlinx.coroutines.CompletableDeferred<Unit>().await()
+    } finally {
+        alive.decrementAndGet()
     }
 }
