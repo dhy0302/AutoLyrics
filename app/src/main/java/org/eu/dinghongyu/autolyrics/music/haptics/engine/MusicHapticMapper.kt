@@ -121,15 +121,28 @@ class MusicHapticMapper {
         }
 
         // 瞬态（不保证是鼓点，只是能量突跳）
-        if (frame.onsetStrength >= 0.55f * thresholdScale) {
-            val i = (0.28f + 0.25f * frame.onsetStrength) * gain
-            return emit(HapticEventType.ONSET, i, 18L, frame.onsetStrength, now)
+        //
+        // v1.19.65：这条是「无规律乱振」的主要来源。
+        // 用户实测：刷抖音时触感一直在振但看不出规律。原因是口播视频里
+        // 音节密集，全频段瞬态几乎每 100ms 一次，于是触感变成随机震动。
+        //
+        // 现在改为**分档门槛**：
+        //  - 已经有可靠节拍（bpm 非 null）→ 瞬态只做点缀，门槛高；
+        //  - 没有节拍 → 只接受**低频**瞬态（bassFlux 派生的 onsetStrength
+        //    在无节拍时已由 AudioFeatureAnalyzer 降权到 0.7 倍），
+        //    且要求更高强度，宁可不振也不要乱振。
+        val hasBeat = frame.estimatedBpm != null && frame.beatConfidence >= 0.20f
+        val onsetGate = if (hasBeat) 0.55f else 0.78f
+        if (!hasBeat && frame.onsetStrength >= onsetGate * thresholdScale) {
+            // 无节拍时只给很轻的提示，且时间上被限流器进一步压住
+            val i = (0.18f + 0.15f * frame.onsetStrength) * gain
+            return emit(HapticEventType.ONSET, i, 14L, frame.onsetStrength, now)
         }
 
-        // 能量趋势：要求变化明显才触发，避免每个微小波动都震一下
-        if (frame.energyTrend >= 0.55f && frame.rmsEnergy >= 0.20f) {
-            val i = (0.20f + 0.20f * frame.rmsEnergy) * gain
-            return emit(HapticEventType.ENERGY_RISE, i, 45L, frame.energyTrend, now)
+        // 能量趋势：无节拍时不触发（否则又是随机振动），有节拍时才做辅助提示
+        if (hasBeat && frame.energyTrend >= 0.72f && frame.rmsEnergy >= 0.35f) {
+            val i = (0.18f + 0.18f * frame.rmsEnergy) * gain
+            return emit(HapticEventType.ENERGY_RISE, i, 40L, frame.energyTrend, now)
         }
 
         return null

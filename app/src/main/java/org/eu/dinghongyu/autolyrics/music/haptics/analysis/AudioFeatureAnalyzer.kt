@@ -50,7 +50,20 @@ class AudioFeatureAnalyzer(
     private val pre = PcmPreprocessor(fftSize, channels)
     private val fft = FftAnalyzer(fftSize)
     private val bands = BandEnergyAnalyzer(sampleRate, fftSize)
+    /** 全频段瞬态检测（人声、镲片、吉他都会触发）。 */
     private val onset = OnsetDetector()
+
+    /**
+     * 低频专用瞬态检测（v1.19.65）。
+     *
+     * 参数比全频段的更保守（k 更大、最小间隔更长）：底鼓不会像人声
+     * 那样密集出现，如果门槛太松会把「低频的持续音」当成连续击打。
+     */
+    private val bassOnset = OnsetDetector(
+        windowFrames = 43,
+        k = 1.3f,
+        minGapMs = 120L,
+    )
     private val beat = BeatDetector()
 
     /** 滑动样本缓冲（已解码的单声道浮点）。 */
@@ -134,11 +147,24 @@ class AudioFeatureAnalyzer(
                 val trend = ((smoothedRms - prevRms) * 8f).coerceIn(-1f, 1f)
                 prevRms = smoothedRms
 
-                val isOnset = onset.detect(band.spectralFlux, frameNow)
-                val onsetStrength = if (isOnset) onset.lastConfidence else 0f
-                val beatConf = if (isOnset) {
+                // v1.19.65：节拍检测改用**低频通量**（bassFlux），
+                // 全频段通量留给「瞬态触感」用。
+                // 口播/人声密集的内容里，全频段通量检出的全是音节，
+                // 用它算 BPM 只会得到 0.1x 的置信度（用户实测）。
+                val isBassOnset = bassOnset.detect(band.bassFlux, frameNow)
+                val isAnyOnset = onset.detect(band.spectralFlux, frameNow)
+
+                // 节拍只认低频击打
+                val beatConf = if (isBassOnset) {
                     if (beat.onOnset(frameNow)) beat.confidence else 0f
                 } else 0f
+
+                // 瞬态触感：低频优先（更强的物理感），否则退到全频段
+                val onsetStrength = when {
+                    isBassOnset -> maxOf(bassOnset.lastConfidence, 0.55f)
+                    isAnyOnset -> onset.lastConfidence * 0.7f
+                    else -> 0f
+                }
 
                 val frame = MusicFeatureFrame(
                     timestampMs = frameNow,
@@ -148,6 +174,7 @@ class AudioFeatureAnalyzer(
                     midEnergy = band.mid,
                     highEnergy = band.high,
                     spectralFlux = band.spectralFlux,
+                    bassFlux = band.bassFlux,
                     onsetStrength = onsetStrength,
                     beatConfidence = beatConf,
                     estimatedBpm = beat.estimatedBpm,
@@ -224,6 +251,7 @@ class AudioFeatureAnalyzer(
     fun reset() {
         bands.reset()
         onset.reset()
+        bassOnset.reset()
         beat.reset()
         ringCount = 0
         prevRms = 0f

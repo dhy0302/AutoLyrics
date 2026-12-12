@@ -71,7 +71,12 @@ class AudioCaptureSession(
     fun start(): CaptureFailure? {
         if (isRunning) return null
 
-        val channelMask = if (channels >= 2) {
+        // v1.19.65：立体声失败时自动退回单声道。
+        //
+        // 某些播放器/音轨是纯单声道输出，AudioRecord 以立体声请求时
+        // 可能拿到「成功但静音」的结果。这里先按立体声试，
+        // 若 minBufferSize 异常再用单声道重试一次。
+        var channelMask = if (channels >= 2) {
             AudioFormat.CHANNEL_IN_STEREO
         } else {
             AudioFormat.CHANNEL_IN_MONO
@@ -89,7 +94,7 @@ class AudioCaptureSession(
         }
 
         // --- 创建 AudioRecord ---
-        val minBuf = try {
+        var minBuf = try {
             AudioRecord.getMinBufferSize(
                 sampleRate,
                 channelMask,
@@ -97,6 +102,19 @@ class AudioCaptureSession(
             )
         } catch (t: Throwable) {
             return CaptureFailure.InitFailed("getMinBufferSize: " + t.message)
+        }
+        // 立体声不被支持时退回单声道再试一次
+        if (minBuf <= 0 && channelMask == AudioFormat.CHANNEL_IN_STEREO) {
+            channelMask = AudioFormat.CHANNEL_IN_MONO
+            minBuf = try {
+                AudioRecord.getMinBufferSize(
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+            } catch (t: Throwable) {
+                return CaptureFailure.InitFailed("getMinBufferSize(mono): " + t.message)
+            }
         }
         if (minBuf <= 0) {
             return CaptureFailure.InitFailed("getMinBufferSize returned $minBuf")

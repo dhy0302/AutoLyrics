@@ -38,6 +38,7 @@ import org.eu.dinghongyu.autolyrics.music.haptics.capture.CaptureFailure
 import org.eu.dinghongyu.autolyrics.music.haptics.engine.HapticRateLimiter
 import org.eu.dinghongyu.autolyrics.music.haptics.engine.MusicHapticMapper
 import org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy
+import org.eu.dinghongyu.autolyrics.music.haptics.fallback.LyricHapticFallback
 import org.eu.dinghongyu.autolyrics.music.haptics.model.CaptureState
 import org.eu.dinghongyu.autolyrics.music.haptics.model.MusicFeatureFrame
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
@@ -75,6 +76,48 @@ class MusicHapticsService : Service() {
     private var captureSession: AudioCaptureSession? = null
 
     private var analyzer: AudioFeatureAnalyzer? = null
+
+    /** v1.19.65：歌词辅助回退（捕获不可用时使用）。 */
+    private val lyricFallback = LyricHapticFallback()
+    private var lyricFallbackJob: Job? = null
+    private var lastLyricIndex: Int = -1
+
+    /**
+     * 启动歌词辅助循环。
+     *
+     * 思路：轮询 PlaybackMonitor 的播放位置，配合当前歌词的行时间轴，
+     * 每进入一行输出一次轻微触感。**不做任何音频分析**，
+     * 状态里也会明确标 `usingLyricFallback = true`。
+     */
+    private fun startLyricFallbackLoop() {
+        if (lyricFallbackJob?.isActive == true) return
+        lyricFallbackJob = ioScope.launch {
+            while (isActive) {
+                try {
+                    val s = SettingsStore.current()
+                    if (!s.hapticsEnabled || !s.hapticsLyricFallback) {
+                        lyricFallback.clearActive()
+                        break
+                    }
+                    // 用「当前行下标」而不是文本：同一句重复出现（副歌）
+                    // 时按下标能识别为「新的一行」，按文本则不会触发。
+                    val idx = org.eu.dinghongyu.autolyrics.lyric.LyricEngine.index.value
+                    if (idx >= 0 && idx != lastLyricIndex) {
+                        lastLyricIndex = idx
+                        val ev = lyricFallback.onLineStart(
+                            lineStartMs = 0L,
+                            nowMs = SystemClock.elapsedRealtime(),
+                            hasWordLevel = false,
+                        )
+                        if (ev != null) fallback.play(ev)
+                    }
+                } catch (_: Throwable) {
+                    // 歌词引擎未就绪等情况：静默跳过，不中断循环
+                }
+                delay(120)
+            }
+        }
+    }
     private val mapper = MusicHapticMapper()
     private val limiter = HapticRateLimiter()
     private lateinit var fallback: HapticFallbackPolicy
@@ -303,14 +346,31 @@ class MusicHapticsService : Service() {
                     if (frame.rmsEnergy < 0.02f) {
                         silentFrames++
                         if (silentFrames == NO_DATA_FRAMES_THRESHOLD) {
+                            // v1.19.65：确认「播放器禁止捕获」后，若用户允许
+                            // 歌词辅助，就切过去——否则这个功能对 Spotify 这类
+                            // 播放器等于完全无效（用户实测：Spotify 无任何振动）。
+                            val s2 = SettingsStore.current()
+                            val fallbackOn = s2.hapticsLyricFallback
+                            if (fallbackOn) {
+                                lyricFallback.markActive(this@MusicHapticsService)
+                                startLyricFallbackLoop()
+                            }
                             MusicHapticsStatus.update {
                                 it.copy(
                                     captureState = CaptureState.NO_AUDIO_DATA,
-                                    captureDetail = tr(
-                                        "已授权但捕获到的音频接近静音：当前播放器可能禁止被捕获",
-                                        "Authorized but captured audio is near-silent: this player may disallow capture",
-                                        "已授權但擷取到的音訊接近靜音：目前播放器可能禁止被擷取",
-                                    ),
+                                    captureDetail = if (fallbackOn) {
+                                        tr(
+                                            "该播放器禁止被捕获，已切换为歌词辅助（不是音乐分析）",
+                                            "This player disallows capture; switched to lyric assist (not music analysis)",
+                                            "該播放器禁止被擷取，已切換為歌詞輔助（不是音樂分析）",
+                                        )
+                                    } else {
+                                        tr(
+                                            "已授权但捕获到的音频接近静音：当前播放器可能禁止被捕获",
+                                            "Authorized but captured audio is near-silent: this player may disallow capture",
+                                            "已授權但擷取到的音訊接近靜音：目前播放器可能禁止被擷取",
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -319,6 +379,9 @@ class MusicHapticsService : Service() {
                             MusicHapticsStatus.update {
                                 it.copy(captureState = CaptureState.CAPTURING, captureDetail = null)
                             }
+                            // v1.19.65：声音回来了 → 停掉歌词辅助，
+                            // 否则两条链路同时输出触感（双重振动、互相打扰）。
+                            stopLyricFallback()
                         }
                         silentFrames = 0
                     }
@@ -361,6 +424,17 @@ class MusicHapticsService : Service() {
         }
     }
 
+    /** 停止歌词辅助循环并清除标记。 */
+    private fun stopLyricFallback() {
+        lyricFallbackJob?.cancel()
+        lyricFallbackJob = null
+        lastLyricIndex = -1
+        lyricFallback.reset()
+        if (MusicHapticsStatus.current().usingLyricFallback) {
+            lyricFallback.clearActive()
+        }
+    }
+
     private fun describeCapabilities(): String {
         val c = fallback.capabilities
         if (!c.hasVibrator) return tr("无振动器", "No vibrator", "無振動器")
@@ -393,6 +467,7 @@ class MusicHapticsService : Service() {
     }
 
     private fun stopEverything() {
+        stopLyricFallback()
         fallback.cancel()
         fallback.release()
         releaseCapture()

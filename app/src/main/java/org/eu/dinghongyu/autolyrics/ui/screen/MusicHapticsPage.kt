@@ -304,8 +304,16 @@ private fun DiagnosticRows(status: org.eu.dinghongyu.autolyrics.music.haptics.Mu
         add(tr("分析帧率", "Analysis rate", "分析幀率") to
             if (status.analysisHz > 0f) "%.1f Hz".format(status.analysisHz) else "—")
         add(tr("单帧耗时", "Cost per frame", "單幀耗時") to "${status.analysisCostMs} ms")
+        // v1.19.65：区分「还没攒够样本」与「有数据但不够可信」。
+        // 前者显示「正在估计」，后者显示置信度让用户知道为什么没节拍感。
         add(tr("BPM", "BPM", "BPM") to
-            (status.bpm?.let { "%.0f".format(it) } ?: tr("不足以判定", "insufficient", "不足以判定")))
+            (status.bpm?.let { "%.0f".format(it) }
+                ?: if (status.bpmConfidence > 0f) {
+                    tr("低置信度（%.0f%%）", "low confidence (%.0f%%)", "低信心度（%.0f%%）")
+                        .format(status.bpmConfidence * 100)
+                } else {
+                    tr("正在估计…", "estimating…", "正在估計…")
+                }))
         add(tr("BPM 置信度", "BPM confidence", "BPM 信心度") to "%.2f".format(status.bpmConfidence))
         add(tr("低频能量", "Bass energy", "低頻能量") to "%.2f".format(status.bassEnergy))
         add(tr("整体能量", "Overall energy", "整體能量") to "%.2f".format(status.rmsEnergy))

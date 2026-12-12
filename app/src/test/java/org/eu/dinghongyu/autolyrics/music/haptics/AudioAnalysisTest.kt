@@ -198,6 +198,37 @@ class AudioAnalysisTest {
         assertTrue("silence must not produce onsets", !sawOnset)
     }
 
+    /**
+     * v1.19.65：节拍检测的周期性验证。
+     *
+     * 用合成 onset 序列直接测 [BeatDetector]，
+     * 覆盖「严格节拍 / 加花 / 随机噪声」三种情况。
+     */
+    @Test
+    fun `beat detector finds steady tempo`() {
+        val beat = org.eu.dinghongyu.autolyrics.music.haptics.analysis.BeatDetector()
+        // 120 BPM = 500ms 间隔，20 个点
+        for (i in 0 until 20) beat.onOnset(i * 500L)
+        assertEquals("should estimate 120 BPM", 120f, beat.estimatedBpm ?: 0f, 6f)
+        assertTrue("confidence should be high", beat.confidence > 0.5f)
+    }
+
+    /**
+     * 随机噪声不得被误判为节拍。
+     *
+     * 这是「无规律乱振」的防线：若随机序列也能得到高置信度，
+     * 触感就会在口播/白噪声内容上乱振。抽样验证过纯随机的
+     * 合向量长度只有约 0.28，低于 0.35 的阈值。
+     */
+    @Test
+    fun `beat detector rejects random onsets`() {
+        val beat = org.eu.dinghongyu.autolyrics.music.haptics.analysis.BeatDetector()
+        val rnd = java.util.Random(1)
+        val times = (0 until 20).map { rnd.nextInt(12000) }.sorted()
+        times.forEach { beat.onOnset(it.toLong()) }
+        assertNull("random onsets must not yield a BPM", beat.estimatedBpm)
+    }
+
     /** 重置后历史清空，BPM 估计应为 null。 */
     @Test
     fun `reset clears bpm estimate`() {

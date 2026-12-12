@@ -29,6 +29,93 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.65 · build143
+
+### Fix: test vibration cancelled itself / 修复：测试振动自己把自己取消了
+
+**English**
+
+`testHaptic()` called `engine.play(...)` and then immediately `engine.release()`,
+and `release()` calls `cancel()` → `Vibrator.cancel()`. The vibration was cancelled
+the instant it started, which is exactly why the test button felt dead. The engine is
+now kept alive (cached for reuse) and never released right after playing. Verified by
+inspecting the call chain, not by guessing.
+
+### Fix: haptics felt random on speech-heavy content / 修复：口播内容触感无规律
+
+**English**
+
+Energy was non-zero (0.56/0.89) so capture worked, but BPM confidence sat at 0.17 and
+the vibration felt arrhythmic. Two causes:
+
+- **beat detection listened to the wrong band.** Spectral flux was computed over the
+  whole spectrum, so in a talking-head video the vocals and sibilants dominated and
+  the detected onsets were speech syllables, not drums. Added a dedicated
+  low-frequency flux (`bassFlux`, 20–150 Hz) and a second onset detector tuned for
+  it; beat detection now runs on bass only.
+- **the interval histogram could not represent real rhythm.** Real drum patterns are
+  *periodic*, not fixed-interval (200/400/200/600 ms is normal), so "most frequent
+  interval" never converged. Replaced with phase-coherence search over candidate
+  tempi: project every onset onto a candidate grid and take the resultant vector
+  length. Validated offline against synthetic signals — steady 120 BPM → 1.00,
+  120 BPM with fills → 0.53, ±20 ms jitter → 0.99, pure random → rejected.
+
+Unreliable rhythm no longer drives rhythmic haptics: without a confident BPM the
+onset gate rises sharply and only very light hints are allowed, so speech-heavy
+content stops buzzing randomly instead of pretending to have a beat.
+
+### Change: fallback now actually switches / 回退现在真的会切换
+
+**English**
+
+When capture is confirmed silent (a player that disallows capture — your Spotify case),
+the service now switches to lyric assist and says so, and switches back when audio
+returns. Previously the loop could start and never stop, producing doubled haptics.
+
+**Honest note about your recording experiment**: being able to record system audio
+with the screen recorder does not imply a third-party app can capture it. The recorder
+may use a different path (and on some ROMs microphone re-capture). `AudioPlaybackCapture`
+is gated per-app by `allowAudioPlaybackCapture`; when a player sets it to false the
+system returns **silence, not an error**. That is what the 0.00 energies on Spotify
+mean.
+
+**中文**
+
+`testHaptic()` 在 `play()` 之后**立刻** `release()`，而 `release()`
+会调 `cancel()` → `Vibrator.cancel()`，振动刚发出就被取消——这正是
+「点测试振动完全没反应」的直接原因。现在引擎改为缓存复用，
+播完不再立刻释放。这是顺着调用链查出来的，不是猜的。
+
+### 修复：口播内容触感无规律
+
+能量非 0（0.56/0.89）说明捕获正常，但 BPM 置信度只有 0.17、触感没节奏。
+两个原因：
+
+- **节拍检测听错了频段**：谱通量算的是全频段，口播视频里人声与齿音
+  占主导，检出的瞬态是说话音节不是鼓点。新增仅低频段（20~150Hz）的
+  `bassFlux` 与专用瞬态检测器，节拍只认低频。
+- **间隔直方图无法表达真实节奏**：真实鼓点是**周期性**而非固定间隔
+  （200/400/200/600ms 很常见），"最高频间隔"永远不会收敛。
+  改为候选拍速的相位一致性搜索（把每个 onset 投影到候选网格，
+  取合向量长度）。已用合成信号离线验证：稳定 120BPM → 1.00、
+  带加花 120BPM → 0.53、±20ms 抖动 → 0.99、纯随机 → 被拒绝。
+
+不可靠的节奏不再驱动节拍触感：没有可信 BPM 时瞬态门槛大幅提高、
+只允许极轻的提示，口播内容因此不再乱振。
+
+### 变更：回退现在真的会切换
+
+捕获被确认静音时（即你的 Spotify 场景——播放器禁止捕获），
+服务会切到歌词辅助并明确告知，声音恢复时切回。
+此前循环可能启动后永不停止，导致双重振动。
+
+**关于你录屏的疑问**：能用录屏录到系统声音，不代表第三方 App 能捕获。
+录屏器可能走别的通道（部分 ROM 甚至是麦克风回采）。`AudioPlaybackCapture`
+是**按应用**由 `allowAudioPlaybackCapture` 决定的，播放器设为 false 时
+系统返回的是**静音而不是报错**——这就是 Spotify 那些 0.00 的含义。
+
+---
+
 ## v1.19.64 · build142
 
 ### Fix: no vibration at all — four real defects / 修复：完全没有振动（四个真实缺陷）

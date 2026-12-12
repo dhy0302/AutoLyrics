@@ -70,6 +70,17 @@ class WaveformHapticEngine(context: Context) : HapticOutputEngine {
     var lastError: String? = null
         private set
 
+    /**
+     * v1.19.65：诊断用——最近一次实际下发的参数。
+     *
+     * 用户反馈「点测试振动完全没反应」，但代码路径看起来是对的。
+     * 把 duration/amplitude 记下来，配着错误信息就能判断是
+     * 「根本没调用到」「参数非法被系统丢弃」还是「调用了但硬件不响应」。
+     */
+    @Volatile
+    var lastPlayedSummary: String? = null
+        private set
+
     override val displayName: String = "Waveform"
 
     override fun play(event: MusicHapticEvent) {
@@ -89,6 +100,7 @@ class WaveformHapticEngine(context: Context) : HapticOutputEngine {
             }
             val effect = VibrationEffect.createOneShot(duration, amplitude)
             v.vibrate(effect)
+            lastPlayedSummary = "oneShot ${duration}ms amp=$amplitude (max=${capabilities.maxAmplitude})"
             lastError = null
         } catch (t: Throwable) {
             // 刻意捕获 Throwable：振动失败绝不能影响音频分析。

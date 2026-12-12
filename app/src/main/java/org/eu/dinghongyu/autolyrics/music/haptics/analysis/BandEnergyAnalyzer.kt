@@ -92,7 +92,24 @@ class BandEnergyAnalyzer(
         var lowMid = 0f
         var mid = 0f
         var high = 0f
+
+        /** 全频段谱通量（人声、镲片、所有东西都算）。 */
         var spectralFlux = 0f
+
+        /**
+         * v1.19.65：**仅低频段**的谱通量。
+         *
+         * ## 为什么必须单独算
+         *
+         * 用户实测：抖音有声音时触感在振，但"看不出规律"。原因就是
+         * 全频段谱通量被人声、齿音、镲片淹没——口播视频里人声的能量
+         * 远大于背景音乐的鼓点，于是瞬态检测检出的全是说话的音节，
+         * 根本构不成节拍。
+         *
+         * 底鼓（kick）的能量集中在 40~120Hz，它的 onset 才是节奏的
+         * 物理来源。只看这个频段的通量，就能把人声的干扰排除掉。
+         */
+        var bassFlux = 0f
     }
 
     private val result = BandResult()
@@ -112,15 +129,23 @@ class BandEnergyAnalyzer(
         // --- 谱通量：与上一帧逐 bin 的正向差之和 ---
         // 只累加「上升」的部分（正差），因为瞬态的本质是能量突然出现；
         // 衰减段不算瞬态。这是 Spectral Flux 的标准定义。
-        val flux = prevSpectrum?.let { prev ->
-            var acc = 0f
+        //
+        // v1.19.65：同时算一份**只在低频段内**的通量（bassFlux）。
+        // 全频段通量受人声/镲片主导，用它做节拍检测会被说话声带跑偏；
+        // 低频通量才对应底鼓，是节奏的物理来源。
+        var flux = 0f
+        var bassFlux = 0f
+        prevSpectrum?.let { prev ->
             val n = min(magnitude.size, prev.size)
+            val bassEnd = min(bassRange.last, n - 1)
             for (i in 0 until n) {
                 val d = magnitude[i] - prev[i]
-                if (d > 0f) acc += d
+                if (d > 0f) {
+                    flux += d
+                    if (i <= bassEnd) bassFlux += d
+                }
             }
-            acc
-        } ?: 0f
+        }
         if (prevSpectrum == null) prevSpectrum = FloatArray(magnitude.size)
         magnitude.copyInto(prevSpectrum!!, 0, 0, min(magnitude.size, prevSpectrum!!.size))
 
@@ -140,6 +165,12 @@ class BandEnergyAnalyzer(
         prevFluxPeak = fluxPeak
         result.spectralFlux = (flux / fluxPeak).coerceIn(0f, 1f)
 
+        // 低频通量独立归一化：它自己有自己的动态范围，
+        // 套用全频段的峰值会让它永远显示成很小的值。
+        val bassFluxPeak = max(prevBassFluxPeak * PEAK_DECAY, max(bassFlux, PEAK_FLOOR))
+        prevBassFluxPeak = bassFluxPeak
+        result.bassFlux = (bassFlux / bassFluxPeak).coerceIn(0f, 1f)
+
         prevBass = bassRaw; prevLowMid = lowMidRaw
         prevMid = midRaw; prevHigh = highRaw
 
@@ -147,6 +178,7 @@ class BandEnergyAnalyzer(
     }
 
     private var prevFluxPeak = 1f
+    private var prevBassFluxPeak = 1f
 
     /** 峰值跟踪：遇到更大值立刻抬高，否则缓慢衰减。 */
     private fun updatePeak(peak: Float, current: Float): Float {
@@ -168,6 +200,7 @@ class BandEnergyAnalyzer(
         prevBass = 0f; prevLowMid = 0f; prevMid = 0f; prevHigh = 0f
         peakBass = 1f; peakLowMid = 1f; peakMid = 1f; peakHigh = 1f
         prevFluxPeak = 1f
+        prevBassFluxPeak = 1f
         prevSpectrum = null
     }
 }

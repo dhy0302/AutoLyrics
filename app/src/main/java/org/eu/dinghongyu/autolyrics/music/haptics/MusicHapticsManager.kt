@@ -109,6 +109,23 @@ object MusicHapticsManager {
     fun hasRecentPermission(): Boolean = lastResultData != null
 
     /**
+     * v1.19.65：测试振动专用的**长期存活**引擎。
+     *
+     * 之前每次点测试都 new 一个 HapticFallbackPolicy，用完立刻 release。
+     * 两个问题：
+     *  1. release → cancel 会把刚发出的振动取消（已修）；
+     *  2. 频繁重建 Vibrator 句柄在某些 ROM 上会静默失效。
+     * 这里缓存一个实例，第一次创建后一直复用。
+     */
+    private var testEngine: org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy? = null
+
+    private fun engineFor(context: Context): org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy {
+        return testEngine ?: org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy(
+            context.applicationContext,
+        ).also { testEngine = it }
+    }
+
+    /**
      * 手动测试振动（只验证**输出**，不代表音乐分析可用）。
      *
      * v1.19.64：把结果写进状态，让界面能诊断「为什么没振」。
@@ -118,7 +135,7 @@ object MusicHapticsManager {
      * @return 诊断信息（成功时为引擎名，失败时是原因）
      */
     fun testHaptic(context: Context): String {
-        val engine = org.eu.dinghongyu.autolyrics.music.haptics.fallback.HapticFallbackPolicy(context)
+        val engine = engineFor(context)
         val s = SettingsStore.current()
         // 测试用固定高强度：目的是确认「振动器能不能响」，
         // 不该被用户当前的低强度设置掩盖成「没反应」。
@@ -147,7 +164,12 @@ object MusicHapticsManager {
             "$mode · $amp"
         }.getOrElse { "failed: " + (it.message ?: it.javaClass.simpleName) }
 
-        engine.release()
+        // ⚠️ v1.19.65 关键修复：这里**不能**立刻 release()。
+        // HapticFallbackPolicy.release() 会调用 cancel() → Vibrator.cancel()，
+        // 于是刚发出的振动被当场取消，用户完全感觉不到——
+        // 这正是「点测试振动没有任何反应」的直接原因。
+        // 振动是一次性 fire-and-forget，Vibrator 无需释放，
+        // 让它自然播完即可（引擎是临时对象，GC 会回收）。
         MusicHapticsStatus.update { it.copy(deviceCapability = result) }
         return result
     }

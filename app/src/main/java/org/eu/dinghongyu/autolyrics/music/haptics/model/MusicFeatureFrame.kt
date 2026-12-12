@@ -36,7 +36,8 @@ package org.eu.dinghongyu.autolyrics.music.haptics.model
  * @property lowMidEnergy 低中频段（约 150~500 Hz）能量，0~1
  * @property midEnergy 中频段（约 500~2000 Hz）能量，0~1
  * @property highEnergy 高频段（约 2000~10000 Hz）能量，0~1
- * @property spectralFlux 频谱通量（帧间变化量），0~1，用于瞬态检测
+ * @property spectralFlux 全频段频谱通量（帧间变化量），0~1
+ * @property bassFlux 仅低频段频谱通量，0~1；节拍检测应优先用它
  * @property onsetStrength 瞬态（onset）强度，0~1
  * @property beatConfidence 本次判定为节拍的置信度，0~1；低置信度时不应驱动规律振动
  * @property estimatedBpm 估计 BPM；null 表示**当前不足以估计**（不要编造数值）
@@ -50,6 +51,16 @@ data class MusicFeatureFrame(
     val midEnergy: Float,
     val highEnergy: Float,
     val spectralFlux: Float,
+    /**
+     * v1.19.65：仅低频段的谱通量。
+     *
+     * 与 [spectralFlux] 的区别：后者是全频段，会被人声/齿音/镲片主导。
+     * 用户实测「抖音有声音但触感没规律」就是因为用全频段通量做节拍检测，
+     * 口播视频里检出的全是说话音节，构不成节拍。
+     *
+     * 低频通量只反映 20~150Hz 的能量突增，那基本就是底鼓。
+     */
+    val bassFlux: Float,
     val onsetStrength: Float,
     val beatConfidence: Float,
     val estimatedBpm: Float?,
