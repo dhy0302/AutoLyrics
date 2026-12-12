@@ -29,6 +29,86 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.100 · build178
+
+### ✨ Appearance is now three categories instead of one long list / 外观页分成三个分类，不再是一张长列表
+
+**English**
+
+The appearance page had grown into everything that affects how the app looks — style, light
+and dark, OLED black, accent colour, dynamic colour, font, language, predictive back, the
+overlay switch, plus two entries into detailed pages. That is six or seven screens of
+scrolling, and changing the font meant scrolling past three groups of switches first.
+
+It is now a directory of three entries, each answering one question:
+
+| Entry | Answers |
+| --- | --- |
+| Theme & color | What does the interface look like? |
+| Text & language | How is text displayed? |
+| Display & interaction | How does it behave with the system? |
+
+**Why these three and not others.** The groupings follow what a person is trying to do, not
+how the settings happen to be stored. Style, appearance mode and accent colour are all
+"overall look" — changing one usually means touching another. Font and language are both
+"text level" — people change the font when they change the language. The overlay and the back
+gesture are both "talking to the system" and have nothing to do with visuals. Splitting by
+field type (say, all switches together) would send someone hunting through unrelated toggles
+just to change the accent colour.
+
+**Three new icons**, drawn for this release in the same style as the existing category icons
+(24dp grid, single-colour tint, outlined shape with a solid detail):
+
+- theme — half a sun beside half a palette
+- text & language — the letter A beside a character grid, on a baseline
+- display & interaction — a floating card with a touch point
+
+Arrows were deliberately avoided: an arrow would read as the fallback in "Lyric sources".
+
+**Nothing about the settings themselves changed.** Light/dark still reads the app-wide
+effective state rather than the stored manual value, toggling it still writes the target and
+clears "follow system" in one update, the OLED option still appears only when the actual
+theme is dark, and switching language still bumps the counter that refreshes the whole tree.
+All four have been regressions before.
+
+The back behaviour is unchanged: the three categories and the two detailed pages are siblings
+under Appearance, so leaving any of them returns to Appearance.
+
+**中文**
+
+外观页此前收纳了所有影响"看起来怎样"的设置 —— 风格、明暗、OLED 纯黑、强调色、动态取色、
+字体、语言、预测性返回、悬浮窗开关，再加两个详细设置入口。六七屏滚动，改个字体要先滚过
+三组开关。
+
+现在它是一个三入口的目录，每个入口回答一个问题：
+
+| 入口 | 回答 |
+| --- | --- |
+| 主题与配色 | 界面长什么样？ |
+| 文字与语言 | 文字怎么显示？ |
+| 显示与交互 | 与系统怎么交互？ |
+
+**为什么是这三组。** 分组依据是"人想做什么"，不是"设置存在哪个字段"。风格、明暗、
+强调色都是"整体观感"——改一个往往要顺手改另一个；字体与语言都是"文字层面"——
+人们常在换语言时一起换字体；悬浮窗与返回手势都是"跟系统打交道"，与视觉无关。
+按字段类型分（比如所有开关放一组）会让想改强调色的人翻一堆无关开关。
+
+**三个新图标**，为本次绘制，风格与现有分类图标一致（24dp 网格、单色 tint、
+外轮廓描边 + 实心细节）：
+
+- 主题与配色 —— 半个太阳 + 半个调色板
+- 文字与语言 —— 字母 A + 汉字方格，压在一条基线上
+- 显示与交互 —— 悬浮卡片 + 触点
+
+刻意避开箭头：箭头会被读成"歌词源"里的回退语义。
+
+**设置本身的逻辑一处未改。** 明暗仍读全局实际生效状态而不是持久化的手动值；
+切换仍是一次写入目标值并清除跟随；OLED 仍只在实际为深色时出现；
+切语言仍自增那个触发整树刷新的计数器。这四点此前都出过问题。
+
+返回行为不变：三个分类与两个详细页都是外观下的同级页，从任一处返回都回到外观。
+
+---
 ## v1.19.99 · build177
 
 ### Fixes: the body of the removed function was left behind / 被删函数的函数体留在原地
