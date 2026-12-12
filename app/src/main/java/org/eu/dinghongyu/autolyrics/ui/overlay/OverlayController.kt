@@ -194,8 +194,24 @@ object OverlayController {
     fun detach() {
         job?.cancel()
         job = null
-        window?.hide()
+        // ⭐ v1.19.72 第四轮（第六部分）：`window?.hide()` 也必须在主线程。
+        //
+        // 修复前它是**直接在调用线程执行**的（其他所有窗口操作都走了
+        // applyOnMain，只有这一处漏了）。若将来有人从后台线程调 detach，
+        // 会在非主线程操作 WindowManager —— 轻则布局错乱，重则
+        // "ViewRootImpl: Dirty thread" 崩溃。
+        //
+        // 当前 detach() 没有调用方（是预留 API），但正因为"现在没人调"，
+        // 将来第一次调用时出问题会很难排查 —— 现在就修掉。
+        //
+        // 用 `AppScope.main` 而不是 `applyOnMain`（后者是 suspend）：
+        // detach 是非 suspend 函数，不能在里面 await 主线程。
+        // 用 launch 投递：窗口的移除是"最终一致"的，不需要同步完成。
+        val toHide = window
         window = null
+        if (toHide != null) {
+            AppScope.main.launch { toHide.hide() }
+        }
         // 关键：detach 通常意味着 Activity 正在销毁（App 退到后台 / finish），
         // 此时必须把前台标记一并清掉。否则下次 attach 时会读到残留的 true，
         // 悬浮窗刚创建就被立刻收掉 —— 而且因为这个值没人再写回 false，

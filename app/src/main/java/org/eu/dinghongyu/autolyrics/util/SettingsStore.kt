@@ -113,15 +113,6 @@ data class Settings(
     val overlayWordByWord: Boolean = true,
 
     /**
-     * 各歌词源的登录态 Cookie（sourceId → Cookie 字符串）。
-     *
-     * v1.8.0 已移除全部登录功能（网易云扫码），这个字段**不再有任何写入方**，
-     * 仅为兼容老配置保留位置。读回旧配置时会主动丢弃其中残留的 Cookie
-     * （见 [SettingsStore.load]），避免 MUSIC_U 长期滞留在磁盘上。
-     */
-    val sourceCookies: Map<String, String> = emptyMap(),
-
-    /**
      * 手动锁定的歌词源（trackKey → sourceId）。
      * 设置后该曲目只从该源取词，忽略默认的自动回退顺序。
      * 在「歌词源」页搜索后用「用此源」写入，可随时清除。
@@ -723,9 +714,6 @@ object SettingsStore {
                 overlayLineMode = jo.optString("lineMode").takeIf { it == "current" || it == "current_next" }
                     ?: fallback.overlayLineMode,
                 overlayWordByWord = jo.optBoolean("overlayWordByWord", true),
-                // v1.8.0：不再读取老的 "cookies" 键。登录功能已整体删除，
-                // 残留的 MUSIC_U 没有消费方，且随下一次 save() 就会被抹掉。
-                sourceCookies = emptyMap(),
                 sourceOverride = jo.optJSONObject("override")?.toMap().orEmpty(),
                 sourceOverrideCandidate = jo.optJSONObject("overrideCand")?.toMap().orEmpty(),
                 artistAliases = jo.optJSONObject("artistAliases")?.toStringListMap().orEmpty(),

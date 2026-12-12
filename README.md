@@ -63,7 +63,7 @@ notes, or reading stale documentation:
 | # | What to do | What breaks if you skip it |
 | --- | --- | --- |
 | 1 | Add a `## v{version} · build{code}` section at the **top** of [`CHANGELOG.md`](CHANGELOG.md) | The Release page shows "no changes recorded in CHANGELOG.md for this release" |
-| 2 | Update this README (and `README_EN.md`) wherever behaviour changed | Docs contradict the app (removed features, changed rules, outdated sample version) |
+| 2 | Update this README (and `README_ZH.md`) wherever behaviour changed | Docs contradict the app (removed features, changed rules, outdated sample version) |
 | 3 | Update the current version row and artifact table in [`BUILD.md`](BUILD.md) | Build instructions stay months behind, and no longer point at the current artifacts |
 
 The heading must be exactly `## v{version} · build{code}`, for example
@@ -171,8 +171,18 @@ song.
 
 ```
 score = 0.55 × title similarity + 0.25 × artist similarity + 0.20 × duration agreement
-                            score < 0.55 → try the next source
 ```
+
+An **eight-round ladder** decides acceptance, from strict to lenient:
+`1.00 → 0.97 → 0.95 → 0.90 → 0.85 → 0.80 → 0.75 → 0.70`.
+Each round rescans every enabled source from the top and returns on the first
+hit, so the effective rule is *global best score first, earlier source on
+ties*. Candidates below `0.70` never enter the pool.
+
+When either side's duration is unknown, the duration term is **excluded** and
+the remaining weights are renormalised (0.55/0.80, 0.25/0.80) — an unknown
+runtime is not evidence against a match. A *known but mismatched* runtime is
+still penalised.
 
 - **Normalisation**: lowercase → fold traditional to simplified → strip
   parentheticals → strip feat. → strip version suffixes (remaster/live/MV/
@@ -193,8 +203,11 @@ score = 0.55 × title similarity + 0.25 × artist similarity + 0.20 × duration 
 | Type | Lifetime | Notes |
 | --- | --- | --- |
 | Memory cache | 64-slot LRU | Switching back and forth does not re-read files |
-| Disk hit | 30 days | Stores the raw text plus the translation; parsing happens on read |
-| Disk miss | 3 days | Negative cache, timestamps only, so the same song does not hammer the network |
+| Disk hit | 30 days (default) | Stores the raw text plus the translation; parsing happens on read |
+| Disk miss | 3 days (default) | Negative cache, timestamps only, so the same song does not hammer the network |
+
+Both lifetimes are user-configurable under **Settings → Advanced**; the values
+above are the defaults when the user has not changed them.
 
 **Only "we looked and there is nothing" writes a negative cache**: a result
 that failed because of a network or API error is not cached. Otherwise a
@@ -223,6 +236,34 @@ format version, so a format change invalidates them exactly once.
 | Mode | Details |
 | --- | --- |
 | Desktop floating window | The bottom toolbar switches directly between: font size / word-level / font colour (colour wheel) / transparent / lock. **Once locked only the lyrics remain.** Draggable, single or double line, vertical position can be remembered. Auto-hides when paused, temporarily hides while the in-app lyrics page is visible |
+
+### Music Haptics (experimental, off by default)
+
+Settings → Lab → **Music Haptics** turns the phone's vibration motor into a
+beat/transient feedback channel: the app analyses the audio the player is
+currently emitting and drives short vibrations in time with it.
+
+**Permission**: it needs the **Microphone** (`RECORD_AUDIO`) permission, because
+Android exposes playback audio to third-party apps only through
+`AudioPlaybackCaptureConfiguration`, which is gated on that permission. The
+system also shows its own confirmation dialog the first time capture starts.
+
+**Privacy — what actually happens to the audio**
+
+- Audio is captured **only while the feature is switched on and a media session
+  is actively playing**. Turning the feature off stops capture immediately.
+- The PCM is analysed **entirely on the device, in memory**: it is fed through
+  an FFT to derive band-energy and transient features, then discarded on the
+  same buffer. Nothing is written to storage, nothing is uploaded, nothing is
+  handed to any third party.
+- Only the derived **feature frames** (a few dozen floats per frame: band
+  energies, a transient flag) are kept in memory long enough to drive the
+  vibrator. They are not persisted after the session ends.
+- There is no audio file, no waveform dump, and no network call in this path.
+  The only network traffic the app ever makes is lyrics lookups.
+
+**If you do not want this**, simply leave it off — the permission is never
+requested and no capture object is created.
 
 ### Colour wheel
 
