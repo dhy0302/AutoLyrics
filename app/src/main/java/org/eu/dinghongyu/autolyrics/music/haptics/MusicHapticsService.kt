@@ -74,7 +74,10 @@ class MusicHapticsService : Service() {
     private var captureLoop: Job? = null
 
     private var projection: MediaProjection? = null
-    private var captureSession: AudioCaptureSession? = null
+    // v1.19.71：类型从 AudioCaptureSession? 放宽为 AudioCapture?，
+    // 以便测试可通过 CaptureFactory 注入 Fake。
+    // 现有用法（stop 及属性读取）全部走接口方法，行为不变。
+    private var captureSession: AudioCapture? = null
 
     private var analyzer: AudioFeatureAnalyzer? = null
 
