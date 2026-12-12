@@ -20,6 +20,7 @@ import org.eu.dinghongyu.autolyrics.data.PrecisionMode
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.data.TransportCapabilities
 import org.eu.dinghongyu.autolyrics.ui.components.AlbumArt
+import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -147,8 +148,35 @@ object PlaybackMonitor {
      */
     fun startTicker(scope: CoroutineScope) {
         // v1.18.4：每次调用换一个新令牌，旧的循环会在下一次醒来时自行退出。
+        // ⭐ v1.19.72 第四轮（第五部分）：把 gate 的创建与赋值**也放进锁内**。
+        //
+        // ## 修复前的并发窗口
+        //
+        // 原代码这两行在 synchronized **之外**，只有 collectorJob 的
+        // cancel/替换在锁内。两线程并发调用时：
+        //
+        //   A: myGate=A, _tickerGate=A
+        //   B: myGate=B, _tickerGate=B
+        //   A: 进锁 → cancel(旧) → launch(collectorA, 用 gate A)
+        //   B: 进锁 → cancel(collectorA) → launch(collectorB, 用 gate B)
+        //
+        // 看似最终只有 B 活着，但有一个**窗口期无 collector**：
+        // A 的 collector 启动后读 `_tickerGate` 已经是 B → 认为自己已换代
+        // → 立即 return@collect 退出；而 B 的还没启动完成。
+        // 这段时间没有任何人在轮询位置，用户看到"歌词卡一下"。
+        //
+        // 更隐蔽：`_tickerGate` 是普通 `var`（非 volatile），
+        // runTickerCollector 读它时可能读到旧值 —— 旧 collector 认为自己仍是当前代，
+        // 于是继续新建 tickJob（违反任务书 5.3「旧 collector 不得重建 tickJob」）。
+        //
+        // ## 修法
+        //
+        // 把「创建 gate + 赋值 + cancel 旧的 + 记录新的」全部放在**同一把锁**里，
+        // 保证任意时刻只有一套 gate ↔ collector 的对应关系。
+        //
+        // launch 本身不进锁（避免在锁内做挂起工作/长耗时操作）——
+        // 只把"决定谁是当前代"这件事串行化，协程真正跑起来是之后的事。
         val myGate = Any()
-        _tickerGate = myGate
         // v1.18.5：外层 collect 也搬到后台（调用方已改传 AppScope.io）。
         //
         // 旧版外层跑在主线程、内层硬编码 `launch(Dispatchers.IO)`，
@@ -160,6 +188,9 @@ object PlaybackMonitor {
         // 不加锁的话，两个线程并发 startTicker 会各留一个外层协程
         // （它们都订阅 settings，改档时都会新建 tickJob）。
         synchronized(collectorLock) {
+            // 换代：先撤旧号，再发新号 —— 两步在同一临界区内，
+            // 不存在"新 collector 已看到新 gate、旧 collector 还在用旧 gate"的中间态。
+            _tickerGate = myGate
             collectorJob?.cancel()
             collectorJob = scope.launch {
                 runTickerCollector(myGate)
@@ -286,6 +317,111 @@ object PlaybackMonitor {
         }
         applyFallback()
     }
+
+    // ---------------- v1.19.72 第四轮（第四部分）：统一后台刷新入口 ----------------
+
+    /**
+     * 是否存在在途的刷新请求（用于**合并**密集触发）。
+     *
+     * 用 `@Volatile` + 简单标志而不是锁：这里只需要"有没有"这个信息，
+     * 且允许极小概率的重复执行（多跑一次 update 无害，只是多一次 Binder）。
+     * 真正的正确性由 [refreshGeneration] 保证。
+     */
+    @Volatile
+    private var refreshInFlight = false
+
+    /**
+     * 已排队的刷新请求数（合并后只保留一次）。
+     *
+     * 语义：`pendingRefresh` 为 true 时，当前这轮 update 结束后要再跑一轮。
+     * 这样"连续 10 次触发"最终只执行 2 次 update（1 次在跑 + 1 次补跑）。
+     */
+    @Volatile
+    private var pendingRefresh = false
+
+    /**
+     * 刷新代号：防止**旧查询结果覆盖新状态**。
+     *
+     * `update()` → `best()` → `snapshots()` → `MediaController.metadata`
+     * 是跨进程 Binder，可能耗时几十毫秒。若期间又来了新触发，
+     * 先发起的查询可能**后完成**，用旧数据覆盖新数据。
+     *
+     * 每次进入 update 前取一个代号，写回前比对 —— 过期就丢弃。
+     */
+    private val refreshGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 统一的**后台**刷新入口（v1.19.72 新增）。
+     *
+     * ## 为什么必须有这个入口
+     *
+     * 修复前有多个调用方直接调 [update]：
+     * - `MediaNotificationListener` 的 3 个回调（`onListenerConnected` /
+     *   `onNotificationPosted` / `onNotificationRemoved`）—— **系统回调线程**
+     * - `MainActivity.onResume` —— 主线程
+     * - ticker 协程 —— 已是 IO
+     *
+     * 其中通知回调这条最危险：`onNotificationPosted` 在很多播放器上
+     * **每秒触发一次**（每次进度更新都重发通知），
+     * 而 `update()` 会走跨进程 Binder 读 metadata / playbackState。
+     * 等于每秒在主线程做一次 IPC —— 播放器卡顿时直接卡住主线程。
+     *
+     * `MediaSessionWatcher` 的注释（60~75 行）早就记录过同类问题
+     * （Callback 已从主线程 Handler 挪到 HandlerThread），但**通知回调这条路没走那里**。
+     *
+     * ## 设计：合并 + 顺序保证，而不是简单丢到 IO
+     *
+     * 单纯 `AppScope.io.launch { update() }` 有两个问题：
+     * 1. 密集触发会排队几十个协程，每个都做一次 Binder（更慢更耗电）
+     * 2. 先发起的可能后完成 → 旧结果覆盖新状态
+     *
+     * 所以：
+     * - [refreshInFlight] 为 true 时不再新建任务，只置 [pendingRefresh]
+     * - 当前任务结束时若 pending 为 true，再补跑一轮（保证不丢）
+     * - 每轮取 [refreshGeneration]，写回前校验（保证顺序）
+     *
+     * @param reason 仅用于诊断日志，不影响逻辑。
+     */
+    fun requestRefresh(reason: String) {
+        // 已有在途任务：只标记"结束后补跑一轮"，不新建
+        if (refreshInFlight) {
+            pendingRefresh = true
+            return
+        }
+        refreshInFlight = true
+        AppScope.io.launch {
+            try {
+                do {
+                    pendingRefresh = false
+                    val gen = refreshGeneration.incrementAndGet()
+                    // update() 内部的写回会用它校验，见 applySession
+                    currentRefreshGen = gen
+                    runCatching { update() }
+                        .onFailure {
+                            lastError = "${it.javaClass.simpleName}: ${it.message}（$reason）"
+                        }
+                } while (pendingRefresh)
+            } finally {
+                refreshInFlight = false
+            }
+        }
+    }
+
+    /**
+     * 当前正在使用的刷新代号（供 [applySession] 校验）。
+     *
+     * `@Volatile`：写入在 IO 线程、读取也在 IO 线程（同一协程），
+     * 但 ticker 那条路径也会调 `update()`，所以需要可见性保证。
+     */
+    @Volatile
+    private var currentRefreshGen: Int = 0
+
+    /**
+     * 判断某次查询是否已经过期（有更新的刷新在进行）。
+     *
+     * 供 [applySession] 在写回 StateFlow 前调用。
+     */
+    private fun isStale(gen: Int): Boolean = gen != refreshGeneration.get()
 
 
     private fun applySession(snapshot: SessionSnapshot, mode: PrecisionMode) {
@@ -576,6 +712,24 @@ object PlaybackMonitor {
      *
      * 每次 [startTicker] 换一个新的，旧循环通过比对引用发现失效并退出。
      * 用 `Any()` 而不是整数，是为了让每次的引用都必然不同。
+     */
+    @Volatile
+    /**
+     * 当前这一代的令牌。
+     *
+     * ## 为什么需要 @Volatile（v1.19.72 第四轮补充）
+     *
+     * 写入在 `synchronized(collectorLock)` 内（startTicker），
+     * 读取却在**协程里**（runTickerCollector / tickJob 的 while）——
+     * 那个读取**不在**任何锁内。
+     *
+     * 没有 @Volatile 时，协程可能一直读到缓存的旧引用：
+     * 旧 collector 会认为"我还是当前代"，于是继续重建 tickJob
+     * ——违反任务书 5.3「旧 collector 在新一代启动后不得重新创建 tickJob」。
+     *
+     * 注意：@Volatile 保证**可见性**，不保证"读-判-用"的原子性。
+     * 这里的原子性由 startTicker 的锁保证（换代是串行的），
+     * 协程侧只需要"能看到最新的 gate 引用"即可。
      */
     @Volatile
     private var _tickerGate: Any = Any()

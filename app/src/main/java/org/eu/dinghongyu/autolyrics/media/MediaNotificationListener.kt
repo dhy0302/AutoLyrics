@@ -61,7 +61,12 @@ class MediaNotificationListener : NotificationListenerService() {
         PlaybackMonitor.listenerConnected = true
         // ensureStarted 幂等：若App 侧已建立链路则只做一次 refresh，不会重复注册监听
         MediaSessionWatcher.ensureStarted(this)
-        PlaybackMonitor.update()
+        // ⭐ v1.19.72 第四轮（第四部分）：**不在这里直接 update()**。
+        //
+        // 本回调运行在系统给的线程上（NotificationListenerService 默认主线程），
+        // 而 update() 会走 MediaController.metadata / playbackState 两次跨进程 Binder。
+        // 改走统一的后台入口：合并密集触发 + 保证旧结果不覆盖新状态。
+        PlaybackMonitor.requestRefresh("listener-connected")
         OverlayController.attach(this)
         NotifyLyrics.attach(this)
     }
@@ -106,14 +111,19 @@ class MediaNotificationListener : NotificationListenerService() {
                 origin = TrackInfo.ORIGIN_NOTIFICATION,
             )
         )
-        PlaybackMonitor.update()
+        // ⭐ v1.19.72（第四部分）：改走后台入口。
+        //
+        // 这条回调**最密集**：很多播放器每次进度更新都重发通知（约每秒一次）。
+        // 原来在这里直接 update() = 每秒一次主线程跨进程 Binder。
+        // requestRefresh 会把这些密集触发合并成"在跑的一轮 + 最多一轮补跑"。
+        PlaybackMonitor.requestRefresh("notification-posted")
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName in MEDIA_PACKAGES) {
             PlaybackMonitor.setFallback(null)
-            PlaybackMonitor.update()
+            PlaybackMonitor.requestRefresh("notification-removed")
         }
     }
 
