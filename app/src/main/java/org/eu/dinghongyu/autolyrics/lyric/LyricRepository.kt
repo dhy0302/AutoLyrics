@@ -358,7 +358,14 @@ object LyricRepository {
             val r = fetchFromNetwork(track, order)
             // 网络失败**不进内存缓存**：否则这次「查不成」会在内存里钉死，
             // 下次切回这首歌时 memoryGet 直接命中，再也不会重试。
-            if (!r.networkFailed) memoryPut(key, r)
+            // ⭐ v1.19.72 第三轮（第 2 项配套）：**纯文本不写内存缓存**。
+            //
+            // 与 writeCache 同一理由：内存命中同样会让"下次切回这首歌"
+            // 直接拿到纯文本、不再尝试找时间轴歌词。
+            // 写入时机见下方 writeCache 的注释。
+            val rLyric = r.lyric
+            val isPlain = rLyric != null && isPlainTextFallback(rLyric)
+            if (!r.networkFailed && !isPlain) memoryPut(key, r)
             r
         }
         // 磁盘写必须在锁外：writeCache 是文件 IO，
@@ -430,9 +437,37 @@ object LyricRepository {
             RawFormat.KRC -> KrcParser.parse(raw.main, raw.translation, source.id)
             RawFormat.LRC -> LyricParser.parse(raw.main, raw.translation, source.id)
         }
+        // ⭐ v1.19.72 第三轮（第 3 项）：**纯文本在这里必须能作为降级返回**。
+        //
+        // ## 修复前后的差异
+        //
+        // 上一版把 `isPlaceholder` 改成"有纯文本 ⇒ 返回 true"（为了让它不阻断
+        // 自动搜索的后续源）。副作用是：**强制来源路径也复用了同一个判据**，
+        // 于是用户 pin 了某个源、该源只给纯文本时，这里判 true → 直接返回空
+        // → 用户什么都看不到。
+        //
+        // 自动路径与强制路径的真实需求不同：
+        //   · 自动：纯文本不该拦住"去别的源找更好的"
+        //   · 强制：用户明确指定了这个源，它给什么就该给用户什么（哪怕不能滚）
+        //
+        // 现在判据拆开了：`isPlaceholder` 只判"真占位"（空 / 暂无歌词 / 纯音乐），
+        // 纯文本**不是**占位，所以这里自然放行。不需要额外的分支。
         if (isPlaceholder(lyric)) {
             attempts += failed(source, tr("《${cand.title}》仅占位歌词", "${cand.title} only has placeholder lyrics", "《${cand.title}》僅有佔位歌詞"))
             return LyricResult(null, null, attempts)
+        }
+        if (isPlainTextFallback(lyric)) {
+            // 记录下来，便于诊断页显示"该源只提供了纯文本"
+            attempts += SourceAttempt(
+                sourceId = source.id,
+                displayName = source.displayName,
+                ok = true,
+                note = tr(
+                    "强制来源仅纯文本(无时间轴)，作为降级返回",
+                    "Forced source returned plain text only (no timeline), used as fallback",
+                    "強制來源僅純文字(無時間軸)，作為降級返回",
+                ),
+            )
         }
         attempts += SourceAttempt(
             sourceId = source.id,
@@ -719,11 +754,50 @@ object LyricRepository {
         // 取词阶段的网络异常同样影响负缓存判定（见 [LyricResultSelector.select] 内注释），
         // 所以用回调把结果带回，而不是让阶段二自己处理缓存 —— 它不碰缓存。
         var networkFailedByFetch = false
+        // ⭐ v1.19.72 第三轮修复：纯文本降级的暂存位提到**八轮之外**。
+        //
+        // ## 修复前的缺陷（跨轮短路）
+        //
+        // 原来纯文本 fallback 是 `select()` 的**局部变量**，每次调用都重置：
+        //
+        //     for ((index, threshold) in SCORE_LADDER.withIndex()) {
+        //         val hit = select(pools, threshold, ...)   // 内部 return fallback
+        //         if (hit != null) return hit               // ← 第 1 轮就返回纯文本
+        //     }
+        //
+        // 第 1 轮（阈值 1.00）若只有纯文本，select 把它当降级返回，
+        // 调用方看到非 null 立刻 return —— **0.97/0.95/0.90… 七轮全部跳过**。
+        // 时间轴歌词哪怕只差 0.10 分（0.90 档）也永远没机会被尝试。
+        //
+        // 用户表现：明明其他源有可滚动的时间轴歌词，却只拿到不滚动的纯文本。
+        //
+        // ## 修复后
+        //
+        // `selectWithFallback` 把 hit 与 fallback 分开返回：
+        //   · hit 非空 → 真要的歌词，立即返回
+        //   · hit 为空、fallback 非空 → **只暂存，继续下一轮**
+        //   · 八轮全部走完仍无 hit → 才返回暂存的 fallback
+        //
+        // ⚠️ 这个循环结构与 `ScoreLadderFallbackTest.runEightRounds` 必须保持同构，
+        // 改了这里请同步改测试（或反过来）。
+        var plainTextFallback: LyricResult? = null
         for ((index, threshold) in SCORE_LADDER.withIndex()) {
-            val hit = resultSelector.select(pools, threshold, index + 1, attempts) { networkFailedByFetch = true }
-            if (hit != null) return hit
+            val outcome = resultSelector.selectWithFallback(
+                pools = pools,
+                threshold = threshold,
+                roundNo = index + 1,
+                attempts = attempts,
+                onFetchFailed = { networkFailedByFetch = true },
+            )
+            if (outcome.hit != null) return outcome.hit
+            if (plainTextFallback == null && outcome.fallback != null) {
+                plainTextFallback = outcome.fallback
+            }
         }
         if (networkFailedByFetch) networkFailed = true
+
+        // 八轮都没有时间轴歌词：有纯文本就降级返回，否则真没有。
+        if (plainTextFallback != null) return plainTextFallback
 
         return LyricResult(null, null, attempts, networkFailed)
     }
@@ -746,44 +820,21 @@ object LyricRepository {
         SourceAttempt(source.id, source.displayName, false, reason)
 
     /**
-     * 判断解析出的歌词是否只是占位（无实际内容）。
-     * 典型情况：网易云 VIP/无版权曲返回 "[00:00.00]暂无歌词"、QQ 返回 "纯音乐，请欣赏"。
-     * 这些不算命中，应继续尝试下一个候选或下一个源。
+     * **真占位**：完全没有可用内容。
+     *
+     * v1.19.72 第三轮整改：从原来"什么都判"的单一大函数拆成三个明确判据之一。
+     *
+     * | 判据 | 含义 | 调用方处置 |
+     * | --- | --- | --- |
+     * | [isPlaceholder] | 无任何可用内容（空 / "暂无歌词" / "纯音乐"） | 丢弃 |
+     * | [isPlainTextFallback] | 有内容但无时间轴 | 暂存为降级 |
+     * | [isValidTimelineLyric] | 有时间轴且行数达标 | 命中，可写正缓存 |
+     *
+     * **纯文本不属于占位**——它有内容，只是不能滚动。所以这里对纯文本返回 false。
      */
     private fun isPlaceholder(lyric: Lyric): Boolean {
-        // ⭐ v1.19.72（P0-1 修复）：**纯文本一律不算"正常命中"**。
-        //
-        // ## 修复前的错误行为
-        //
-        // 原第一行是 `if (!lyric.plainText.isNullOrBlank()) return false`
-        // —— 意思是「有纯文本 ⇒ 不是占位 ⇒ 算命中」。
-        //
-        // 后果：某个源返回一份**没有任何时间戳**的纯文本（用户上传的
-        // 无时间轴歌词、或源的降级返回），会被当成有效命中：
-        //   1. 立刻 return 这个结果，不再尝试后面的源
-        //   2. 写进**普通的正缓存**（30 天）
-        // 用户看到的是「歌词不滚动、永远停在同一屏」，而且重取也命中缓存。
-        //
-        // 而本文件的类注释写的是「只有『有时间轴且 ≥2 行』才算命中」——
-        // **实现与文档不一致**，这行就是偏差所在。
-        //
-        // ## 修复后的语义
-        //
-        // 纯文本仍**有价值**（总比什么都没有好），所以不丢弃，
-        // 但它不再阻断后续源的尝试。判定分两步：
-        //   · [isPlaceholder] = true  → 完全没有可用内容（含纯文本也没有）
-        //   · 纯文本但非空            → 不是 placeholder，但由调用方
-        //                               [LyricResultSelector] 标记为
-        //                               「降级结果」并**继续尝试**其他源
-        if (lyric.plainText.isNullOrBlank().not()) {
-            // 有纯文本：不是"空占位"，但不满足"有效时间轴命中"。
-            // 这里返回 true 会让它被当作占位而**继续找下一个候选**——
-            // 那正是我们想要的：纯文本不该阻止更好的结果。
-            //
-            // 但"继续找"不等于"丢弃"：selector 会把第一个纯文本结果
-            // 暂存为 fallback，全部候选都失败时再返回它。
-            return true
-        }
+        // 有纯文本 ⇒ 有内容 ⇒ 不是占位（但不等于"命中"，见 isPlainTextFallback）
+        if (!lyric.plainText.isNullOrBlank()) return false
         if (lyric.lines.isEmpty()) return true
         if (lyric.lines.size < MIN_VALID_LINES) {
             val txt = lyric.lines.firstOrNull()?.text.orEmpty()
@@ -795,14 +846,24 @@ object LyricRepository {
     }
 
     /**
-     * 是否是「有时间轴的有效歌词」。
+     * **纯文本降级**：有文本内容但没有时间轴。
      *
-     * v1.19.72（P0-1）：新增的显式判据，取代原来"非占位即命中"的模糊语义。
-     *
-     * 有效 = 有行 + 行数达标 + **不是**纯文本降级。
-     * 这是要写进正缓存的唯一形态。
+     * 用于区分"能看但不能滚"与"真占位"。
+     * 这类结果：
+     *  - **可以**作为最后的降级返回给用户（总比空白好）
+     *  - **不可以**进入普通的 30 天时间轴正缓存（见 [writeCache]）
      */
-    private fun isTimelineHit(lyric: Lyric): Boolean =
+    private fun isPlainTextFallback(lyric: Lyric): Boolean =
+        !lyric.plainText.isNullOrBlank() && lyric.lines.isEmpty()
+
+    /**
+     * **有效时间轴歌词**：可以正常显示并滚动。
+     *
+     * 这是唯一允许写进普通正缓存的形态（v1.19.72 第 2 项：真正接入 [writeCache]）。
+     *
+     * 条件：无 plainText、有行、行数达标、非占位。
+     */
+    private fun isValidTimelineLyric(lyric: Lyric): Boolean =
         lyric.plainText.isNullOrBlank() &&
             lyric.lines.isNotEmpty() &&
             !isPlaceholder(lyric)
@@ -823,7 +884,75 @@ object LyricRepository {
         // 熄屏切歌时的一次网络抖动就会把这首歌锁死 3 天，
         // 表现为亮屏后一直「没找到歌词」而手动重取却能拿到。
         if (result.networkFailed) return
+
+        // ⭐ v1.19.72 第三轮（第 2 项）：**纯文本降级不进普通正缓存**。
+        //
+        // ## 修复前的问题
+        //
+        // 上一版加了 `isValidTimelineLyric`，但**从未被调用**——是个死函数。
+        // 于是纯文本降级结果照样走 `diskCache.write(key, result)`，
+        // 写进普通的 30 天时间轴正缓存。后果：
+        //
+        //   · 下次同一首歌直接命中这条纯文本缓存 → 不再联网找时间轴歌词
+        //   · 用户看到"歌词又不滚动了"，且重取无效（缓存命中）
+        //   · 要等 30 天或手动清缓存
+        //
+        // ## 现在的策略
+        //
+        // 按结果形态分三类处置：
+        //
+        // | 形态 | 普通正缓存（30天） | 说明 |
+        // | --- | --- | --- |
+        // | 时间轴歌词 | ✅ 写 | 这是要的形态 |
+        // | 纯文本降级 | ❌ 不写 | 见下方独立策略 |
+        // | 空结果 | ✅ 写（负缓存 3 天） | 避免反复打网络 |
+        //
+        // ## 纯文本的独立缓存策略
+        //
+        // **不缓存**。理由：
+        //
+        // 1. 纯文本是"次优结果"，它的价值恰恰在于"别的源也可能有更好的"。
+        //    一旦缓存，就永久性地剥夺了后续找时间轴歌词的机会。
+        // 2. 它的获取成本不高（一次 fetch），而错误缓存的代价是 30 天错误。
+        // 3. 没有独立的 TTL 语义需要维护 —— 少一个可能出错的地方。
+        //
+        // 代价：同一首歌如果只有纯文本，每次播放都要重新联网取一次。
+        // 这个代价是可接受的：真出现这种情况说明该歌的歌词生态本身很差，
+        // 而"反复尝试可能拿到更好的"正是我们想要的行为。
+        if (!shouldCacheToTimelineSlot(result)) {
+            // 纯文本：不写盘，也不写内存（避免同 session 内命中而不再尝试）
+            return
+        }
+
         diskCache.write(key, result)
+    }
+
+    /**
+     * 缓存准入判定：这条结果能否进入**普通时间轴正缓存**。
+     *
+     * ## 为什么抽成独立函数
+     *
+     * 这是"纯文本不污染正缓存"这条规则的**唯一落点**。
+     * 内联在 [writeCache] 里无法单测（`writeCache` 需要 `Context` + 磁盘）。
+     * 抽成纯函数后，`CacheAdmissionTest` 可以精确断言各种形态的准入结果。
+     *
+     * ## 规则
+     *
+     * | 结果形态 | 准入 | 理由 |
+     * | --- | --- | --- |
+     * | 网络失败 | ❌ | 一次熄屏抖动会锁死 3 天 |
+     * | 有时间轴歌词 | ✅ | 正常命中 |
+     * | 纯文本降级 | ❌ | 会让"去别的源找更好的"永久失效 |
+     * | 空结果 | ✅ | 负缓存，避免反复打网络 |
+     *
+     * 注意最后一行的反直觉之处：**空结果要缓存，纯文本不要**。
+     * 因为空结果代表"确实没有"，而纯文本代表"有但不够好"——
+     * 后者的正确处置是"继续找"，而不是"记住它"。
+     */
+    internal fun shouldCacheToTimelineSlot(result: LyricResult): Boolean {
+        if (result.networkFailed) return false
+        val lyric = result.lyric ?: return true   // 空结果 → 负缓存
+        return !isPlainTextFallback(lyric)
     }
 
     private fun pruneDiskCache() = diskCache.prune()

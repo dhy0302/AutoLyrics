@@ -71,6 +71,57 @@ internal class LyricResultSelector(
      * @param onFetchFailed 取词阶段遇到网络类失败时回调（用于标记 networkFailed）
      * @return 命中则返回 [LyricResult]；本轮无命中返回 null
      */
+    /**
+     * 单轮选择的结果（v1.19.72 第三轮整改新增）。
+     *
+     * ## 为什么要把 hit 与 fallback 分开
+     *
+     * 原 `select()` 把两者混在一个返回值里：找不到时间轴歌词就返回纯文本降级。
+     * 调用方（`fetchFromNetwork` 的八轮循环）看到"非 null"就认为命中、
+     * 立刻 return —— 于是**第 1 轮拿到纯文本就短路了后面七轮**。
+     *
+     * 现在显式分开：
+     *  - [hit]      本轮找到的**时间轴**歌词（真正的命中，调用方应立即返回）
+     *  - [fallback] 本轮遇到的纯文本降级（调用方应**暂存**，等八轮走完再决定）
+     *
+     * 两个字段都可能是 null（本轮什么都没找到）。
+     */
+    internal data class SelectOutcome(
+        val hit: LyricResult?,
+        val fallback: LyricResult?,
+    )
+
+    /**
+     * 单轮选择（v1.19.72 新增，取代原 [select] 的三态混淆语义）。
+     *
+     * 与旧 [select] 的唯一行为差异：**纯文本降级不再作为返回值**，
+     * 而是放进 [SelectOutcome.fallback]，由调用方跨轮暂存。
+     */
+    suspend fun selectWithFallback(
+        pools: List<SourcePool>,
+        threshold: Double,
+        roundNo: Int,
+        attempts: MutableList<SourceAttempt>,
+        onFetchFailed: () -> Unit,
+    ): SelectOutcome {
+        var roundFallback: LyricResult? = null
+        val hit = selectInternal(
+            pools = pools,
+            threshold = threshold,
+            roundNo = roundNo,
+            attempts = attempts,
+            onFetchFailed = onFetchFailed,
+            onPlainText = { if (roundFallback == null) roundFallback = it },
+        )
+        return SelectOutcome(hit = hit, fallback = roundFallback)
+    }
+
+    /**
+     * 旧入口（保留兼容）。
+     *
+     * ⚠️ **不要再在新的八轮循环里用它**：它把纯文本降级当成返回值，
+     * 会让调用方误认为命中而短路后续轮次。新代码请用 [selectWithFallback]。
+     */
     suspend fun select(
         pools: List<SourcePool>,
         threshold: Double,
@@ -78,16 +129,28 @@ internal class LyricResultSelector(
         attempts: MutableList<SourceAttempt>,
         onFetchFailed: () -> Unit,
     ): LyricResult? {
-        // ⭐ v1.19.72（P0-1）：纯文本降级的暂存位。
-        //
-        // 修复前的行为：某源返回无时间轴的纯文本 → isPlaceholder 判 false
-        // → 立刻 return，不再试后面的源，且写进普通正缓存（30 天）。
-        // 用户看到「歌词不滚动、重取也无效」。
-        //
-        // 修复后：纯文本不再算命中，但**不丢弃**——第一个纯文本结果存这里，
-        // 等所有池、所有阈值都试完仍无有效时间轴歌词时，才作为降级返回。
-        // 这样既不会错过更好的结果，也不会让用户什么都看不到。
         var plainTextFallback: LyricResult? = null
+        val hit = selectInternal(
+            pools, threshold, roundNo, attempts, onFetchFailed,
+            onPlainText = { if (plainTextFallback == null) plainTextFallback = it },
+        )
+        return hit ?: plainTextFallback
+    }
+
+    /**
+     * 真正的单轮扫描实现（private）。
+     *
+     * @param onPlainText 遇到纯文本歌词时回调，由调用方决定怎么暂存。
+     *   **不返回**——这正是修掉"八轮短路"的关键：纯文本不进返回值。
+     */
+    private suspend fun selectInternal(
+        pools: List<SourcePool>,
+        threshold: Double,
+        roundNo: Int,
+        attempts: MutableList<SourceAttempt>,
+        onFetchFailed: () -> Unit,
+        onPlainText: (LyricResult) -> Unit,
+    ): LyricResult? {
 
         for (pool in pools) {
             val source = pool.source
@@ -156,11 +219,10 @@ internal class LyricResultSelector(
                 // 2. 真占位（暂无歌词 / 纯音乐 / 空） → 跳过
                 // 3. 有时间轴的正常歌词 → 返回（走下面的成功分支）
                 if (lyric.plainText.isNullOrBlank().not()) {
-                    // 纯文本降级：只在还没暂存过时记录第一个（后面的源也可能有纯文本，
-                    // 保留第一个即可——源顺序代表了用户设定的优先级）
-                    if (plainTextFallback == null) {
-                        plainTextFallback = LyricResult(lyric, source.id, attempts)
-                    }
+                    // ⭐ v1.19.72 第三轮：纯文本**只回调、不返回**。
+                    // 调用方（八轮循环）负责跨轮暂存，保证所有时间轴候选
+                    // 都有机会被尝试后才降级。
+                    onPlainText(LyricResult(lyric, source.id, attempts))
                     attempts += failed(
                         source,
                         tr(
@@ -203,9 +265,9 @@ internal class LyricResultSelector(
                 return LyricResult(lyric, source.id, attempts)
             }
         }
-        // 所有池、所有候选都试完，没有有效时间轴歌词。
-        // 若有纯文本降级，返回它（总比什么都没有好）；否则真没有。
-        return plainTextFallback
+        // 本轮的池与候选都试完，没有时间轴命中。
+        // 纯文本已通过 onPlainText 交给调用方暂存，这里返回 null 表示"本轮无命中"。
+        return null
     }
 
     /**
