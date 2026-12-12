@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import org.eu.dinghongyu.autolyrics.R
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.music.haptics.analysis.AudioFeatureAnalyzer
+import org.eu.dinghongyu.autolyrics.music.haptics.capture.AudioCapture
 import org.eu.dinghongyu.autolyrics.music.haptics.capture.AudioCaptureSession
 import org.eu.dinghongyu.autolyrics.music.haptics.capture.CaptureFailure
 import org.eu.dinghongyu.autolyrics.music.haptics.engine.HapticRateLimiter
