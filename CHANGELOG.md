@@ -29,6 +29,101 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.75 · build153
+
+### Fixes: real disk LRU, runtime capacity upkeep, honest cache figures / 真正的磁盘 LRU、运行期容量维护、诚实的缓存数字
+
+**English**
+
+No new features. The disk cache claimed to evict "least recently used" but evicted
+"least recently written", the two capacity sliders only took effect after a process
+restart, and the "currently used" figure on the settings page measured a different set
+of files than the sliders controlled.
+
+**Eviction is now actually access-based.** Reads never updated a file's timestamp, so
+`prune()` sorted by *write* time: a song played every day could be evicted while a cache
+entry written once and never used again stayed. Reads now mark the file's access time,
+and eviction sorts by it. The trap here is that the old code also used that same
+timestamp to decide expiry — so naively touching it on read would have made every cache
+entry immortal. Creation time (`ts` inside the JSON) now governs expiry only, and file
+mtime governs eviction only; the two are fully separated.
+
+**Capacity is enforced while the app runs.** `prune()` used to run once, at startup. Change
+500 files to 50 and nothing happened until the next process start — and a foreground
+service can keep the process alive for days. Writes are now counted and trigger a
+background prune every eighth write, with a guard so two prunes never scan the same
+directory at once. Eight is a deliberate trade-off: at a 500-file cap it bounds the
+overshoot to eight files while cutting the scan rate to one eighth.
+
+**The settings page no longer lies about usage.** `CacheCleaner.sizeBytes()` summed the
+whole `cacheDir`, which Coil's cover images dominate, while eviction only managed
+`cacheDir/lyrics`. A 100 MB cover cache with a few hundred KB of lyrics would display
+"100 MB used" and never trip a 20 MB lyric limit. The lyric cache now reports its own
+counts through the same filter eviction uses.
+
+**"Clear all caches" now clears the lyric memory cache too.** It previously cleared Coil
+and the cache directory but left the 64-entry in-memory LRU intact, so after clearing,
+other songs still resolved from stale memory. Clearing also bumps a cache epoch, so a
+lyric request that was already in flight when the user hit clear cannot write its result
+back and quietly undo the clear.
+
+**Pinned-source results no longer leak into automatic search.** A pinned result was
+written under the same key automatic matching reads, so unpinning a source and getting a
+poor result meant automatic search hit that result forever and never tried the eight-round
+match. Pinned results now live under `forced:<sourceId>:<key>`, which also means pinning a
+different source no longer reuses the previous source's result.
+
+**Time anomalies are handled explicitly.** A missing or non-positive creation timestamp
+counts as invalid; a negative age (system clock moved backwards) also counts as invalid.
+Both degrade to "no cache" — one extra network call — rather than silently treating a
+corrupt entry as permanently valid.
+
+**Stale temp files are reclaimed.** Temp files are excluded from capacity accounting by
+design, which also meant they could never be evicted and would accumulate forever after a
+process kill. Startup now removes temp files older than a minute; at that point the
+current process has not yet written any cache, so no live write can be hit.
+
+**中文**
+
+本版**不含新功能**。磁盘缓存声称淘汰"最久未使用"，实际淘汰的是"最久未写入"；
+两个容量滑块要等进程重启才生效；设置页的"当前占用"统计的是另一批文件。
+
+**淘汰现在真的按访问时间。** 读取从不更新文件时间戳，于是 `prune()` 排的是**写入**
+时间：每天播的歌可能被删，而只写了一次再没用过的却留着。现在读取会更新访问时间，
+淘汰按它排序。这里的陷阱是——旧代码用的**同一个时间戳**来判定过期，
+所以"读取时顺手 touch 一下"会让所有缓存**永不过期**。现在创建时间（JSON 里的 `ts`）
+只负责过期，文件 mtime 只负责淘汰，两者彻底分开。
+
+**运行期间就会执行容量限制。** `prune()` 原来只在启动时跑一次。把 500 个文件改成 50 个，
+在下次启动前什么都不发生 —— 而前台服务能让进程活好几天。现在写入会计数，
+每 8 次触发一次后台 prune，并有防重入保护，两个 prune 不会同时扫同一目录。
+取 8 是有意的折中：500 上限下最多超额 8 个文件，扫描频率降到 1/8。
+
+**设置页不再虚报占用。** `CacheCleaner.sizeBytes()` 统计整个 `cacheDir`
+（大头是 Coil 封面），而淘汰只管 `cacheDir/lyrics`。封面占 100MB、歌词只有几百 KB 时，
+界面显示"已用 100MB"，却永远不会触发 20MB 的歌词上限。现在歌词缓存用与淘汰
+完全相同的过滤口径报告自己的数字。
+
+**「清理全部缓存」现在也会清歌词内存缓存。** 之前清了 Coil 和缓存目录，
+却把 64 条内存 LRU 留在原地，所以清理完切到别的歌仍命中旧的缓存。
+清理还会递增一个缓存代号，于是"清理时已经在飞的取词请求"无法把结果写回去、
+悄悄撤销这次清理。
+
+**pin 的结果不再泄漏进自动搜索。** pin 的结果写在自动搜索读的同一个 key 上，
+于是取消 pin 拿到较差结果后，自动搜索会永远命中它、再也不跑八轮匹配。
+现在 pin 的结果放在 `forced:<sourceId>:<key>` 下，这也意味着换 pin 到另一个源
+不会复用前一个源的结果。
+
+**时间异常有明确处理。** 创建时间戳缺失或非正数 → 视为无效；
+年龄为负（系统时间被往回调）→ 也视为无效。两者都降级成"无缓存"（多联网一次），
+而不是悄悄把损坏条目当成永久有效。
+
+**残留临时文件可回收。** 临时文件按设计不参与容量统计，这也意味着它们永远不会
+因超限被删，进程被杀后会一直累积。启动时现在会删除超过一分钟的临时文件；
+此刻本进程还没写过任何缓存，不会误伤活跃写入。
+
+---
+
 ## v1.19.74 · build152
 
 ### Fixes: the four cache sliders now actually govern the cache / 四个缓存滑块真正约束整个缓存

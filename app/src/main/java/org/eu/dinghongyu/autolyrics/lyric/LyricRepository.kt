@@ -185,6 +185,33 @@ object LyricRepository {
      */
     private val memory = MemoryLyricCache(MEMORY_CACHE_SIZE)
 
+    /**
+     * 缓存代号：每次「清理全部缓存」递增（v1.19.74 第五轮，任务书 7.3 / C12）。
+     *
+     * ## 要解决的竞态
+     *
+     * ```
+     * 1. 歌词请求 A 正在联网
+     * 2. 用户点「清理全部缓存」→ 内存 + 磁盘被清空
+     * 3. A 返回 → writeCache() 把清理**之前**发起的结果写回去
+     * 4. 用户切回那首歌 → 命中缓存 → 清理形同没做
+     * ```
+     *
+     * ## 做法
+     *
+     * - 清理时 `incrementAndGet()`
+     * - 取词开始时把当前代号记在本次请求里（[load] 内）
+     * - 写入前比对：代号变过 → 丢弃这次写
+     *
+     * 为什么不在清理时"取消所有在途请求"：那会连带影响正常显示
+     * （任务书 7.3：「不得取消不相关的播放状态或影响正常歌词显示」）。
+     * 让它们跑完但**不写缓存**，既干净又不影响当前这首歌的展示。
+     *
+     * 用 AtomicInteger 而不是 Long：递增频率极低（用户手动点清理），
+     * Int 回绕在现实中不可达。
+     */
+    private val cacheEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** 读内存缓存。过期条目会被移除并返回 null。 */
     private fun memoryGet(key: String): LyricResult? =
         memory.get(key, requestSettings.snapshot().settings)
@@ -215,7 +242,17 @@ object LyricRepository {
      * 磁盘缓存是「重新联网的成本」，内存缓存只是「省一次读文件」，
      * 内存吃紧时该舍弃的显然是后者。
      */
+    /**
+     * 清空歌词内存缓存，并**使清理前发起的在途请求失效**（v1.19.74）。
+     *
+     * ⭐ 递增 [cacheEpoch] 是关键：`CacheCleaner.clear()` 会调这里，
+     * 而清理期间可能有请求正在联网。它们返回时若照常写缓存，
+     * 就把清理前的结果又塞回去了 —— 用户会觉得"清理没生效"。
+     *
+     * 递增后代号变过，那些请求的写入会被 [writeCache] 丢弃。
+     */
     fun trimMemoryCache() {
+        cacheEpoch.incrementAndGet()
         memory.clear()
     }
 
@@ -266,7 +303,22 @@ object LyricRepository {
         // 取词流程里（已在 IO 线程），所以不必在启动时急着建。
         AppScope.io.launch {
             runCatching { File(appCtx.cacheDir, "lyrics").mkdirs() }
+            // ⭐ v1.19.74（任务书 9 / C14）：先清**上一个进程遗留**的临时文件。
+            //
+            // 必须放在 prune 之前：prune 的容量统计本来就把 .tmp 排除在外，
+            // 那些残骸永远不会因超限被删，会一直占着磁盘（且界面上看不见）。
+            //
+            // 为什么只在这里做：此刻本进程**还没有开始写任何缓存**
+            //（第一次写必然发生在一次取词流程里，晚于 init），
+            // 所以"删掉所有超过 1 分钟的临时文件"不可能误伤活跃写入。
+            // 若放到别处（比如每次 fetch 前），就有删掉他人正在写的文件的风险。
+            runCatching { diskCache.cleanupStaleTempFiles() }
             // v1.13.10：启动时顺手做一次磁盘缓存瘦身（原先只写不删）。
+            //
+            // ⚠️ v1.19.74 补记：这只是**启动那一次**。运行期间的维护
+            // 由 LyricDiskCache.write() 里的写入计数触发（PRUNE_EVERY_N_WRITES），
+            // 以及设置页改容量后的防抖 prune —— 否则用户把上限调小之后
+            // 必须重启进程才生效，而前台服务能让进程活好几天。
             runCatching { pruneDiskCache() }
             ChineseConverter.initAsync(appCtx)
         }
@@ -293,6 +345,16 @@ object LyricRepository {
 
         val key = track.key()
 
+        // ⭐ v1.19.74（任务书 7.3）：记下本次取词开始时的缓存代号。
+        //
+        // 若取词期间用户点了「清理全部缓存」，[cacheEpoch] 会递增，
+        // 本次结果就**不再写入缓存**（但照常返回给 UI 显示 ——
+        // 不影响当前这首歌的展示，任务书要求"不得影响正常歌词显示"）。
+        //
+        // 没有这个校验，清理就会被"清理前发起的请求"重新污染，
+        // 用户点完清理、切回上一首，看到的还是旧歌词。
+        val epochAtStart = cacheEpoch.get()
+
         // 手动锁定来源：跳过缓存与自动回退，直接按指定源/候选取词
         //
         // v1.19.57：改为从 [requestSettings] 取**一次**快照，而不是连调三次
@@ -305,8 +367,49 @@ object LyricRepository {
         val ovCand = snap.sourceOverrideCandidate[key]
         if (ovSource != null && ovSource in snap.enabledSources) {
             stage = LyricPerfTrace.Stage.FORCED
+            val forcedKey = forcedCacheKey(key, ovSource)
+
+            // ⭐ v1.19.74：**在 pin 状态下允许复用该来源的有效结果**。
+            //
+            // 任务书 3.3 要求：「用户仍然锁定来源时，可以合理复用该来源的有效结果」。
+            // 修复前 forced 分支**完全不读缓存**，每次切回这首歌都重新联网
+            // —— 而 pin 的语义正是"这首歌就用这个源"，重复联网纯属浪费。
+            //
+            // 复用范围严格限定在 `forced:<sourceId>:` 命名空间内：
+            // · 不会读到自动搜索的结果（那可能来自别的源）
+            // · 不会读到另一个源 pin 时期的结果（key 里带 sourceId）
+            //
+            // `forceRefresh = true`（用户手动重取）时跳过 —— 否则"重取"没意义。
+            if (!forceRefresh) {
+                readCache(forcedKey)?.let {
+                    stage = LyricPerfTrace.Stage.CACHE
+                    return it
+                }
+            }
+
             val result = fetchForced(track, ovSource, ovCand)
-            memoryPut(key, result)
+            // ⭐ v1.19.74（任务书 3.3 / C04）：**强制来源用独立 key 命名空间**。
+            //
+            // ## 修复前的污染
+            //
+            // `memoryPut(key, result)` 用的是自动搜索同一个 key。于是：
+            //   用户 pin 了源 A → 拿到 A 的结果（可能质量差、可能只有纯文本）
+            //   → 写进 key
+            //   用户取消 pin → 自动搜索 memoryGet(key) **直接命中**
+            //   → 跳过八轮匹配，永远拿不到别的源更好的歌词
+            //
+            // 磁盘侧同理（这里已经用 writeCache(key, ...) 同一个 key）。
+            //
+            // ## 现在
+            //
+            // 强制来源的结果写 `forced:<sourceId>:<key>`，与自动路径完全隔离：
+            // · 自动搜索永远读不到 pin 的结果 → 取消 pin 后能正常重新匹配
+            // · 用户仍 pin 着时切歌回来，仍能命中 forced key（省一次网络）
+            //   —— 这是"合理复用该来源的有效结果"（任务书要求保留）
+            //
+            // 为什么把 sourceId 放进 key：用户 pin A 拿到结果后改 pin B，
+            // 若 key 里不含来源，A 的结果会被当成 B 的命中 —— 那是错的。
+            memoryPut(forcedKey, result)
             // ⭐ v1.19.72（P0-5 修复）：**强制来源的失败结果不进磁盘缓存**。
             //
             // ## 修复前的污染路径
@@ -329,11 +432,11 @@ object LyricRepository {
             // 这里补上「success 以外的一切」（空结果 + 纯占位）。
             if (result.lyric != null) {
                 // v1.12.1：磁盘写挪到锁外（纯 IO，不必让同歌的第二个请求陪着等）
-                writeCache(key, result)
+                writeCache(forcedKey, result, epochAtStart)
             } else {
                 // 不写盘，但也不留内存——否则 same-session 内切回这首歌
                 // 会命中这个"pin 失败"的内存结果。
-                memoryRemove(key)
+                memoryRemove(forcedKey)
             }
             return result
         }
@@ -366,12 +469,15 @@ object LyricRepository {
             // 写入时机见下方 writeCache 的注释。
             val rLyric = r.lyric
             val isPlain = rLyric != null && isPlainTextFallback(rLyric)
-            if (!r.networkFailed && !isPlain) memoryPut(key, r)
+            // 清理期间发起的请求不写内存（否则清理立刻被绕过）
+            if (!r.networkFailed && !isPlain && cacheEpoch.get() == epochAtStart) {
+                memoryPut(key, r)
+            }
             r
         }
         // 磁盘写必须在锁外：writeCache 是文件 IO，
         // 放在锁内会让「同歌并发」白等一次落盘。
-        writeCache(key, result)
+        writeCache(key, result, epochAtStart)
         return result
         } finally {
             // v1.19.69（P2-7）：无论成功、失败还是取消，都把耗时记下来。
@@ -882,7 +988,32 @@ object LyricRepository {
 
     private fun readCache(key: String): LyricResult? = diskCache.read(key)
 
-    private fun writeCache(key: String, result: LyricResult) {
+    /**
+     * 强制来源的缓存 key（v1.19.74，任务书 3.3）。
+     *
+     * 命名空间前缀 `forced:` 让 pin 的结果与自动搜索彻底隔离。
+     * 带上 `sourceId` 是为了"换 pin 到另一个源"时不会命中前一个源的结果。
+     *
+     * ⚠️ 这个 key 只用于缓存查找，**不参与** `TrackInfo.key()` 的曲目身份判断。
+     */
+    private fun forcedCacheKey(trackKey: String, sourceId: String): String =
+        "forced:$sourceId:$trackKey"
+
+    private fun writeCache(
+        key: String,
+        result: LyricResult,
+        epochAtStart: Int = cacheEpoch.get(),
+    ) {
+        // ⭐ v1.19.74（任务书 7.3）：清理期间发起的请求不写盘。
+        //
+        // 清理（CacheCleaner.clear → trimMemoryCache）会递增 cacheEpoch。
+        // 若本次取词是在清理**之前**发起的，它返回时不该把结果写回缓存 ——
+        // 否则用户点完清理、切回上一首，看到的还是清理前的结果。
+        //
+        // 注意：这里只是"不写缓存"，**不影响本次结果的返回与显示**。
+        // 任务书 7.3 要求"不得影响正常歌词显示"，所以不能连结果一起丢弃。
+        if (epochAtStart != cacheEpoch.get()) return
+
         // 网络失败不落盘：若是把「没查成」写成负缓存，
         // 熄屏切歌时的一次网络抖动就会把这首歌锁死 3 天，
         // 表现为亮屏后一直「没找到歌词」而手动重取却能拿到。
@@ -959,4 +1090,33 @@ object LyricRepository {
     }
 
     private fun pruneDiskCache() = diskCache.prune()
+
+    /**
+     * 用户改了容量上限后，**主动**触发一次清理（v1.19.74，任务书 4.2 / C09）。
+     *
+     * ## 为什么需要公开入口
+     *
+     * 修复前 `prune()` 只在 `init()` 里调一次。用户把"500 个文件"改成"50 个"
+     * 或把"20MB"改成"5MB"之后，只要进程不重启就**永远不清理** ——
+     * 而前台服务会让进程活好几天，用户以为设置坏了。
+     *
+     * ## 为什么是"调用方加防抖"而不是这里加
+     *
+     * 拖滑块会连续触发几十次。防抖属于 UI 层的输入节流，
+     * 放在设置页（`AdvancedPage`）更合适 —— 那里知道"用户停手了"。
+     * 这里只提供"立刻清一次"的幂等操作，不猜调用频率。
+     *
+     * 不阻塞调用方：内部投到 IO。返回值无意义（清理是尽力而为）。
+     */
+    fun requestDiskPrune() {
+        AppScope.io.launch { runCatching { pruneDiskCache() } }
+    }
+
+    /**
+     * 歌词缓存真实占用（v1.19.74，任务书 6.2 / C13）。
+     *
+     * 与 `prune()` 口径一致：只算 `cacheDir/lyrics` 下的正式缓存文件。
+     * 设置页必须用这个，而不是 `CacheCleaner.sizeBytes()`（那是整个 cacheDir）。
+     */
+    fun cacheStats(): LyricCacheStats = diskCache.stats()
 }

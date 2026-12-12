@@ -13,6 +13,7 @@ import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
 import org.eu.dinghongyu.autolyrics.util.Settings
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
@@ -62,6 +63,12 @@ internal class LyricDiskCache(
      */
     private val policy: () -> Settings = { SettingsStore.current() },
 ) {
+
+    /** 写入计数：累计到 [PRUNE_EVERY_N_WRITES] 触发一次运行期 prune。 */
+    private val writeCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 防止多个 prune 并发执行同一目录。 */
+    private val pruneRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun fileFor(key: String) = File(dir(), "${md5(key)}.json")
 
@@ -127,13 +134,30 @@ internal class LyricDiskCache(
             files.forEach { total += it.length() }
             if (total <= maxBytes) return
         }
-        // 最新在前 —— lastModified 拿不到时的文件（少见）排最后
-        val byNewest = files.sortedByDescending { it.lastModified() }
+        // ⭐ v1.19.74（P0-5）：**按最近访问时间从新到旧排序**。
+        //
+        // 现在 `lastModified` 由 [read] 在成功读取后更新（见 [touchAccess]），
+        // 所以它就是"最近访问时间"——这才是真正的 LRU。
+        //
+        // 修复前它其实是"写入时间"（read 从不更新），
+        // 于是"经常播放的歌"不会变新，反而可能因为写得早而被删，
+        // 而"刚写入但再没听过"的却留着。界面写的是"按最久未使用删除"，与实现不符。
+        //
+        // ## 次级排序
+        //
+        // `sortedByDescending` 在时间戳相同时的顺序**不稳定**（依赖目录枚举顺序），
+        // 会让同样旧的几个文件在两次 prune 里淘汰顺序不同。
+        // 加文件名作为次级键：同一时间戳下按名字稳定排序，结果可复现。
+        val byNewest = files.sortedWith(
+            compareByDescending<File> { it.lastModified() }
+                .thenByDescending { it.name }
+        )
         var totalBytes = 0L
         var kept = 0
         byNewest.forEach { f ->
             val len = f.length()
-            // 超出任一上限就删
+            // ⭐ 两个上限是**独立约束**：任一项超了就删，直到两项都满足。
+            // （任务书 4.3 明确要求不要误写成 AND。）
             if (kept >= maxFiles || totalBytes + len > maxBytes) {
                 f.delete()
             } else {
@@ -141,6 +165,63 @@ internal class LyricDiskCache(
                 totalBytes += len
             }
         }
+    }
+
+    /**
+     * 歌词缓存的真实占用（v1.19.74 新增，任务书 6.2 / C13）。
+     *
+     * ## 为什么必须有这个接口
+     *
+     * 修复前设置页的"当前占用"用的是 `CacheCleaner.sizeBytes()` ——
+     * 它统计**整个 `cacheDir`**（Coil 封面缓存可能上百 MB），
+     * 而 [prune] 只管 `cacheDir/lyrics`。
+     *
+     * 于是：封面占 100MB、歌词只有几百 KB 时，界面显示"当前占用 100MB"，
+     * 而用户把歌词上限设成 20MB 却**完全不触发清理** —— 因为歌词目录远没到 20MB。
+     * 两个数字说的不是同一批文件。
+     *
+     * ## 口径必须与 [prune] 完全一致
+     *
+     * - 同一目录
+     * - 同样的临时文件排除规则（[TMP_MARKER]）
+     * - 同样的字节口径（文件长度之和）
+     *
+     * 否则"显示 12MB / 20MB"与"实际淘汰线"仍会错位。
+     */
+    fun stats(): LyricCacheStats {
+        val files = dir().listFiles { f ->
+            f.isFile && !f.name.contains(TMP_MARKER)
+        } ?: return LyricCacheStats(0, 0L)
+        var bytes = 0L
+        files.forEach { bytes += it.length() }
+        return LyricCacheStats(fileCount = files.size, totalBytes = bytes)
+    }
+
+    /**
+     * 清理**上一个进程遗留**的临时文件（任务书 9，C14）。
+     *
+     * ## 为什么需要
+     *
+     * 临时文件名是 `<md5>.json.tmp<id>`，写入中途进程被杀就会留下残骸。
+     * 它们：
+     * - 不参与容量统计（被 [TMP_MARKER] 排除）→ 永远不会因超限被删
+     * - 因此会**永久残留**，占用磁盘却不在界面上体现
+     *
+     * ## 为什么只删"旧的"
+     *
+     * 不能删刚刚创建的（可能另一个线程正在写）。判据用文件年龄：
+     * 超过 [STALE_TMP_MS] 的临时文件必然来自已死进程 —— 正常写入从
+     * 创建到 rename 是毫秒级，不可能活过一分钟。
+     *
+     * 只应在**启动初始化**阶段调用（此时本进程还没开始写缓存）。
+     */
+    fun cleanupStaleTempFiles() {
+        val dir = dir()
+        val cutoff = System.currentTimeMillis() - STALE_TMP_MS
+        dir.listFiles { f -> f.isFile && f.name.contains(TMP_MARKER) }
+            ?.forEach { f ->
+                runCatching { if (f.lastModified() < cutoff) f.delete() }
+            }
     }
 
     fun read(key: String): LyricResult? {
@@ -165,32 +246,93 @@ internal class LyricDiskCache(
         // 这里用正缓存 TTL 做粗筛有个前提：负缓存 TTL 必须 ≤ 正缓存 TTL。
         // 用户可能把负缓存调得比正缓存还长（比如正 3 天、负 30 天），
         // 那样粗筛会误杀还没过期的负缓存 —— 所以粗筛取两者较大值。
-        val coarseTtl = maxOf(posTtl, negTtl)
-        if (System.currentTimeMillis() - file.lastModified() > coarseTtl) return null
+        // ⭐ v1.19.74 第五轮（P0-5）：**TTL 与 LRU 的时间必须彻底分离**。
+        //
+        // ## 修复前的两个错误混在一起
+        //
+        // 1. **粗筛用了 `file.lastModified()`**，而 lastModified 同时被当作
+        //    "写入时间"用于排序淘汰 —— 于是 read 从不更新它，prune 排出来的是
+        //    "写入时间"顺序，不是"访问时间"顺序。界面上写的"按最久未使用删除"
+        //    与实际行为不符。
+        //
+        // 2. 若只是"读取时 setLastModified 更新一下"就收工，
+        //    会引入**更严重**的新 bug：上面的粗筛拿 lastModified 算 age，
+        //    于是每次读取都延长有效期 → 一首都不过期 → TTL 彻底失效。
+        //    这正是任务书 5.2 与禁止事项 5 点名的陷阱。
+        //
+        // ## 现在的分工
+        //
+        // | 时间 | 存放位置 | 用途 |
+        // | --- | --- | --- |
+        // | 创建时间 | JSON 的 `ts` | **只用于 TTL** |
+        // | 访问时间 | 文件 `lastModified` | **只用于 LRU 排序** |
+        //
+        // 粗筛必须去掉 —— 因为它只能基于 lastModified，而 lastModified
+        // 现在是访问时间，与 TTL 无关。为省一次 stat 而破坏 TTL 正确性
+        // 不划算（任务书 5.2：「不要为了保留一次 stat 优化而破坏 TTL 正确性」）。
+        //
+        // 代价：每次读要完整 readText + JSON 解析才能知道 ts。
+        // 这个代价本来就被接受过——v1.12.1 加粗筛是为了省"过期缓存也读一遍"，
+        // 但现在粗筛本身就是错的，只能去掉。真正的省法在别处：
+        // 过期文件会在 prune 时被删掉，存活期内读取本来就要读全文。
         return try {
             val jo = JSONObject(file.readText())
             // 版本不匹配 → 当作无缓存（见 CACHE_FORMAT 的说明）。
             if (jo.optInt("ver", 0) != CACHE_FORMAT) return null
-            val age = System.currentTimeMillis() - jo.optLong("ts", 0L)
+            val created = jo.optLong("ts", 0L)
+            // ⭐ 时间戳异常安全降级（任务书 8.2 / C15）。
+            // ts <= 0 表示"没有可信的创建时间"（旧数据、写入中断、人为损坏）：
+            // 一律当**失效**，而不是"age 很大所以过期"或"age 为负所以永不过期"。
+            // 前者无害（重新联网一次），后者会让坏数据永久霸占缓存位。
+            if (created <= 0L) return null
+            val age = System.currentTimeMillis() - created
+            // age < 0 说明系统时间被往回调（或设备时钟被改）。
+            // 按失效处理：宁可多联网一次，也不能让缓存永不过期。
+            if (age < 0L) return null
+
             val from = jo.optString("from").takeIf { it.isNotBlank() }
-            if (from == null) {
+            val result = if (from == null) {
                 // 负缓存：短期内不再重复请求
-                if (age > negTtl) null else LyricResult(null, null)
+                if (age > negTtl) return null
+                LyricResult(null, null)
             } else {
-                if (age > posTtl) null
-                else {
-                    val lyric = parseCachedFormat(
-                        jo.optString("fmt"),
-                        jo.optString("main"),
-                        jo.optString("trans"),
-                        from,
-                    )
-                    LyricResult(lyric, from)
-                }
+                if (age > posTtl) return null
+                val lyric = parseCachedFormat(
+                    jo.optString("fmt"),
+                    jo.optString("main"),
+                    jo.optString("trans"),
+                    from,
+                )
+                LyricResult(lyric, from)
             }
+            // ⭐ 只有**验证通过**的读取才更新访问时间（任务书 5.2 第 5 条）。
+            // 失败/过期/损坏的读取不更新 —— 否则坏文件会一直显得"很新"，
+            // 永远排在淘汰队列末尾。
+            touchAccess(file)
+            result
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * 更新文件的"最近访问时间"（只用于 LRU 排序，不参与 TTL）。
+     *
+     * ## 为什么 `setLastModified` 失败可以忽略
+     *
+     * 某些文件系统（只读挂载、部分 FUSE/SAF、磁盘满）不允许改 mtime。
+     * 那只是让 LRU 排序退化（该文件保持写入时刻的排序位置），
+     * **不影响歌词读取本身**。任务书 5.2 第 6 条：「更新访问时间失败
+     * 不能影响歌词读取」。
+     *
+     * ## 为什么不记录"访问次数"或另存一个侧车文件
+     *
+     * 侧车文件会让文件数翻倍，与"500 个文件上限"的口径冲突；
+     * 访问计数无法给出"最久未使用"的排序。mtime 是操作系统免费提供的
+     * 现成 LRU 时间戳，用它最合适 —— 只是必须**独占**给 LRU 用。
+     */
+    private fun touchAccess(file: File) {
+        runCatching { file.setLastModified(System.currentTimeMillis()) }
     }
 
     fun write(key: String, result: LyricResult) {
@@ -255,8 +397,54 @@ internal class LyricDiskCache(
                 // 真正可能的是权限问题 —— 那种情况本来也写不进去。
                 tmp.delete()
             }
+
+            // ⭐ v1.19.74（P0-4）：**运行期低频容量维护**。
+            //
+            // 修复前 prune() 只在 LyricRepository.init() 里调一次。
+            // 用户把 500 个文件改成 50 个、或把 20MB 改成 5MB 之后，
+            // 只要进程不重启就不会清理 —— 而前台服务能让进程活好几天。
+            //
+            // ## 为什么不在每次写入后都 prune
+            //
+            // prune 要 listFiles + 逐个 length()/lastModified() + 排序，
+            // 每次切歌取词都做一遍是明显的热路径 IO 浪费
+            // （任务书 4.2 明确禁止「每次写入无条件完整扫描」）。
+            //
+            // 改成：写入成功计数，累计到阈值才触发一次。
+            // 阈值 8 是折中：500 文件上限下，8 次写入最多产生 8 个超额文件，
+            // 有界且很小；而扫描频率降到 1/8。
+            if (writeCounter.incrementAndGet() >= PRUNE_EVERY_N_WRITES) {
+                writeCounter.set(0)
+                maybePruneAsync()
+            }
         } catch (_: Throwable) {
             // 缓存写失败不影响主流程
+        }
+    }
+
+    /**
+     * 异步执行一次 prune（不阻塞写入方，不在主线程）。
+     *
+     * ## 为什么要防重入
+     *
+     * 多个写入线程可能同时把计数推到阈值，各自触发一次 prune。
+     * 两个 prune 并发跑同一目录：一个正在删、另一个正在算保留集，
+     * 可能删掉"对方刚判定该留"的文件（虽然不破坏完整性，但行为不可预测）。
+     * 用 AtomicBoolean 保证同一时刻只有一个 prune 在跑。
+     *
+     * 丢掉的触发不需要补 —— 下一次写入到阈值还会再触发，
+     * 而且容量超额本身就是"低频收敛"即可（任务书 4.3 允许有界超额）。
+     */
+    private fun maybePruneAsync() {
+        if (!pruneRunning.compareAndSet(false, true)) return
+        AppScope.io.launch {
+            try {
+                prune()
+            } catch (_: Throwable) {
+                // 清理失败不能影响任何主流程
+            } finally {
+                pruneRunning.set(false)
+            }
         }
     }
 
@@ -357,6 +545,29 @@ internal class LyricDiskCache(
          */
         private const val TMP_MARKER = ".tmp"
 
+        /**
+         * 判定"临时文件已废弃"的年龄阈值（v1.19.74）。
+         *
+         * 正常写入从建临时文件到 rename 是**毫秒级**，不可能超过一分钟。
+         * 所以超过一分钟的临时文件必然来自已死的进程，可以安全删除。
+         *
+         * 留一分钟而不是几秒，是为了容忍极端情况（进程被 SIGSTOP、
+         * 设备休眠时 IO 挂起）—— 删掉正在写的临时文件会让那次写入白做。
+         */
+        private const val STALE_TMP_MS = 60_000L
+
+        /**
+         * 每多少次成功写入触发一次运行期容量检查（v1.19.74）。
+         *
+         * 取 8 的理由：
+         * - 上限 500 文件时，最多产生 8 个超额文件 —— 有界且很小
+         * - 扫描频率降到 1/8，切歌取词的热路径几乎不受影响
+         * - 用户把上限调小（如 50）时，8 次写入后就收敛，不必等重启
+         *
+         * 任务书 4.2 建议「8 次或 16 次」，取较小值让设置更快见效。
+         */
+        private const val PRUNE_EVERY_N_WRITES = 8
+
         /** 进程内自增序号，保证并发写入的临时文件互不覆盖。 */
         private val tmpCounter = java.util.concurrent.atomic.AtomicLong(0)
 
@@ -379,4 +590,18 @@ internal class LyricDiskCache(
         private const val FMT_YRC = "YRC"
         private const val FMT_KRC = "KRC"
     }
+
+/**
+ * 歌词缓存的真实占用（v1.19.74 新增）。
+ *
+ * 口径与 [LyricDiskCache.prune] **完全一致**：只统计 `cacheDir/lyrics`
+ * 下的正式缓存文件，临时文件不计入。
+ *
+ * @param fileCount 正式缓存文件数
+ * @param totalBytes 正式缓存文件字节数之和
+ */
+data class LyricCacheStats(
+    val fileCount: Int,
+    val totalBytes: Long,
+)
 }
