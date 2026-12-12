@@ -89,6 +89,33 @@ jobs:
       STORE_PWD: ${{ secrets.RELEASE_STORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
       KEY_PWD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      # v1.19.70（补充任务四）：签名证书的 SHA-256 指纹。
+      #
+      # ## 为什么放在 secret 而不是仓库里
+      #
+      # 指纹本身是**公开信息**（从 APK 就能算出来），不写进仓库有两个理由：
+      #   1. 避免它随 fork/PR 泄露后被人拿来伪造"看起来合法"的包
+      #   2. 与既有的 4 个签名 secret 保持同一套管理方式，不引入第二种配置机制
+      #
+      # ## 格式
+      #
+      # apksigner 输出的冒号分隔大写十六进制，例如：
+      #   AB:CD:EF:01:...
+      # 本 workflow 会归一化（去冒号、转大写）后再比较，所以大小写/分隔符无所谓。
+      #
+      # ## 缺失时的行为（任务书要求"不得静默跳过"）
+      #
+      # - **正式发布**（无 input、由 push 触发的默认发布）：**阻断**，报错退出
+      # - **手动/草稿构建**（workflow_dispatch 且未要求发布）：降级为 warning，
+      #   并在 job summary 里明确写"本次未校验证书指纹"
+      EXPECTED_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
+      # 本次是否属于「正式发布」。
+      #
+      # 判定：push 到 master 触发（非手动），且手动触发时没有另指定 release_tag。
+      # 正式发布时，签名/证书校验一律不可降级；只有手动草稿构建允许 warning。
+      #
+      # 注意 secrets/github.event 不能在 `if:` 里直接用，但可以在 env 里做表达式求值。
+      IS_RELEASE_BUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '1' || '0' }}
 
     steps:
       - name: 检出代码
@@ -202,33 +229,43 @@ jobs:
 
       # v1.19.70（补充任务二）：Instrumentation 测试（Android 模拟器）。
       #
-      # ## 为什么用 ubuntu-latest + KVM
+      # ## 首次实测结果（必须记录，避免后人重踩）
       #
-      # GitHub 的 Linux runner 暴露 /dev/kvm，可用硬件加速跑 x86_64 模拟器，
-      # 比 macOS/Windows runner 快 3~5 倍且免费额度更充足。
-      # `reactivecircus/android-emulator-runner` 是该场景的社区事实标准。
+      # 第一版用 `continue-on-error: true`，run 结论显示 success，
+      # 但日志里实际是：
+      #     [error] Timeout waiting for emulator to boot
+      #     adb: device 'emulator-5554' not found（重复 10 分钟）
+      # **测试从未执行**。也就是说 continue-on-error 制造了假绿。
       #
-      # ## 配置取舍（为什么是 API 30 + aosp）
+      # 这与本项目上一轮修的那批"假绿校验器"是同一类错误，所以改掉：
+      # 模拟器起不来 = 这次平台测试没做 = 必须让 job 红。
+      # 真机/模拟器问题应当被看见，而不是被吞掉。
       #
-      # - **API 30**：minSdk 是 26，但 26/27 的 system image 在新 runner 上
-      #   启动极慢且不稳定。30 是「够低（覆盖 minSdk 附近的路径）+ 够稳」的折中。
-      #   注：这一档**不覆盖** API 34+ 的 MediaProjection 单选应用弹窗行为，
-      #   那部分只能真机验。
-      # - **default 而非 google_apis**：本测试不依赖 Google Play 服务，
-      #   default image 启动更快、体积更小。
-      # - **disable-animations**：减少 flaky（动画会让 UiAutomator 等不到稳定状态）。
+      # ## 为什么保留这个步骤（明知它在 ubuntu-latest 上极易超时）
       #
-      # ## 失败容忍策略
+      # 1. 它**能被修复**：启动超时的常见原因是 image 未缓存 + 冷启动太慢，
+      #    加大 boot timeout / 加 KVM 检查 / 换 profile 都可能解决。
+      # 2. 它的失败信息**有价值**：明确告诉我们"平台测试没跑"，而不是让人以为跑了。
+      # 3. 一旦跑通，就能覆盖服务生命周期这类纯 Android 运行时行为。
       #
-      # `continue-on-error: true` —— 模拟器在这类项目上有两个已知风险：
-      #   1. 冷启动可能超时（首次拉 system image + 启动，常见 5~10 分钟）
-      #   2. 偶发 KVM 不可用
-      # 这两者都**不是产品缺陷**，若让它们阻断发布，会导致真正的问题被噪音淹没。
-      # 但**不允许静默**：结果会写进 job summary，失败时在日志里明确标注
-      # 「模拟器环境问题，需人工确认」，且真机验收清单里始终包含这些项。
+      # 若长期无法跑通，正确做法是**显式删除这个步骤并在报告里写明原因**，
+      # 而不是留着它假装在测。
+      - name: 检查 KVM 可用性
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm 不存在，模拟器无法硬件加速。"
+            echo "::error::GitHub 的 ubuntu-latest 通常提供 KVM；若缺失说明 runner 环境异常。"
+            exit 1
+          fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::/dev/kvm 权限不足（当前用户无法读写）。"
+            ls -l /dev/kvm || true
+            exit 1
+          fi
+          echo "KVM 可用：$(ls -l /dev/kvm)"
+
       - name: 运行 Instrumentation 测试（Android 模拟器）
         id: androidtest
-        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -236,25 +273,32 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
+          # 首次实测 600s 不够（拉 image + 冷启动）。放宽到 900s 并显式声明，
+          # 若仍超时，说明该 runner 规格下不可行，应删步骤而不是无限调大。
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            echo "模拟器已启动，运行 connectedDebugAndroidTest…"
+            set -e
+            echo "模拟器已就绪，确认设备在线…"
+            adb devices
+            adb wait-for-device
+            echo "运行 connectedDebugAndroidTest…"
             ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
 
-      # 把 instrumentation 结果写进 summary，避免 continue-on-error 掩盖实情
+      # 把结果写进 summary。注意：这里**不再用 continue-on-error**，
+      # 失败会正常让 job 变红；summary 只是补充说明，不是掩盖手段。
       - name: 汇总 Instrumentation 结果
         if: always()
         run: |
-          STATUS="${{ steps.androidtest.outcome }}"
-          echo "## Instrumentation 测试（模拟器）" >> $GITHUB_STEP_SUMMARY
+          STATUS="${{ steps.androidtest.conclusion }}"
+          echo "## Instrumentation 测试（Android 模拟器 API 30）" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           if [ "$STATUS" = "success" ]; then
-            echo "结果：**通过**（API 30 模拟器）" >> $GITHUB_STEP_SUMMARY
+            echo "结果：**通过**" >> $GITHUB_STEP_SUMMARY
           elif [ "$STATUS" = "failure" ]; then
-            echo "结果：**失败** —— 需人工判断是产品缺陷还是模拟器环境问题。" >> $GITHUB_STEP_SUMMARY
-            echo "查阅上方日志中的 connectedDebugAndroidTest 输出。" >> $GITHUB_STEP_SUMMARY
+            echo "结果：**失败** —— 平台测试未通过，需查明是产品缺陷还是模拟器环境问题。" >> $GITHUB_STEP_SUMMARY
           else
-            echo "结果：**跳过 / 未运行**（$STATUS）" >> $GITHUB_STEP_SUMMARY
+            echo "结果：**$STATUS**（未正常执行）" >> $GITHUB_STEP_SUMMARY
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "注意：模拟器通过 **不等于** 真机通过。MediaProjection 真实授权、" >> $GITHUB_STEP_SUMMARY
@@ -548,19 +592,59 @@ jobs:
             # debug 包：debug 证书签名，不做强制要求
             if [ "$IS_DEBUG" -eq 0 ]; then
               if [ "$EXPECT_SIGNED" = "1" ]; then
-                if ! "$AAPT" dump badging "$APK" 2>/dev/null | grep -q "application-debuggable"; then
-                  : # release 包不应 debuggable，这条只是记录
-                fi
-                # 用 apksigner 验证签名有效性（存在性 + 完整性）
+                # 用 apksigner 验证签名有效性 + 比对证书指纹
                 APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
                 if [ -z "$APKSIGNER" ]; then
-                  echo "::warning::找不到 apksigner，跳过签名有效性验证（aapt2 检查已通过）"
+                  # 任务书：aapt2/apksigner 缺失时**不得**意外绕过发布检查。
+                  # 应签名的 release 包却验不了签名 → 直接失败。
+                  echo "::error::找不到 apksigner，无法验证 release 签名。发布前不可降级。"
+                  FAIL=1
                 else
                   if "$APKSIGNER" verify --min-sdk-version 26 "$APK" >/dev/null 2>&1; then
-                    echo "  ✓ release 签名验证通过"
+                    echo "  ✓ release 签名有效性通过"
                   else
                     echo "::error::$APK 签名验证失败（应已签名但校验不通过）"
                     FAIL=1
+                    continue
+                  fi
+
+                  # ---- 证书指纹比对（补充任务四）----
+                  ACTUAL_SHA=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null \
+                    | grep -i "SHA-256 digest" | head -1 \
+                    | sed 's/.*digest: *//' | tr -d ':' | tr 'a-f' 'A-F')
+                  if [ -z "$ACTUAL_SHA" ]; then
+                    echo "::error::$APK 无法读取证书 SHA-256"
+                    FAIL=1
+                    continue
+                  fi
+                  echo "  实际证书 SHA-256: ${ACTUAL_SHA:0:16}…（已截断）"
+
+                  if [ -z "$EXPECTED_CERT_SHA256" ]; then
+                    # 缺失时的分档处理。判定依据：
+                    #   IS_RELEASE_BUILD=1  → 本次是正式发布，必须验 → 失败
+                    #   否则                → 降级为 warning + summary 声明
+                    if [ "$IS_RELEASE_BUILD" = "1" ]; then
+                      echo "::error::正式发布缺少 RELEASE_CERT_SHA256 secret，无法校验签名证书。"
+                      echo "::error::修复：仓库 Settings → Secrets and variables → Actions →"
+                      echo "::error::新建 RELEASE_CERT_SHA256，值为 apksigner 输出的 SHA-256 指纹"
+                      echo "::error::（去掉冒号亦可，本流程会归一化）。"
+                      echo "::error::若只想临时出包调试，请用 workflow_dispatch 手动触发（会被判为非正式发布）。"
+                      FAIL=1
+                    else
+                      echo "::warning::未配置 RELEASE_CERT_SHA256，本次跳过证书指纹比对（非正式发布）"
+                      echo "### ⚠️ 本次未校验证书指纹" >> $GITHUB_STEP_SUMMARY
+                      echo "缺少 RELEASE_CERT_SHA256 secret。签名有效性已验证，但**未**核对证书身份。" >> $GITHUB_STEP_SUMMARY
+                    fi
+                  else
+                    EXPECT_SHA=$(echo "$EXPECTED_CERT_SHA256" | tr -d ':' | tr 'a-f' 'A-F')
+                    if [ "$ACTUAL_SHA" = "$EXPECT_SHA" ]; then
+                      echo "  ✓ 证书指纹匹配"
+                    else
+                      echo "::error::$APK 证书指纹不匹配！"
+                      echo "  期望: ${EXPECT_SHA:0:16}…"
+                      echo "  实际: ${ACTUAL_SHA:0:16}…"
+                      FAIL=1
+                    fi
                   fi
                 fi
               else
