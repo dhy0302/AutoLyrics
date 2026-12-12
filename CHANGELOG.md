@@ -29,6 +29,23 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.81 · build159
+
+### Fixes: missing Box import after the gesture split / 手势拆分后漏了 Box import
+
+**English**
+
+Build-only fix. v1.19.79 moved the window-drag gesture onto a parent Box node so it no
+longer competed with the scroll gesture on the same node, but the  import had been
+dropped earlier (it was unused back then) and was not re-added. No behaviour change.
+
+**中文**
+
+仅构建修复。v1.19.79 把拖窗口手势移到父级 Box 节点，以消除它与滚动在同一节点上的竞争；
+但  的 import 在更早一轮被当作无用删掉了，没有加回来。行为无变化。
+
+---
+
 ## v1.19.80 · build158
 
 ### Fixes: leftovers from the previous commit / 上一提交的残留
