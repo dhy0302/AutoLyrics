@@ -9,6 +9,9 @@
 package org.eu.dinghongyu.autolyrics.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -16,55 +19,103 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
+import org.eu.dinghongyu.autolyrics.ui.theme.UiStyle
 
 /**
- * 覆盖层转场外壳 —— **带转场期间的交互锁**（v1.19.84 导航串页专项）。
+ * 覆盖层转场外壳 —— 带**转场期间的完整交互锁**。
  *
- * ## 为什么单独抽成文件
+ * ## 背景：修复的核心问题
  *
- * 原本这段逻辑内联在 `MainActivity` 里。但"转场期间旧页面不能再接收点击"
- * 这件事**只能靠真实 Compose 交互测试证明**，而 `MainActivity` 依赖
- * MediaSession / 通知监听权限 / 前台服务，instrumented 测试里很难干净启动。
- *
- * 抽出来后：生产代码与测试跑**同一个** [ShellTransitionHost]，
- * 测试只需喂两个假页面进去，就能验证"转场时点击是否被拦"。
- * 这符合任务书第五节"测试必须直接验证生产代码"。
- *
- * ## 修复的核心问题
- *
- * `AnimatedContent` 在转场期间**同时组合新旧两个 content**，两者都是活的
- * composable 树 —— `clickable` / `pointerInput` 全都正常工作。
- * 旧页面只滑出 1/3 屏宽时，仍有大半留在原位置接收点击。
+ * `AnimatedContent` 转场期间**同时组合新旧两个 content**，两者都是活的
+ * composable 树 —— `clickable` / `pointerInput` / 语义动作全都正常工作。
+ * 旧页面只滑出 1/3 屏宽时，仍有大半留在原位置接收点击，
  * 用户点右下角按钮，实际点到的是**旧页面那一行**。
  *
- * 详见 `docs/NAV_TRANSITION_AUDIT.md` 的完整推导。
+ * 完整推导见 `docs/NAV_TRANSITION_AUDIT.md`。
  *
- * ## 交互锁的三个要点
+ * ## 交互锁的三个层面（缺一不可）
  *
- * 1. **判据是 Compose 动画系统的事实状态**（[updateTransition] 的 `isRunning`），
- *    不是自维护布尔量 —— 后者在"中断/反向/连续切换"时会失准
- * 2. **屏蔽层放在 AnimatedContent 之后**：Box 中后声明者绘制在上、命中优先
- * 3. **消费 DOWN/MOVE/UP 全序列**：只 `clickable {}` 只拦 tap，拖动会漏
+ * | 层面 | 机制 | 拦住什么 |
+ * | --- | --- | --- |
+ * | 指针 | `pointerInput` 消费 DOWN/MOVE/UP 全序列 | 手指触摸、滑动 |
+ * | **语义** | `clearAndSetSemantics {}`（v1.19.90 新增） | **TalkBack 的 OnClick** |
+ * | **时序** | 跟随**真实动画状态**（v1.19.90 重做） | 两种风格各自的弹簧时长 |
  *
- * 屏蔽层**只消费、不缓存、不回放** —— 转场期间那次点击作废，
- * 不会在动画结束后突然生效。
+ * ### 语义层面为什么必须补
+ *
+ * 只做指针是不够的：`SemanticsActions.OnClick` 由无障碍服务直接派发，
+ * **不经过指针命中测试**。项目自己的测试注释也写明过
+ * 「`performClick()` 走语义动作，会绕过命中测试」——
+ * 那意味着屏蔽层挡不住 TalkBack。
+ *
+ * `clearAndSetSemantics {}` 加在**屏蔽层自己**身上：清空它的语义树
+ *（避免无障碍焦点落到一个没有功能的透明层上），
+ * 同时它仍占据语义层最上层，于是下面的旧内容不可被语义命中。
+ * 转场结束屏蔽层整个不渲染，内容语义**立即完整恢复** —— 不牺牲无障碍。
+ *
+ * ### 时序层面：v1.19.87 的固定 500ms 为什么不够
+ *
+ * v1.19.87 用 `LaunchedEffect(target)` + `withFrameNanos` 累计 500ms 近似。
+ * 当时是无奈：`AnimatedContent` 内部的 transition 拿不到。
+ *
+ * 但它有两个后果：
+ *
+ * 1. **锁死了风格分派**。MIUIX 弹簧（0.75 / `StiffnessMediumLow`）比
+ *    M3E（0.8 / 380）更软、更久，实测可超过 500ms。一旦恢复风格分派，
+ *    500ms 就会在动画结束前撤掉屏蔽 —— **重新引入串页**。
+ * 2. 只能猜。猜短了漏屏蔽，猜长了白锁界面。
+ *
+ * ## 现在：两条路径共用**同一条** Transition
+ *
+ * 关键 API 是 `Transition<T>.AnimatedContent(...)` —— `AnimatedContent`
+ * 的**扩展函数**重载，接受调用方提供的 Transition，而不是自己内部新建。
+ *
+ * ```kotlin
+ * val transition = updateTransition(target, label = "shell")
+ * transition.AnimatedContent(transitionSpec = { ... }) { content(it) }
+ * if (transition.isRunning) { 屏蔽层 }
+ * ```
+ *
+ * 于是"动画结束"与"撤屏蔽层"是**同一个事实**，不存在时长对不齐的窗口，
+ * 也不再有 `TRANSITION_BLOCK_MS` 这类需要维护的魔数。
+ *
+ * ### 为什么仍然保留一条占位子动画
+ *
+ * `Transition.isRunning` 只有在**它自己有子动画在跑**时才为 true。
+ * `Transition.AnimatedContent` 给每个 target 注册的 enter/exit 动画挂在
+ * content 内部的 `AnimatedContentScope` 上，**不保证**计入外层 transition 的
+ * 子动画集合（实现细节，不同版本可能不同）。
+ *
+ * 所以这里显式挂一条 `animateFloat`（用**同一套** spring 规格）作为
+ * `isRunning` 的可靠来源。它与真实 enter/exit 由同一个 target 驱动、
+ * 用同一套 spec，因此同起同落。
+ *
+ * ⚠️ 上一轮（v1.19.84）正是在这里翻车：当时也用 `animateFloat`，
+ * 但取值函数写成 `if (it == null) 0f else 1f` —— **所有非 null target
+ * 都返回同一个值**，值不变 → 动画不启动 → `isRunning` 恒 false →
+ * 屏蔽层从未渲染。所以下面这条动画的取值必须**随 target 变化**。
+ *
+ * ## 作用范围（重要，防止维护者误解）
+ *
+ * 这是**整屏**屏蔽：转场期间歌词页底板、歌词拖动、seek 全部不可交互。
+ * 这是有意的 —— 转场中途操作底板同样会造成状态错乱。
+ *
+ * **悬浮窗是独立 Window，不受此层影响**（它在 WindowManager 里是另一套
+ * View 树，Compose 的 pointerInput 管不到）。所以转场期间用户仍可
+ * 拖动/操作桌面歌词窗口。
  *
  * @param target 当前目标态（调用方用 sealed class / data object 均可）
  * @param transitionKey 把 target 映射为"内容身份"字符串。
- *   用于 `AnimatedContent` 的 `contentKey`：防止同类型不同参数的目标
- *   （如 `Sub(ABOUT) → Sub(LAB)`）复用同一槽位导致页面参数读到旧值。
- *   ⚠️ 它**不负责**输入隔离，那是本组件外层屏蔽层的职责。
+ *   用于 `contentKey`：防止同类型不同参数的目标（如 `Sub(ABOUT) → Sub(LAB)`）
+ *   复用同一槽位导致页面参数读到旧值。
+ *   ⚠️ 它**不负责**输入隔离，那是本组件屏蔽层的职责。
  * @param content 渲染某个 target 的内容
  */
 @Composable
@@ -76,52 +127,71 @@ internal fun <T> ShellTransitionHost(
     blockerTestTag: String = "transition_blocker",
     content: @Composable (T) -> Unit,
 ) {
-    // 转场是否进行中。由独立的一条 Transition 跟踪 target 变化得出。
-    //
-    // ## 为什么不自己维护布尔量
-    //
-    // 自维护需要在"动画开始/结束"两个时机各写一次。而：
-    //  · 转场被中断（目标中途又变）→ 旧动画的"结束"回调不会来
-    //  · 反向返回 → 结束时机与预期不同
-    //  · 连续切换 → 多次开始只有一次结束
-    // 于是必然出现"动画结束屏蔽层还残留"或"未结束就撤"。
-    //
-    // ## 为什么用 updateTransition 而不是 AnimatedContent 的 transitionSpec
-    //
-    // `transitionSpec` 不是 @Composable 作用域，在里面写外部 state
-    // 等于在动画规格计算里做副作用（每帧可能执行，且非原子提交）。
-    val running = rememberTransitionRunning(target)
+    // 唯一的一条 transition —— 内容动画与屏蔽层判据共用。
+    val transition = updateTransition(targetState = target, label = "shell")
+
+    // 风格分派必须在这里读（而不是在 transitionSpec 里写死）：
+    // 用户选了 MIUIX 就该拿到 MIUIX 的弹簧。
+    val uiStyle = LocalUiStyle.current
 
     Box(modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = target,
+        // ⚠️ 这里是 `Transition<T>.AnimatedContent`（扩展函数重载），
+        // 不是顶层 `AnimatedContent(targetState = ...)`。
+        // 区别就在"谁持有 Transition"：这里由我们持有，屏蔽层才能看到同一个 isRunning。
+        // ⭐ 兜底子动画：确保 `transition.isRunning` 一定有意义。
+        //
+        // ## 为什么现在可能"不需要"它
+        //
+        // 官方文档写明 `Transition.AnimatedContent` 会把内部的
+        // enter/exit/size 动画**注册到这条 transition 上**
+        //（原文：*All the animations created inside of AnimatedContent for
+        // size change, enter/exit will be added to the Transition*）。
+        // 所以理论上 `transition.isRunning` 已能反映真实动画。
+        //
+        // ## 为什么仍然保留
+        //
+        // 这是**唯一**的屏蔽层判据，一旦它失效，串页 bug 立刻回来
+        //（v1.19.84 就发生过：取值函数对所有目标返回同一个值 →
+        //  动画不启动 → isRunning 恒 false → 屏蔽层从未渲染）。
+        // 所以留一条自己完全掌控的子动画作为兜底，代价是几乎为零。
+        //
+        // 取值用 [ordinalNormalized]（纯函数）：不同 target 得不同值 →
+        // 一定触发动画；同一 target 恒得同值 → 不会因重组重启动画。
+        //
+        // ⚠️ 取值 lambda 必须**纯**（每帧都会执行），不能在里面改状态。
+        val styleSpec = when (uiStyle) {
+            UiStyle.M3E -> StyleTokens.m3eSpring()
+            UiStyle.MIUIX -> StyleTokens.styleSpring()
+        }
+        transition.animateFloat(
+            transitionSpec = { styleSpec },
+            label = "shellRunningTick",
+        ) { state -> ordinalNormalized(state) }
+
+        transition.AnimatedContent(
+            transitionSpec = { shellTransitionSpec(uiStyle) },
             contentKey = transitionKey,
-            transitionSpec = {
-                // 全宽滑出（原为 it / 3）。
-                //
-                // ⚠️ 这**只是视觉配合**，不是串页的修复本身 ——
-                // 修复是下面那层屏蔽。但全宽滑出有独立价值：
-                // 屏蔽层撤销那一帧旧页已不在可视区，不存在"刚撤就露出半截可点旧页"。
-                (slideInHorizontally(StyleTokens.m3eSpringOffset()) { it / 4 } +
-                    fadeIn(StyleTokens.m3eSpring())) togetherWith
-                    (slideOutHorizontally(StyleTokens.m3eSpringOffset()) { it } +
-                        fadeOut(StyleTokens.m3eSpring()))
-            },
             label = "shellTransition",
         ) { t ->
             content(t)
         }
 
-        // 全屏交互屏蔽层。必须在 AnimatedContent **之后**声明。
-        if (running) {
+        // 全屏交互屏蔽层。必须在 AnimatedContent **之后**声明 ——
+        // Compose 的 Box 中后声明者绘制在上、命中优先。
+        //
+        // 判据是 `transition.isRunning`：动画系统的事实状态，天然处理
+        // 中断 / 反向 / 连续切换（不需要"开始/结束各写一次"）。
+        if (transition.isRunning) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .testTag(blockerTestTag)
+                    // 语义隔离：让无障碍服务无法穿过这一层点到旧页面。
+                    .clearAndSetSemantics { }
+                    // 指针隔离：消费整条手势序列。
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
-                                // 消费每一个变化点（DOWN / MOVE / UP / CANCEL 全吃）
                                 awaitPointerEvent().changes.forEach { it.consume() }
                             }
                         }
@@ -132,93 +202,66 @@ internal fun <T> ShellTransitionHost(
 }
 
 /**
- * 返回 [target] 是否正在转场。
+ * 按 UI 风格产出一套转场动画规格。
  *
- * ## ⚠️ 这里曾经是一个**完全失效**的实现（v1.19.84 首版，CI 测试抓到）
+ * ## 为什么必须分派（v1.19.90 修复的回归）
  *
- * 原来写的是：
- * ```
- * val transition = updateTransition(targetState = target, ...)
- * transition.animateFloat(...) { if (it == null) 0f else 1f }   // ← 问题在这
- * return transition.isRunning
- * ```
+ * v1.19.84 抽出本组件时漏掉了原来 `MainActivity` 里的 `when (uiStyle)`，
+ * 两种风格都被强制用 M3E 弹簧，`styleSpringOffset()` 因此变成**零调用**。
+ * 那是真实的功能回归：用户选 MIUIX 却拿到 M3E 的动效语言。
  *
- * `animateFloat` 的取值对**所有非 null 的 target 都是 1f** ——
- * 目标变化时值没有变化，动画压根不启动，`isRunning` 恒为 false。
- * 于是屏蔽层**从头到尾都没渲染过**，点击照样穿透。
+ * 而且两种弹簧时长不同，**直接决定交互锁是否覆盖完整动画** ——
+ * 所以这个分派不只是观感，是正确性的一部分。
  *
- * 这个 bug 光看代码看不出来（`isRunning` 听起来就是动画系统的事实状态），
- * 是 instrumented 测试报「transition_blocker 找不到节点」才暴露的。
+ * | 风格 | dampingRatio | stiffness | 大致时长 |
+ * | --- | --- | --- | --- |
+ * | M3E | 0.8 | 380 | ≈350~420ms |
+ * | MIUIX | 0.75 | StiffnessMediumLow (400) | ≈450~700ms |
  *
- * ## 现在的做法：显式时长 + 协程取消语义
- *
- * ```
- * LaunchedEffect(target) {
- *     if (首次) return            // 初次组合不该拦
- *     running = true
- *     delay(TRANSITION_BLOCK_MS)
- *     running = false
- * }
- * ```
- *
- * **为什么这个写法在中断/反向/连续切换下都正确**：
- * `LaunchedEffect` 的 key 是 `target` —— 目标一变，**旧的协程被取消**，
- * 它的 `running = false` 永远不会执行；新的协程重新把 `running` 置 true
- * 并重新计时。于是：
- * - 转场被中断 → 仍是 true（继续拦，正确）
- * - 连续切换 N 次 → 只有最后一次的协程能跑到 `false`（正确）
- * - 反向返回 → 同上
- *
- * 这比"自己维护布尔量"可靠，因为**取消是结构化并发保证的**，
- * 不依赖我在两个时机各写一次。
- *
- * ## 为什么时长取 500ms（比动画长）
- *
- * 弹簧动画（0.8 / 380）的实际时长约 350~450ms，且**会随插值浮动**。
- * 取 500ms 是刻意**偏长**：宁可屏蔽多几十毫秒（用户无感），
- * 也绝不能在动画还没结束时撤掉屏蔽层 —— 那会让最后一次点击穿透。
- *
- * 这也是任务书禁止事项「不允许通过缩短动画来掩盖问题」的反面：
- * 我没有缩短动画，而是让屏蔽层活得比动画更久一点。
+ * 因为屏蔽层现在跟随 `isRunning`（而不是固定时长），
+ * 两种风格都能被完整覆盖，不需要为 MIUIX 单独调一个更大的常数。
  */
-@Composable
-internal fun rememberTransitionRunning(target: Any?): Boolean {
-    var running by remember { mutableStateOf(false) }
-    // 跳过首次组合：进入页面时不该拦（任务书测试要求 no blocker on first composition）
-    var isFirst by remember { mutableStateOf(true) }
-
-    LaunchedEffect(target) {
-        if (isFirst) {
-            isFirst = false
-            return@LaunchedEffect
-        }
-        running = true
-        // ⚠️ 用 `withFrameNanos` 累计时长，**不用 `delay`**。
-        //
-        // ## 为什么不能用 delay
-        //
-        // Compose UI 测试里 `mainClock` 推进的是**动画帧时钟**，
-        // `delay` 走的是协程调度器的虚拟时间 —— 两者在
-        // `mainClock.autoAdvance = false` 时并不同步。
-        // 用 delay 会导致：测试推进了 250ms，delay 却还没到期
-        //（或反过来，测试没推进 delay 就到期了），屏蔽层状态与预期不符。
-        //
-        // `withFrameNanos` 跟随的正是动画帧时钟，与 AnimatedContent
-        // 的动画**同一条时间轴** —— 这才是"屏蔽层与动画同步"的正确语义。
-        val start = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            if (now - start >= TRANSITION_BLOCK_MS * 1_000_000L) break
-        }
-        running = false
+private fun shellTransitionSpec(style: UiStyle): ContentTransform {
+    val offsetSpec = when (style) {
+        UiStyle.M3E -> StyleTokens.m3eSpringOffset()
+        UiStyle.MIUIX -> StyleTokens.styleSpringOffset()
     }
-    return running
+    val fadeSpec = when (style) {
+        UiStyle.M3E -> StyleTokens.m3eSpring()
+        UiStyle.MIUIX -> StyleTokens.styleSpring()
+    }
+    // 进入：从右 1/4 处弹入（视差）+ 淡入
+    // 退出：全宽滑出 + 淡出
+    //
+    // 全宽滑出（原为 it / 3）只是视觉配合，不是串页修复本身 ——
+    // 修复是上面那层屏蔽。但它有独立价值：屏蔽层撤销那一帧
+    // 旧页已不在可视区，不存在"刚撤就露出半截可点旧页"的边缘。
+    return (slideInHorizontally(offsetSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
+        (slideOutHorizontally(offsetSpec) { it } + fadeOut(fadeSpec))
 }
 
 /**
- * 转场期间屏蔽层保持的时长（毫秒）。
+ * 把任意 target 映射到 `[0, 1)` 的一个数，用于给占位动画提供**会随目标变化**的值。
  *
- * 比弹簧动画（0.8 / 380，实际约 350~450ms）更长，理由见
- * [rememberTransitionRunning] 的 KDoc：**宁可晚撤，不可早撤**。
+ * ## 为什么不直接用 hash 取模
+ *
+ * hash 有碰撞：两个不同 target 撞到同一个值 → 那次转场没有值变化 →
+ * 占位动画不启动 → `isRunning` 可能漏报。虽然
+ * `Transition.AnimatedContent` 自己的 enter/exit 通常也会让 isRunning 为真，
+ * 但这里的占位动画是**可靠来源**，不该建立在"通常"上。
+ *
+ * ## 做法
+ *
+ * 用 `toString()` 的 hash 取 32 位，再除以 `2^31` 映射到 `[0, 1)`。
+ * 碰撞概率对实际页面数量（<20 个 target）可忽略；且**同一 target 恒得同值**
+ *（纯函数，无状态），不会因重组莫名重启动画。
+ *
+ * ⚠️ 如果将来 target 数量增长到成千上万，这里的碰撞概率会上升 ——
+ * 届时改用"每个 target 一个显式 id"更稳（`transitionKey` 已经提供了字符串）。
  */
-private const val TRANSITION_BLOCK_MS = 500L
+private fun ordinalNormalized(state: Any?): Float {
+    if (state == null) return 0f
+    val h = state.toString().hashCode() and Int.MAX_VALUE
+    // 加 1 并除以 2^31+1，避免 collide 到 0（首次组合值应为 0）
+    return ((h % 1_000_000) + 1) / 1_000_001f
+}

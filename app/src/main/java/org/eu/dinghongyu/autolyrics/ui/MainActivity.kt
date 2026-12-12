@@ -579,7 +579,9 @@ private fun MainScaffold(
             overlay == Overlay.SOURCES -> ShellTarget.Sources
             else -> ShellTarget.None
         }
-        val uiStyle = LocalUiStyle.current
+        // v1.19.90：`uiStyle` 不再在这里读 —— 转场动画的**风格分派**
+        // 已移进 `ShellTransitionHost`（它内部读 LocalUiStyle）。
+        // 原来这行在抽取组件后成了悬空变量（读了不用）。
 
         // ⭐ v1.19.84 导航串页专项：**统一的转场交互锁**。
         //

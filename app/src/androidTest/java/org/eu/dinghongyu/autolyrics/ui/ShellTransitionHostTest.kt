@@ -25,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.runtime.CompositionLocalProvider
+import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
+import org.eu.dinghongyu.autolyrics.ui.theme.UiStyle
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
@@ -167,9 +171,9 @@ class ShellTransitionHostTest {
         target = "B"
         // 推进到"转场中段"。
         //
-        // 屏蔽期是 500ms（见 ShellTransitionHost.TRANSITION_BLOCK_MS），
-        // 这里推进 250ms —— 明确处于屏蔽期内，且 AnimatedContent 的动画
-        // 也还在跑（弹簧约 350~450ms）。两个条件同时成立才是有意义的检查。
+        // v1.19.90：屏蔽层现在跟随 `transition.isRunning`（真实动画状态），
+        // 不再有固定时长常量。M3E 弹簧（0.8 / 380）实际约 350~420ms，
+        // 推进 250ms 必定仍在转场中。
         compose.mainClock.advanceTimeBy(250)
 
         // 此时屏蔽层必须在
@@ -248,7 +252,7 @@ class ShellTransitionHostTest {
         repeat(20) { round ->
             val next = if (round % 2 == 0) "B" else "A"
             target = next
-            compose.mainClock.advanceTimeBy(1_500)   // 远超 500ms 屏蔽期 + 动画结束
+            compose.mainClock.advanceTimeBy(1_500)   // 远超两种风格的弹簧时长
 
             // ⚠️ 这里必须是**真断言**。
             //
@@ -293,7 +297,7 @@ class ShellTransitionHostTest {
         target = "B"
         compose.mainClock.advanceTimeBy(50)
         target = "C"
-        // 第二次 LaunchedEffect 重新计时 500ms，这里推进 100ms → 仍在屏蔽期
+        // 第二次转场已启动（isRunning 重新为 true），推进 100ms → 仍在转场中
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithTag("transition_blocker").assertExists()
 
@@ -335,7 +339,7 @@ class ShellTransitionHostTest {
             // 每次先确认屏蔽层还在（否则后面的断言就没有意义）
             compose.onNodeWithTag("transition_blocker").assertExists()
             touchWhereNodeIs("page_B-button")
-            compose.mainClock.advanceTimeBy(50)   // 累计 40+250=290ms，仍在 500ms 内
+            compose.mainClock.advanceTimeBy(50)   // 累计 40+250=290ms，仍在转场中
         }
         // 等动画彻底结束 + 再等一段（若事件被缓存，这段时间会回放）
         compose.mainClock.advanceTimeBy(5_000)
@@ -344,4 +348,176 @@ class ShellTransitionHostTest {
             "转场期间的 5 次点击必须作废，不得在结束后回放（实际 $clicks）"
         }
     }
+
+    // ---------------- v1.19.90：风格分派 + 语义隔离 ----------------
+
+    /**
+     * ⭐ **MIUIX 风格下转场期间的点击也必须被拦**（任务书 2.1 + 2.2 验收）。
+     *
+     * ## 为什么这条必须单独测
+     *
+     * MIUIX 弹簧（0.75 / StiffnessMediumLow）比 M3E（0.8 / 380）更软、更久。
+     * v1.19.87 用固定 500ms 屏蔽，若只恢复风格分派而不改屏蔽判据，
+     * MIUIX 会在动画还在跑时就撤掉屏蔽 → **串页复活**。
+     *
+     * 现在屏蔽层跟随 `transition.isRunning`，所以两种风格都该被完整覆盖。
+     */
+    @Test
+    fun miuixStyle_blocksClicksDuringTransition() {
+        val clicks = mutableListOf<String>()
+        var target by mutableStateOf("A")
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalUiStyle provides UiStyle.MIUIX) {
+                ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                    FakePage(tag = "page_$t", label = t, clicks = clicks)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+
+        target = "B"
+        compose.mainClock.advanceTimeBy(250)   // MIUIX 弹簧更久，250ms 必定还在转场
+
+        compose.onNodeWithTag("transition_blocker").assertExists()
+        touchWhereNodeIs("page_B-button")
+        compose.mainClock.advanceTimeBy(3_000)
+
+        assert(clicks.isEmpty()) { "MIUIX 转场期间的点击必须被拦，实际 $clicks" }
+    }
+
+    /**
+     * ⭐ **MIUIX 转场结束后必须能正常点击**（不能长期锁住界面）。
+     *
+     * 这条与上一条配对：只证明"拦得住"不够，还要证明"该放的时候放得开"。
+     * 若屏蔽层判据永远为 true（例如 isRunning 失效退化成恒真），
+     * 上一条会通过、这一条会失败。
+     */
+    @Test
+    fun miuixStyle_allowsClicksAfterTransitionEnds() {
+        val clicks = mutableListOf<String>()
+        var target by mutableStateOf("A")
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalUiStyle provides UiStyle.MIUIX) {
+                ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                    FakePage(tag = "page_$t", label = t, clicks = clicks)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        target = "B"
+        compose.mainClock.advanceTimeBy(3_000)   // 远超 MIUIX 弹簧时长
+
+        compose.onNodeWithTag("transition_blocker").assertDoesNotExist()
+        touchWhereNodeIs("page_B-button")
+        compose.mainClock.advanceTimeBy(200)
+
+        assertEquals("MIUIX 动画结束后点击应生效", listOf("B"), clicks)
+    }
+
+    /**
+     * ⭐⭐ **无障碍语义点击也必须被拦住**（任务书 2.3 验收）。
+     *
+     * ## 这条测的是什么
+     *
+     * `performClick()` **不走指针命中测试** —— 它直接派发
+     * `SemanticsActions.OnClick`。修复前的屏蔽层只有 `pointerInput`，
+     * 所以这种点击会**穿过屏蔽层打到旧页面**。
+     *
+     * 现在屏蔽层带 `clearAndSetSemantics {}`，它占据语义层最上层，
+     * 于是下面旧内容的语义不可被命中。
+     *
+     * ## 期望
+     *
+     * 用 `performClick()` 点按钮，要么抛异常（节点不可达），
+     * 要么点到但**不记录**（被屏蔽）。两种都可接受，
+     * 关键是 `clicks` 必须保持为空。
+     */
+    @Test
+    fun semanticsClickDuringTransition_isBlocked() {
+        val clicks = mutableListOf<String>()
+        var target by mutableStateOf("A")
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                FakePage(tag = "page_$t", label = t, clicks = clicks)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+
+        target = "B"
+        compose.mainClock.advanceTimeBy(250)
+        compose.onNodeWithTag("transition_blocker").assertExists()
+
+        // 语义动作点击（模拟 TalkBack）—— 与指针路径完全不同的入口
+        runCatching { compose.onNodeWithTag("page_B-button").performClick() }
+        compose.mainClock.advanceTimeBy(3_000)
+
+        assert(clicks.isEmpty()) {
+            "无障碍语义点击不应穿过屏蔽层（实际 $clicks）。" +
+                "若这条失败，说明 clearAndSetSemantics 没有起作用。"
+        }
+    }
+
+    /**
+     * 语义点击在**转场结束后**必须恢复正常 —— 不能为了防穿透而永久破坏无障碍。
+     */
+    @Test
+    fun semanticsClickAfterTransition_works() {
+        val clicks = mutableListOf<String>()
+        var target by mutableStateOf("A")
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                FakePage(tag = "page_$t", label = t, clicks = clicks)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        target = "B"
+        compose.mainClock.advanceTimeBy(3_000)
+
+        compose.onNodeWithTag("transition_blocker").assertDoesNotExist()
+        compose.onNodeWithTag("page_B-button").performClick()
+        compose.mainClock.advanceTimeBy(200)
+
+        assertEquals("转场结束后无障碍点击应正常", listOf("B"), clicks)
+    }
+
+    /**
+     * ⭐ 反向转场（B → A，与进入方向相反）期间也必须拦住。
+     *
+     * 任务书 2.4 要求测"快速反向转场"。
+     */
+    @Test
+    fun reverseTransition_alsoBlocks() {
+        val clicks = mutableListOf<String>()
+        var target by mutableStateOf("A")
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                FakePage(tag = "page_$t", label = t, clicks = clicks)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+
+        target = "B"
+        compose.mainClock.advanceTimeBy(2_000)   // 先稳定到 B
+        compose.onNodeWithTag("page_B").assertIsDisplayed()
+
+        // 反向：B → A，转场中途点 A 的按钮
+        target = "A"
+        compose.mainClock.advanceTimeBy(150)
+        compose.onNodeWithTag("transition_blocker").assertExists()
+        touchWhereNodeIs("page_A-button")
+        compose.mainClock.advanceTimeBy(3_000)
+
+        assert(clicks.isEmpty()) { "反向转场期间点击必须被拦，实际 $clicks" }
+    }
+
 }

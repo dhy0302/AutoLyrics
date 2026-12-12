@@ -29,6 +29,77 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.90 · build168
+
+### Fixes: the transition lock was tying itself to a guessed duration, and the style split had been dropped / 交互锁建立在猜测的时长上，且风格分派被丢掉
+
+**English**
+
+No new features. Two regressions from the previous round, plus one gap in the lock itself.
+
+**The MIUIX style had silently stopped being applied.** When the transition logic moved into
+`ShellTransitionHost`, the `when (uiStyle)` branch did not come with it — both styles were
+being animated with the M3 Expressive spring, and `styleSpringOffset()` became an unused
+function. That is a real regression for anyone who picked MIUIX, and it matters beyond
+looks: the MIUIX spring is softer and longer than the M3E one, which directly decides
+whether the lock covers the whole animation.
+
+**The lock was built on a guessed 500 ms.** Since `AnimatedContent` builds its own internal
+transition, the previous implementation approximated "is the animation still running" by
+counting 500 ms of frames. With only the M3E spring in use that happened to be long enough.
+Restore the MIUIX split without changing the lock and the layer is removed while the old
+page is still sliding — reintroducing exactly the bug this was meant to fix.
+
+Both problems have one root cause and one fix: hold the transition ourselves and share it.
+`Transition<T>.AnimatedContent(...)` is an overload that animates from a caller-supplied
+transition instead of creating one internally, and the documentation states that enter, exit
+and size animations created inside it are added to that transition. So the lock now asks
+`transition.isRunning` — the animation system's own state — instead of counting frames.
+There is no duration constant left to keep in sync, interruption and reversal are handled by
+the animation system rather than by bookkeeping, and both springs are covered automatically.
+
+**The lock only covered touch, not accessibility.** `performClick` dispatches
+`SemanticsActions.OnClick` directly and never goes through pointer hit testing — the project's
+own test comments say so. A `pointerInput` layer therefore cannot stop TalkBack from
+activating the page that is sliding away. The blocker now also carries
+`clearAndSetSemantics {}`, which empties its own semantics subtree and sits above the content,
+so the outgoing page cannot be reached semantically. The layer is not composed at all once the
+transition ends, so accessibility is unaffected outside transitions.
+
+**Tests**: five added — MIUIX blocks during, MIUIX allows after, semantics click blocked
+during, semantics click works after, and reverse transitions. Existing six are unchanged.
+
+**中文**
+
+本版**不含新功能**。上一轮留下两个回归，加上交互锁本身的一个缺口。
+
+**MIUIX 风格已经悄悄失效。** 转场逻辑搬进 `ShellTransitionHost` 时，`when (uiStyle)`
+那段没有一起搬 —— 两种风格都在用 M3 Expressive 的弹簧，`styleSpringOffset()` 变成
+没人调用的函数。选 MIUIX 的用户拿到的是别家的动效语言，这是实打实的回归；而且它的
+影响不止观感：MIUIX 弹簧比 M3E 更软、更久，**直接决定交互锁能不能覆盖完整动画**。
+
+**交互锁建立在猜出来的 500ms 上。** `AnimatedContent` 内部自建 transition，
+上一版只好用"累计 500ms 帧时间"来近似"动画是否还在跑"。只用 M3E 时这个数刚好够。
+但如果只恢复 MIUIX 分派而不动锁，屏蔽层会在旧页还在滑动时就被撤掉 ——
+**正好把要修的 bug 又请回来**。
+
+两个问题同一个根因、同一个修法：**自己持有 transition，然后共享它**。
+`Transition<T>.AnimatedContent(...)` 是一个重载，从调用方提供的 transition 驱动动画，
+而不是自己新建；官方文档也写明它内部创建的 enter / exit / size 动画会注册到那条
+transition 上。于是锁改为询问 `transition.isRunning` —— 动画系统自己的状态 ——
+而不是数帧。不再有任何时长常量需要同步，中断与反向由动画系统处理而不是靠记账，
+两种弹簧也自动都被覆盖。
+
+**锁只盖住了触摸，没盖住无障碍。** `performClick` 直接派发
+`SemanticsActions.OnClick`，**从不经过指针命中测试** —— 项目自己的测试注释就这么写的。
+所以只有 `pointerInput` 的一层拦不住 TalkBack 去操作正在滑出的那一页。
+屏蔽层现在额外带 `clearAndSetSemantics {}`：清空它自己的语义子树，同时位于内容之上，
+于是退出的页面无法被语义命中。转场结束后这一层整个不渲染，因此转场之外无障碍不受影响。
+
+**测试**：新增 5 项 —— MIUIX 转场期间拦截、MIUIX 转场结束后可点、
+语义点击期间被拦、语义点击结束后可用、反向转场。原有 6 项不变。
+
+---
 ## v1.19.89 · build167
 
 ### Fixes: backup rules had an illegal domain and tripped a release lint check / 备份规则用了非法 domain，触发了 release lint 拦截
