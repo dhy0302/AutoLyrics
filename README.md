@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.77-build155` (version name +
+Every release has its own tag, formatted as `v1.19.78-build156` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.77-build155-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.78-build156-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
@@ -200,14 +200,29 @@ still penalised.
 
 ### Cache
 
-| Type | Lifetime | Notes |
+| Layer | Lifetime | Notes |
 | --- | --- | --- |
-| Memory cache | 64-slot LRU | Switching back and forth does not re-read files |
-| Disk hit | 30 days (default) | Stores the raw text plus the translation; parsing happens on read |
-| Disk miss | 3 days (default) | Negative cache, timestamps only, so the same song does not hammer the network |
+| Memory cache | 64-slot LRU | Entries carry a creation time and are re-checked against the configured lifetime on every read. Process-local only. |
+| Disk — timeline lyric | **Unlimited by default** | Raw text plus translation; parsed on read. Configurable under Settings → Advanced. |
+| Disk — "no lyrics found" | 3 days by default | Negative cache, timestamps only, so a genuinely lyric-less song does not hammer the network on every play. |
 
-Both lifetimes are user-configurable under **Settings → Advanced**; the values
-above are the defaults when the user has not changed them.
+The two disk lifetimes are **independent**: a one-day lyric lifetime does not expire
+a three-day "not found" record, and vice versa. Setting a lifetime to 0 means
+unlimited.
+
+**Eviction** follows the file's *last access* time, so a song you replay often stays
+cached even if it was written long ago. Creation time (used for expiry) and access
+time (used for eviction) are stored separately — reads refresh one and never touch
+the other.
+
+**Capacity** has two independent limits (file count and total bytes). Either one being
+exceeded triggers eviction until both are satisfied. Eviction runs once at startup and
+then every eighth cache write, so lowering a limit takes effect without restarting the
+app. Lowering it in Settings → Advanced also triggers an immediate pass.
+
+The figures shown in Settings → Advanced describe the **lyrics cache only** —
+`cacheDir/lyrics`. Cover images and other caches live elsewhere and are excluded, so the
+displayed usage and the two capacity limits always refer to the same set of files.
 
 **Only "we looked and there is nothing" writes a negative cache**: a result
 that failed because of a network or API error is not cached. Otherwise a

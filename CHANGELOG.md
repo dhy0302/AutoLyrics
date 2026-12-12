@@ -29,6 +29,49 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.78 · build156
+
+### Fixes: settings page now reports and enforces the same files / 设置页现在报告并约束同一批文件
+
+**English**
+
+No new features. This closes the loop on the cache sliders.
+
+**The usage figure describes the lyrics cache, not the whole cache directory.** It used
+to sum everything under `cacheDir` — dominated by cover images — while the limits only
+managed `cacheDir/lyrics`. A phone with 100 MB of covers and a few hundred KB of lyrics
+would show "100 MB used" next to a 20 MB limit and never evict anything. It now shows
+lyric bytes / file count against the configured caps, and says explicitly that covers are
+not counted.
+
+**Lowering a limit takes effect immediately.** The two capacity sliders previously only
+affected the next process start. Changing either one now triggers a debounced eviction
+(400 ms after the user stops dragging, so a drag does not fire dozens of directory scans)
+and the usage figure refreshes afterwards.
+
+**The README no longer claims a 30-day default.** The lyric cache lifetime has defaulted
+to *unlimited* since it became configurable; the disk table still said 30 days. The table
+now states unlimited, notes that the two disk lifetimes are independent, and documents
+that eviction is access-based while expiry is creation-based.
+
+**中文**
+
+本版**不含新功能**。把缓存滑块的闭环补齐。
+
+**占用数字描述的是歌词缓存，不是整个缓存目录。** 原来统计 `cacheDir` 下所有东西
+（大头是封面图），而容量上限只管 `cacheDir/lyrics`。封面 100MB、歌词几百 KB 的手机，
+会显示"已用 100MB"配一个 20MB 的上限，却永远不会淘汰任何东西。现在显示的是
+歌词字节数 / 文件数 对照配置的上限，并明确标注不含封面。
+
+**调小上限立即生效。** 两个容量滑块原来只影响下次进程启动。现在改动任一项都会触发
+一次防抖淘汰（用户停手 400ms 后，避免一次拖动触发几十次目录扫描），完成后刷新占用数字。
+
+**README 不再声称默认 30 天。** 歌词有效期自从可配置以来默认就是**无限**，
+而磁盘表格还写着 30 天。现在表格写明无限，并说明两个磁盘有效期相互独立、
+淘汰按访问时间而过期按创建时间。
+
+---
+
 ## v1.19.77 · build155
 
 ### Fixes: disk cache tests were not feeding the TTL they asserted on / 磁盘缓存测试没有把被断言的 TTL 喂进去

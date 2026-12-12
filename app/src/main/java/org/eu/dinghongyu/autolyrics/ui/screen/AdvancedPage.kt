@@ -17,6 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,7 +29,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eu.dinghongyu.autolyrics.i18n.tr
-import org.eu.dinghongyu.autolyrics.util.CacheCleaner
+import org.eu.dinghongyu.autolyrics.lyric.LyricCacheStats
+import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
@@ -54,15 +60,52 @@ import org.eu.dinghongyu.autolyrics.util.SettingsStore
  * 不需要任何额外适配。颜色也全部取 MaterialTheme.colorScheme，
  * 因此明暗、强调色、OLED 纯黑、动态取色都自动生效。
  */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun AdvancedPage() {
     val s by SettingsStore.settings.collectAsState()
     val ctx = LocalContext.current
 
-    // 当前磁盘占用，动态显示，方便判断容量上限设得是否合理。
-    var cacheBytes by remember { mutableStateOf(-1L) }
-    LaunchedEffect(Unit) {
-        cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
+    // ⭐ v1.19.77 第五轮（任务书 6.2 / 6.3 / C13）：
+    // **统计口径必须与容量上限管理的对象一致**。
+    //
+    // 修复前用的是 `CacheCleaner.sizeBytes(ctx)` —— 那是整个 `cacheDir`，
+    // 大头是 Coil 的封面缓存（可能上百 MB），而 `prune()` 只管
+    // `cacheDir/lyrics`。于是封面占 100MB、歌词只有几百 KB 时，
+    // 界面显示"已用 100MB"，而 20MB 的歌词上限**永远不触发** ——
+    // 两个数字说的根本不是同一批文件。
+    //
+    // 现在显示歌词缓存的真实占用 + 文件数（与 prune 同口径），
+    // 用户才能真正判断两个滑块设得合不合理。
+    var stats by remember { mutableStateOf<LyricCacheStats?>(null) }
+
+    // 统计刷新的触发点（任务书 6.3）：
+    //  · 进入页面
+    //  · 容量设置变化并完成 prune 后
+    //  · 清理全部缓存后（由 MaintenanceSection 回调）
+    // 用 statsVersion 自增而不是在每处直接调 IO —— 避免重复代码。
+    var statsVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(statsVersion) {
+        stats = withContext(Dispatchers.IO) { LyricRepository.cacheStats() }
+    }
+
+    // ⭐ 容量设置变化后**防抖**触发一次 prune（任务书 4.2 / C09）。
+    //
+    // 拖动滑块会连续触发几十次 update。若每次都 prune，就是几十次
+    // 目录扫描 —— 那正是任务书禁止的"每次改动都扫目录"。
+    // 用 snapshotFlow + debounce 等用户停手，再清一次。
+    //
+    // 依赖 cacheMaxFiles / cacheMaxMegabytes 两个值：
+    // 只有容量变化才需要 prune；改 TTL 不需要（TTL 是读取时判定的）。
+    LaunchedEffect(s.cacheMaxFiles, s.cacheMaxMegabytes) {
+        snapshotFlow { s.cacheMaxFiles to s.cacheMaxMegabytes }
+            .drop(1)          // 跳过首次发射（进入页面不该触发一次清理）
+            .debounce(400)    // 用户停手 400ms 后
+            .collect {
+                withContext(Dispatchers.IO) { LyricRepository.requestDiskPrune() }
+                // 清理完再取一次统计，让界面立刻反映新占用
+                statsVersion++
+            }
     }
 
     Column {
@@ -181,11 +224,22 @@ fun AdvancedPage() {
                     "Both limits are off. The cache grows until Android reclaims space on its own.", "目前兩項皆不限。快取會持續成長，直到系統空間不足時由 Android 自行清理。",
                 )
             } else {
+                // ⭐ v1.19.77：显示**歌词缓存**的真实占用（与容量上限同口径），
+                // 而不是整个 cacheDir（那里大头是封面图）。
+                val used = stats?.totalBytes ?: 0L
+                val count = stats?.fileCount ?: 0
+                val maxLabel = if (s.cacheMaxMegabytes <= 0) {
+                    tr("不限", "unlimited", "不限")
+                } else {
+                    "${s.cacheMaxMegabytes} MB"
+                }
+                // ⚠️ 这里刻意**不用 `+` 拼接**：静态检查会把每个拼接片段
+                // 当成独立字符串字面量，从而误报"未接入 tr()"。
+                // 代价是单行较长，但换来检查脚本能正常工作。
                 tr(
-                    "当前占用 ${CachePolicy.formatBytes(if (cacheBytes >= 0) cacheBytes else 0)}；" +
-                        "任一项超限时按最久未使用删除最旧的文件。",
-                    "Currently using ${CachePolicy.formatBytes(if (cacheBytes >= 0) cacheBytes else 0)}; " +
-                        "when either limit is exceeded, the least recently used files are removed first.",
+                    "歌词缓存 ${CachePolicy.formatBytes(used)} / $maxLabel，共 $count 个文件；任一项超限时按最久未使用删除最旧的文件（不含封面等其它缓存）。",
+                    "Lyrics cache ${CachePolicy.formatBytes(used)} / $maxLabel, $count files; when either limit is exceeded the least recently used files go first (cover images and other caches are not counted).",
+                    "歌詞快取 ${CachePolicy.formatBytes(used)} / $maxLabel，共 $count 個檔案；任一項超限時依最久未使用刪除最舊的檔案（不含封面等其它快取）。",
                 )
             }
         )
