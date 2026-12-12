@@ -44,8 +44,37 @@ import org.junit.Test
  */
 class PerformanceBaselineTest {
 
+    private companion object {
+        /**
+         * 运行环境标注。
+         *
+         * 写死在代码里而不是读环境变量，是因为这个类**只会在 CI 的
+         * JVM 单测里跑**；如果在别的环境跑，这个标签会明显不对，
+         * 反而提醒读者"数字不能跨环境比较"。
+         */
+        const val ENV_LABEL = "CI-ubuntu-latest-JDK21 (shared runner)"
+    }
+
     // ---------------- 工具 ----------------
 
+    /**
+     * 【旧方法，保留】只取最快一轮。
+     *
+     * ## 为什么保留
+     *
+     * 任务书要求「保留现有测试，不要直接删除」。而且它对**发现严重退化**
+     * 仍然有效：如果一个操作从 2ms 变成 200ms，min-of-5 照样能看出来。
+     *
+     * ## 为什么它不够（第三阶段审计 P0-2）
+     *
+     * 1. 取 min 会**系统性低估**真实耗时：它反映的是"最理想调度"。
+     * 2. 丢失分布信息——某一轮被 GC 打断，min 把这次噪音藏起来了，
+     *    代价是 5 个样本只用了 1 个。
+     * 3. 在 CI 共享 runner 上，有可能**偶然取到一次极快值**，
+     *    从而掩盖中位数已经退化。
+     *
+     * 新增的 [benchStats] 用中位数 + 分位数解决这些问题。
+     */
     private inline fun bench(
         name: String,
         rounds: Int = 5,
@@ -62,8 +91,91 @@ class PerformanceBaselineTest {
             if (elapsed < best) best = elapsed
         }
         // 取最快一轮（受 GC/调度噪音影响最小）
-        println("[bench] $name: best=${best / 1_000_000.0} ms")
+        println("[bench] $name: best=${best / 1_000_000.0} ms (legacy min-of-$rounds)")
         return best
+    }
+
+    /** 一次多轮测量的统计结果。 */
+    private data class BenchStats(
+        val name: String,
+        val warmup: Int,
+        val rounds: Int,
+        val minMs: Double,
+        val medianMs: Double,
+        val p90Ms: Double,
+        val p95Ms: Double,
+        val maxMs: Double,
+    ) {
+        /** 一行摘要，带上环境标注与"这只是回归门槛"的声明。 */
+        fun report(): String = buildString {
+            append("[bench-stats] name=$name warmup=$warmup rounds=$rounds\n")
+            append(
+                "              min=%.3fms median=%.3fms p90=%.3fms p95=%.3fms max=%.3fms\n"
+                    .format(minMs, medianMs, p90Ms, p95Ms, maxMs)
+            )
+            append("              env=$ENV_LABEL  (REGRESSION GUARD — not device perf)")
+        }
+    }
+
+    /**
+     * 多轮统计测量（v1.19.71 新增，第三阶段 P0-2）。
+     *
+     * ## 方法
+     *
+     * - 预热 [warmup] 轮（默认 3）：让 JIT 达到稳定状态，不计入统计
+     * - 正式测量 [rounds] 轮（默认 30）：记录每一轮耗时
+     * - 输出 min / median / P90 / P95 / max
+     *
+     * ## 为什么断言用中位数
+     *
+     * - **min** 会被"偶然的一次好调度"带偏，系统性低估
+     * - **mean** 会被一次 GC 严重拉高
+     * - **median** 对两者都稳健：一半样本比它快，一半比它慢
+     *
+     * ## ⚠️ P95 的样本量限制
+     *
+     * 30 个样本下 P95 只有约 1.5 个样本在它之上，统计意义有限。
+     * 输出它主要是为了**发现长尾**（例如偶发的 10 倍慢），
+     * 不用于精确断言。断言只看中位数。
+     *
+     * ## ⚠️ 这**不是**设备性能报告
+     *
+     * CI 是共享 runner，CPU 型号、邻居负载、cgroup 限额都不可控。
+     * 数字只在**同一类 runner 的多次运行之间**可比，
+     * 不能与真机、也不能与本地开发机比较。
+     */
+    private inline fun benchStats(
+        name: String,
+        warmup: Int = 3,
+        rounds: Int = 30,
+        block: () -> Unit,
+    ): BenchStats {
+        repeat(warmup) { block() }
+
+        val samples = LongArray(rounds)
+        for (i in 0 until rounds) {
+            val t0 = System.nanoTime()
+            block()
+            samples[i] = System.nanoTime() - t0
+        }
+        val sorted = samples.sortedArray()
+        fun pct(p: Double): Double {
+            // 最近秩法：p=0.95、n=30 → 索引 28（0-based），即第 29 个
+            val idx = ((sorted.size - 1) * p).toInt().coerceIn(0, sorted.size - 1)
+            return sorted[idx] / 1_000_000.0
+        }
+        val stats = BenchStats(
+            name = name,
+            warmup = warmup,
+            rounds = rounds,
+            minMs = sorted.first() / 1_000_000.0,
+            medianMs = pct(0.50),
+            p90Ms = pct(0.90),
+            p95Ms = pct(0.95),
+            maxMs = sorted.last() / 1_000_000.0,
+        )
+        println(stats.report())
+        return stats
     }
 
     // ---------------- 歌词解析 ----------------
@@ -95,6 +207,15 @@ class PerformanceBaselineTest {
         assertTrue(
             "200 行 LRC 单次解析耗时 ${perParseMs}ms，超过 50ms 上限，疑似退化为 O(n²)",
             perParseMs < 50.0,
+        )
+
+        // v1.19.71：中位数口径（比 min 更抗噪音）
+        val st = benchStats("parse200Lrc", warmup = 3, rounds = 30) {
+            LyricParser.parse(lrc)
+        }
+        assertTrue(
+            "parse200Lrc 中位数 ${st.medianMs}ms 超过 50ms 回归门槛",
+            st.medianMs < 50.0,
         )
     }
 
@@ -172,6 +293,17 @@ class PerformanceBaselineTest {
             "单次归一化 ${perCallUs}μs 超 100μs 上限，疑似正则被重新编译",
             perCallUs < 100.0,
         )
+
+        // v1.19.71：归一化是最热路径（每首歌每源约 240 次），
+        // 用中位数守住。500 次一组，30 组。
+        val st = benchStats("normalize500", warmup = 3, rounds = 30) {
+            repeat(500) { TextMatch.normalize(title) }
+        }
+        val perCallUsMedian = st.medianMs * 1000.0 / 500.0
+        assertTrue(
+            "归一化中位数 ${perCallUsMedian}μs/次 超 100μs 回归门槛（疑似正则被重编译）",
+            perCallUsMedian < 100.0,
+        )
     }
 
     /** 相似度计算（Levenshtein，O(n×m)）。 */
@@ -218,6 +350,24 @@ class PerformanceBaselineTest {
             "单帧 FFT ${perFrameUs}μs 超过 11.6ms 实时预算，分析会跟不上",
             perFrameUs < 11_600.0,
         )
+
+        // v1.19.71：FFT 单独记录中位数与长尾。
+        // 这是**唯一有硬实时约束**的基准：44.1kHz / 步长 512 → 86 帧/秒
+        // → 单帧必须 < 11.6ms，否则分析跟不上实时，触感会滞后。
+        // 长尾（p95/max）在这里比中位数更值得警惕：
+        // 偶发的 20ms 单帧会造成一次可感知的卡顿。
+        val st = benchStats("fft2048", warmup = 3, rounds = 30) {
+            for (i in 0 until n) fft.real[i] = (i % 100).toFloat()
+            fft.imag.fill(0f)
+            fft.transform()
+            fft.magnitudeSpectrum()
+        }
+        assertTrue(
+            "FFT 中位数 ${st.medianMs}ms 超过 11.6ms 实时预算",
+            st.medianMs < 11.6,
+        )
+        println("[bench-stats] FFT 长尾检查：p95=${st.p95Ms}ms max=${st.maxMs}ms " +
+            "（实时阈值 11.6ms，p95 接近阈值说明抖动偏大）")
     }
 
     /**
@@ -260,6 +410,24 @@ class PerformanceBaselineTest {
         assertTrue(
             "完整分析单帧 ${perFrameUs}μs 超实时预算",
             perFrameUs < 11_600.0,
+        )
+
+        // v1.19.71：完整链路单独记录（与纯 FFT 分开，见任务书 3.7）
+        // 完整链路包含 PCM 解码 + 加窗 + FFT + 频段能量 + 瞬态检测，
+        // 比纯 FFT 更接近真实负载。
+        val st = benchStats("fullAnalyze4096B", warmup = 3, rounds = 30) {
+            out.clear()
+            analyzer.analyzeAll(bytes, bytes.size, 0L, out)
+        }
+        val frames = analyzer.framesLastBatch.coerceAtLeast(1)
+        val perFrameMedianMs = st.medianMs / frames
+        println(
+            "[bench-stats] fullAnalyze 中位数 ${st.medianMs}ms/批，" +
+                "约 $frames 帧/批 → ${perFrameMedianMs}ms/帧"
+        )
+        assertTrue(
+            "完整分析中位数 ${perFrameMedianMs}ms/帧 超 11.6ms 实时预算",
+            perFrameMedianMs < 11.6,
         )
     }
 

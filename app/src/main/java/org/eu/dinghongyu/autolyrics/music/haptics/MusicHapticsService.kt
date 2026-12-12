@@ -292,7 +292,16 @@ class MusicHapticsService : Service() {
         MusicHapticsStatus.update { it.copy(captureState = CaptureState.STARTING, captureDetail = null) }
 
         val settings = SettingsStore.current()
-        val session = AudioCaptureSession(mp)
+        // v1.19.71（第三阶段 P1-2）：通过工厂创建，便于测试注入 Fake。
+        //
+        // 默认实现与之前**完全一致**（同一个构造函数、同样的参数）。
+        // 加这一层只是因为 `AudioCaptureSession` 内部直接 new AudioRecord，
+        // 在 JVM/instrumentation 里都无法替换，导致容错逻辑（read 返回负数、
+        // 协程取消、PCM 全空）没有任何自动化覆盖。
+        //
+        // 为什么不用依赖注入框架：为一个注入点引入 Hilt/Koin 是过度设计，
+        // 一个 @Volatile 的 lambda 足够，且不影响任何现有调用路径。
+        val session = CaptureFactory.create(mp)
         captureSession = session
 
         val failure = session.start()
@@ -635,5 +644,42 @@ class MusicHapticsService : Service() {
         /** 构造停止 Intent。 */
         fun stopIntent(context: Context): Intent =
             Intent(context, MusicHapticsService::class.java).apply { action = ACTION_STOP }
+    }
+}
+
+/**
+ * 音频捕获会话的创建工厂（v1.19.71 第三阶段 P1-2 新增）。
+ *
+ * ## 为什么需要它
+ *
+ * `AudioCaptureSession` 内部直接 `new AudioRecord(...)`，无法在测试里替换。
+ * 于是服务的容错路径——`read()` 返回负数要停止循环、协程取消后不能再读、
+ * PCM 全空要进 NO_AUDIO_DATA——**完全没有自动化保护**。
+ *
+ * ## 设计约束
+ *
+ * - **默认值就是原来的调用**，不改任何行为
+ * - 无依赖注入框架（为一个注入点引框架是过度设计）
+ * - `@Volatile` 保证测试线程改动对服务线程可见
+ *
+ * ## 使用约定
+ *
+ * 生产代码**不得**修改 [create]。只有测试的 setUp/tearDown 可以临时替换，
+ * 且必须复原（见 `MusicHapticsCaptureTest`）。
+ */
+internal object CaptureFactory {
+
+    /**
+     * 默认：真实实现。
+     *
+     * 参数是 `MediaProjection`，因为 `AudioCaptureSession` 需要它拿 audioPlaybackCaptureConfig。
+     */
+    @Volatile
+    var create: (android.media.projection.MediaProjection) -> AudioCapture =
+        { mp -> AudioCaptureSession(mp) }
+
+    /** 仅测试用：恢复默认实现。 */
+    fun reset() {
+        create = { mp -> AudioCaptureSession(mp) }
     }
 }

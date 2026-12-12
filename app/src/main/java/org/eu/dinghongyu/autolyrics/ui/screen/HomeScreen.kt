@@ -20,7 +20,6 @@ import android.view.WindowManager
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -94,7 +93,10 @@ import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumAccent
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumColors
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumCover
 import org.eu.dinghongyu.autolyrics.util.Permissions
-import org.eu.dinghongyu.autolyrics.util.AlbumTextColor
+import org.eu.dinghongyu.autolyrics.ui.theme.LYRIC_DIM_ALPHA
+import org.eu.dinghongyu.autolyrics.ui.theme.resolveGlassColor
+import org.eu.dinghongyu.autolyrics.ui.theme.resolveSolidLyricColor
+import org.eu.dinghongyu.autolyrics.ui.theme.resolveTranslucentLyricColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.delay
 
@@ -259,16 +261,10 @@ fun HomeScreen(
     val themeLyricColor = remember(
         backdropColor, playerTheme, settings.inAppTextColor,
     ) {
-        // 背景还没上报（封面刚切、Palette 还没算完）→ 用主题的典型背景兜底。
-        // 浅色流光 = 白蒙层提亮后的亮底，深色流光 = 黑蒙层压暗后的暗底。
-        val bg = if (backdropColor != 0) {
-            backdropColor
-        } else if (playerTheme.isDarkTheme) {
-            0xFF141210.toInt()
-        } else {
-            0xFFF2EFEA.toInt()
-        }
-        AlbumTextColor.translucentTextColorFor(background = bg)
+        // v1.19.71：逻辑已提到 ui/theme/LyricTheme.kt（纯函数，可单测）。
+        // 行为完全不变——原来这里的兜底背景选择在两个 remember 块里
+        // 各写了一遍，现在共用 resolveBackdropForContrast。
+        resolveTranslucentLyricColor(backdropColor, playerTheme.isDarkTheme)
     }
     // v1.19.41：实心 UI（播放条按钮等）专用 —— 半透明色再叠控件自身的
     // 透明度会淡到看不清（v1.19.36 的教训），这里用预合成的不透明版，
@@ -276,14 +272,7 @@ fun HomeScreen(
     val themeLyricColorSolid = remember(
         backdropColor, playerTheme, settings.inAppTextColor,
     ) {
-        val bg = if (backdropColor != 0) {
-            backdropColor
-        } else if (playerTheme.isDarkTheme) {
-            0xFF141210.toInt()
-        } else {
-            0xFFF2EFEA.toInt()
-        }
-        AlbumTextColor.textColorFor(background = bg)
+        resolveSolidLyricColor(backdropColor, playerTheme.isDarkTheme)
     }
     // 封面主色是异步算出来的（Palette 要遍历像素），
     // 直接切会闪一下 —— 平滑过渡 350ms。
@@ -296,15 +285,11 @@ fun HomeScreen(
             label = "lyricColorFromArtwork",
         ).value
     }
-    val lyricDim = lyricColor.copy(alpha = 0.45f)
+    val lyricDim = lyricColor.copy(alpha = LYRIC_DIM_ALPHA)
 
     // v1.19.32：歌词页上的玻璃片底色（按钮、权限卡片等半透明块）。
     // 跟随主题：深色主题压黑、浅色主题提白，否则浅底上会留下突兀黑斑。
-    val glassColor = if (playerTheme.isDarkTheme) {
-        Color.Black.copy(alpha = 0.22f)
-    } else {
-        Color.White.copy(alpha = 0.34f)
-    }
+    val glassColor = Color(resolveGlassColor(playerTheme.isDarkTheme))
     val lyricFontSize = settings.inAppFontSizeSp.sp
 
     // 精简模式：点封面也能切进来（与设置项互为入口）。
