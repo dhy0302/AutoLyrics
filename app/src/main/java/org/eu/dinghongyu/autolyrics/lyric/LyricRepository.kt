@@ -1291,8 +1291,6 @@ object LyricRepository {
     // 留着只会诱导后来者以为"有第二个清理入口"，多一条需要维护的路径。
     // 需要清理请用 `requestDiskPrune()`（suspend，返回时已完成）。
 
-        runCatching { pruneDiskCache() }.isSuccess
-
     /**
      * 歌词缓存真实占用（v1.19.74，任务书 6.2 / C13）。
      *

@@ -29,6 +29,32 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.99 · build177
+
+### Fixes: the body of the removed function was left behind / 被删函数的函数体留在原地
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.98.
+
+Removing `pruneDiskNow()` deleted its signature but not the single expression that made up
+its body, leaving a stray statement inside the class.
+
+This is the same mistake as the previous round's `isValidTimelineLyric` removal: deleting by
+line rather than by balanced braces. The lesson was written down then and not applied here.
+
+**中文**
+
+仅构建修复。行为与 v1.19.98 相同。
+
+删除 `pruneDiskNow()` 时把签名删了、却没删构成函数体的那一行表达式，
+在类里留下一条游离语句。
+
+这与上一轮删 `isValidTimelineLyric` 是**同一个错误**：按行删而不是按括号配平删。
+当时已经把这条教训写下来了，这一轮却没有执行。
+
+---
+
 ## v1.19.98 · build176
 
 ### Cleanup: dead code, an unused parameter, and documentation that no longer matched / 死代码、无用参数、与实现脱节的文档
