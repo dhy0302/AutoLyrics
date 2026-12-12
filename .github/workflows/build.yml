@@ -926,6 +926,49 @@ jobs:
       # 发布后自检：确认 APK 真的挂到了 Release 上。
       # softprops 在 assets 上传失败时可能只打 warning 而不 fail，
       # 导致 job 显示 success 但 Release 页面空无一物。
+      # ⭐ v1.19.71 修复：清掉同 tag 下**非本次构建**的旧资产。
+      #
+      # ## 问题（用户 2026-12-12 报「这里有两版」）
+      #
+      # tag 是 v{versionName}-build{versionCode}。版本号没变就多次 push 时，
+      # softprops/action-gh-release 会复用同一个 Release 页面，
+      # 而 APK 文件名含短 SHA（...-ba06df2-release.apk）→ 文件名不同
+      # → **不覆盖而是追加** → 一个页面堆了 2、3 批包，用户不知道下哪个。
+      # v1.19.69-build147 曾出现 6 个资产（正常 2 个），build148 出现 4 个。
+      #
+      # ## 为什么在 Release **之后**清，而不是之前
+      #
+      # 若先清后传：清理成功但上传失败 → Release 页面变成**空的**，
+      # 比"多两个包"更糟。放在之后，保证任何时候页面上至少有可用的包。
+      #
+      # 只删**文件名不匹配本次 SHA** 的资产，本次构建的两个包始终保留。
+      - name: 清理同 tag 下的过时构建资产
+        if: env.SHOULD_RELEASE == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${{ github.event.inputs.release_tag || steps.artifact.outputs.tag }}"
+          SHA="${{ steps.artifact.outputs.sha }}"
+          echo "目标 tag: $TAG，本次构建 SHA: $SHA"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "该 tag 不存在，跳过"; exit 0
+          fi
+          gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json assets --jq '.assets[].name' | while read -r name; do
+            [ -z "$name" ] && continue
+            # 本次构建的资产：文件名里含本次 SHA → 保留
+            case "$name" in
+              *"-$SHA-"*) echo "  保留（本次构建）: $name" ;;
+              *)
+                echo "  删除（历史构建）: $name"
+                gh release delete-asset "$TAG" "$name" \
+                  --repo "${{ github.repository }}" --yes || true
+                ;;
+            esac
+          done
+          echo "清理完成"
+
       - name: 验证 Release 资产已就位
         if: env.SHOULD_RELEASE == '1'
         env:

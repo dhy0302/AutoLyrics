@@ -29,6 +29,99 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.71 · build149
+
+### Fixes: lyric false-hits, index heartbeat, cache pollution, navigation / 歌词假命中、下标心跳、缓存污染、导航串页
+
+**English**
+
+No new features. This release fixes five real defects plus one UI navigation bug, all
+with tests that would fail without the fix.
+
+**Plain-text lyrics no longer count as a hit.** A source returning lyrics with no
+timestamps made `isPlaceholder()` return `false` ("has plain text, so it's a hit"),
+so the result was returned immediately — no further sources were tried — and written to
+the normal 30-day cache. Symptom: lyrics never scroll, and re-fetching hits the same
+cache entry. Now plain text is kept only as a *fallback*: the search continues for a
+timeline version, and the plain text is returned only if nothing better exists.
+Separately, the disk cache was serialising plain-text lyrics as an empty string
+(their `lines` list is empty; the content lives in `plainText`), so a cached plain-text
+lyric came back as "no lyrics" and stayed that way for 30 days.
+
+**The index heartbeat was reporting health while the index was frozen.**
+`indexHeartbeatAt` and `indexHeartbeatCount` were assigned *after* the
+`runCatching {}.onFailure{}.onSuccess{}` block, i.e. unconditionally. When `indexAt()`
+threw on every frame the heartbeat still updated, so the watchdog never detected it.
+`onSuccess { lastIndexError = null }` also erased the failure state after any single
+success. Both fixed: the heartbeat advances only on success, and the error is cleared
+only on success. Old index coroutines are now actually cancelled (`indexJob.cancel()`)
+instead of being left spinning on a `return@collect`.
+
+**Generation counters are atomic.** `++loadGeneration` is a read-modify-write; two
+concurrent requests could receive the same generation, defeating the stale-result guard
+and letting an old request overwrite a new one — the "I switched songs but the lyrics
+are from the previous one" bug.
+
+**Pinned-source failures no longer poison the negative cache.** Pinning a source that
+returns "no results" wrote that empty result to the negative cache (3 days). After
+unpinning, the automatic search hit that entry and never went online. Cache writes are
+also atomic now (temp file + rename), so a kill mid-write can no longer truncate a
+previously valid cache file.
+
+**Unknown duration no longer costs points.** `durationScore` returns 0.5 when either
+side's duration is unknown, but the weight was still 0.20 — so a perfect title+artist
+match scored 0.90, below the first threshold of 1.00, and the correct song was
+eliminated in round one. Weights are now renormalised when duration is unknown.
+Known-but-mismatched durations are still penalised.
+
+**Navigation fix.** Tapping Settings could land on About, and tapping Lyric sources
+could land on Lab. `AnimatedContent` had no `contentKey`, so during the transition the
+content lambda slot was reused across different pages (`ShellTarget.Sub(ABOUT)` and
+`Sub(LAB)` are the same type) and read the previous enum value.
+
+**中文**
+
+本版**不含新功能**。修复五个真实缺陷 + 一个界面导航 bug，每个都有"不修就会失败"的测试。
+
+**纯文本歌词不再算命中。** 某个源返回没有时间戳的歌词时，`isPlaceholder()`
+第一行是「有纯文本 ⇒ 不是占位 ⇒ 算命中」，于是立刻返回、不再试后面的源，
+并写进普通 30 天缓存。症状：歌词永远不滚动，重取也命中同一缓存。
+现在纯文本只作**降级**：继续找时间轴版本，全部找不到才返回它。
+另外磁盘缓存此前把纯文本歌词序列化成空串（它的 `lines` 是空的，内容在
+`plainText` 里），读回来变成"没有歌词"，而且 30 天不过期。
+
+**下标心跳在索引已冻结时仍上报健康。** `indexHeartbeatAt` 与 `indexHeartbeatCount`
+写在 `runCatching{}.onFailure{}.onSuccess{}` **之后**（无条件执行），所以 `indexAt()`
+每帧抛异常时心跳照样更新，看门狗永远发现不了；`onSuccess { lastIndexError = null }`
+还会在任意一次成功后抹掉失败状态。现已改为只在成功时推进心跳、只在成功时清错误。
+旧的下标协程现在会真正被 `indexJob.cancel()` 取消，而不是留在 `return@collect` 上空转。
+
+**generation 改为原子。** `++loadGeneration` 是读-改-写，两个并发请求可能拿到
+相同代号，使「过期结果保护」失效、旧请求覆盖新请求——就是"切了歌歌词还是上一首的"。
+
+**pin 失败不再污染负缓存。** pin 一个返回"无结果"的源，会把空结果写进负缓存（3 天）；
+取消 pin 后自动搜索命中该条目，再也不联网。缓存写入也改为原子（临时文件 + rename），
+写到一半被杀不会再把原有有效缓存截断。
+
+**时长未知不再扣分。** `durationScore` 在时长未知时返回 0.5，但权重仍占 0.20，
+于是"标题+歌手全对"只有 0.90，低于首轮阈值 1.00，正确的歌在第一轮就被淘汰。
+现在时长未知时重新归一化权重。**时长已知但不匹配仍然扣分**。
+
+**导航修复。** 点「设置」可能进「关于」、点「歌词源」可能进「实验室」。
+`AnimatedContent` 缺 `contentKey`，过渡期间 content lambda 的槽位被不同类型相同的
+页面复用（`ShellTarget.Sub(ABOUT)` 与 `Sub(LAB)` 是同一个类型），读到了上一个枚举值。
+
+### Release hygiene / 发布卫生
+
+Same-version rebuilds no longer pile up APKs in one Release page. The workflow now
+deletes assets from the same tag that do not match the current build SHA, and does so
+**after** a successful upload so the page is never left empty.
+
+同一版本重复构建不再把包堆进同一个 Release 页面。工作流现在会删除同 tag 下
+**文件名不含本次构建 SHA** 的资产，且放在上传**之后**执行，避免页面变空。
+
+---
+
 ## v1.19.70 · build148
 
 ### Engineering: closure of phase-2 open items / 第二阶段遗留事项闭环（无新功能）
