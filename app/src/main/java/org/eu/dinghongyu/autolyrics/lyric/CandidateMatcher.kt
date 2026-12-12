@@ -69,6 +69,35 @@ object CandidateMatcher {
             TextMatch.normalize(c.artist, isArtist = true),
         )
         val duration = TextMatch.durationScore(track.durationMs, c.durationMs)
+        // ⭐ v1.19.72（第四阶段·时长缺失修复）：时长未知时**重新归一化权重**。
+        //
+        // ## 修复前的错误
+        //
+        // `durationScore` 在任一方时长未知时返回 **0.5**（中性分，"不奖不罚"）。
+        // 但权重仍按 0.20 参与计算：
+        //     满分 = 0.55 + 0.25 + 0.20×0.5 = 0.90
+        //
+        // 也就是说「标题完全一致 + 歌手完全一致 + 时长未知」只能得 0.90，
+        // 而 SCORE_LADDER 首轮阈值是 **1.00** —— 这首正确的歌在首轮直接被淘汰，
+        // 要等到第 4 轮（0.90）才可能命中。
+        //
+        // 更糟的是竞争场景：两首同名不同版本的歌，一首时长已知且匹配（1.00）、
+        // 一首时长未知（0.90），后者会被系统性地排到后面——即便它才是对的。
+        //
+        // ## 修法：未知即不参与，其余权重等比放大
+        //
+        // 当任一方时长未知（<=0）时，把 0.20 的份额按 0.55:0.25 的比例
+        // 还给标题与歌手：
+        //     新W_TITLE = 0.55/0.80 = 0.6875
+        //     新W_ARTIST = 0.25/0.80 = 0.3125
+        // 这样「标题+歌手全对」仍是 1.00，不会因缺时长被无故扣分。
+        //
+        // 「有时长但不匹配」的情况**不变**——那是有信息的负面证据，必须扣分。
+        val durationKnown = track.durationMs > 0 && c.durationMs > 0
+        if (!durationKnown) {
+            val denom = W_TITLE + W_ARTIST
+            return (W_TITLE / denom) * title + (W_ARTIST / denom) * artist
+        }
         return W_TITLE * title + W_ARTIST * artist + W_DURATION * duration
     }
 

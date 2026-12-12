@@ -129,6 +129,78 @@ class CandidateMatcherTest {
         )
     }
 
+    // ---------------- 时长缺失时的权重归一化（v1.19.72） ----------------
+
+    /**
+     * ⭐ 时长未知时，标题+歌手全对应得 **1.00**，而不是 0.90。
+     *
+     * ## 修复前的错误
+     *
+     * `durationScore` 在时长未知时返回 0.5（中性），但权重仍占 0.20：
+     *     0.55 + 0.25 + 0.20×0.5 = 0.90
+     * 而 SCORE_LADDER 首轮阈值是 1.00 —— 正确的歌在首轮被直接淘汰。
+     *
+     * 修复后：时长未知则不参与，其余权重等比放大（0.55/0.80、0.25/0.80），
+     * 标题+歌手全对 = 1.00。
+     */
+    @Test
+    fun `unknown duration still allows perfect score`() {
+        val s = CandidateMatcher.score(
+            track(durationMs = 0L),
+            cand(durationMs = 0L),
+        )
+        assertEquals(
+            "双方时长未知、标题歌手全对时，应得满分 1.0（时长不该被当成负面证据）",
+            1.0, s, 0.001,
+        )
+    }
+
+    /** 单方时长未知时同样应得满分。 */
+    @Test
+    fun `one side unknown duration still allows perfect score`() {
+        val trackKnown = CandidateMatcher.score(
+            track(durationMs = 269_000L),
+            cand(durationMs = 0L),
+        )
+        assertEquals("歌曲有时长、候选没有，应得满分", 1.0, trackKnown, 0.001)
+
+        val candKnown = CandidateMatcher.score(
+            track(durationMs = 0L),
+            cand(durationMs = 269_000L),
+        )
+        assertEquals("歌曲没时长、候选有，应得满分", 1.0, candKnown, 0.001)
+    }
+
+    /**
+     * 时长**已知但不匹配**时，必须扣分（这是有信息的负面证据）。
+     *
+     * 与上面两条对照：修复的是"未知不该扣分"，不是"不匹配也不扣分"。
+     */
+    @Test
+    fun `known but mismatched duration still penalised`() {
+        val perfect = CandidateMatcher.score(
+            track(durationMs = 269_000L),
+            cand(durationMs = 269_000L),
+        )
+        val mismatched = CandidateMatcher.score(
+            track(durationMs = 269_000L),
+            cand(durationMs = 400_000L),
+        )
+        assertEquals("时长吻合应满分", 1.0, perfect, 0.001)
+        assertTrue(
+            "时长差 131 秒必须扣分（实际 $mismatched）",
+            mismatched < perfect - 0.05,
+        )
+    }
+
+    /** 归一化后权重和仍为 1（否则满分不可能等于 1.0）。 */
+    @Test
+    fun `renormalised weights sum to one`() {
+        val wTitle = 0.55 / (0.55 + 0.25)
+        val wArtist = 0.25 / (0.55 + 0.25)
+        assertEquals("重归一化后的权重和应为 1", 1.0, wTitle + wArtist, 1e-9)
+    }
+
     // ---------------- 常量契约 ----------------
 
     /**
