@@ -105,8 +105,21 @@ internal class LyricDiskCache(
         //     但真正的缓存文件反而被删 —— 更糟的是若 .tmp 恰好排到末尾，
         //     它会被直接删掉，导致那次写入 rename 失败。
         // 现在只在正式缓存文件之间做淘汰。
+        // ⚠️ v1.19.72 第四轮修正：**不能**用 `endsWith(".tmp")` 判断。
+        //
+        // 实际临时文件名是 `target.name + ".tmp" + nextTmpId()`，
+        // 例如 `abc123.json.tmp7`、`abc123.json.tmpf` —— 后缀是 `.tmp7`，
+        // **不是** `.tmp`。原来的 `endsWith(TMP_SUFFIX)` 永远匹配不到，
+        // 等于这个排除逻辑完全没生效，prune 照样会把正在写的临时文件删掉。
+        //
+        // （这个错误是 CI 上一条测试失败暴露出来的：
+        //  `prune does not delete temp files` 断言失败 ——
+        //  我一开始以为是测试写错，查了实际命名才发现是产品逻辑错。）
+        //
+        // 现在用 `contains(".tmp")`：正式缓存名是 `md5(key).json`，
+        // 只含十六进制字符与 `.json`，不可能出现 ".tmp" 子串，不会误判。
         val files = dir.listFiles { f ->
-            f.isFile && !f.name.endsWith(TMP_SUFFIX)
+            f.isFile && !f.name.contains(TMP_MARKER)
         } ?: return
         // 数量通常远低于上限，直接返回是最常见路径
         if (files.size <= maxFiles) {
@@ -329,7 +342,20 @@ internal class LyricDiskCache(
          * 常量而非字面量：prune 的排除判断与写入命名必须用**同一个值**，
          * 否则会出现"排除了一个、写出另一个"的不一致。
          */
+        /** 临时文件名里插入的后缀前缀（拼接后实际为 `.tmp<id36>`）。 */
         private const val TMP_SUFFIX = ".tmp"
+
+        /**
+         * 用于**识别**临时文件的标记。
+         *
+         * 与 [TMP_SUFFIX] 的区别：TMP_SUFFIX 是"生成文件名时插入的片段"，
+         * 而实际文件名形如 `md5.json.tmp7`，以 `.tmp7` 结尾，
+         * 用 `endsWith(".tmp")` 判断会永远失败。
+         *
+         * 正式缓存文件名是 `md5(key).json`（纯十六进制 + `.json`），
+         * 不含 ".tmp" 子串，所以 `contains` 不会误判。
+         */
+        private const val TMP_MARKER = ".tmp"
 
         /** 进程内自增序号，保证并发写入的临时文件互不覆盖。 */
         private val tmpCounter = java.util.concurrent.atomic.AtomicLong(0)

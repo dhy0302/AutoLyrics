@@ -225,21 +225,41 @@ class LyricDiskCacheConcurrencyTest {
      */
     @Test
     fun `prune does not delete temp files`() {
-        val c = cache()
-        c.write("keep", sampleResult("keep"))
+        val lyricsDir = File(cacheDir, "lyrics").also { it.mkdirs() }
 
-        val lyricsDir = File(cacheDir, "lyrics")
-        // 伪造一个"正在写"的临时文件
+        // ⚠️ 必须造**多于上限**的正式文件，否则 prune 会在
+        // `if (files.size <= maxFiles) return` 处提前返回，压根走不到删除逻辑
+        // —— 那样这个测试就什么都没验证。
+        repeat(4) { i ->
+            val f = File(lyricsDir, "c$i.json")
+            f.writeText("{\"i\":$i}")
+            f.setLastModified(1_700_000_000_000L + i * 10_000L)
+        }
+
+        // 伪造一个"正在写"的临时文件。**名字必须与实际格式一致**：
+        // 生产代码是 `target.name + ".tmp" + id36`，例如 `abc.json.tmp7`。
+        //
+        // ⚠️ 这里曾经暴露一个真实缺陷：prune 原本用 `endsWith(".tmp")` 判断，
+        // 而实际文件名以 `.tmp7` 结尾 → 永远匹配不到 → 排除逻辑完全没生效。
+        // 现在改用 `contains(".tmp")`。
         val fakeTmp = File(lyricsDir, "inflight.json.tmp7")
         fakeTmp.writeText("{\"partial\":true")
+        // 让它看起来"最新"，确保如果被当缓存会被保留而非删除
+        //（若不排除，它会占据一个 kept 名额，把正式文件挤掉）
+        fakeTmp.setLastModified(1_800_000_000_000L)
 
-        // 极小上限，强制触发淘汰
-        val tightPolicy: () -> Settings = { Settings(cacheMaxFiles = 1, cacheMaxMegabytes = 1) }
+        // 上限 2 个正式文件：4 个正式文件里要删 2 个
+        val tightPolicy: () -> Settings = { Settings(cacheMaxFiles = 2, cacheMaxMegabytes = 0) }
         LyricDiskCache(cacheDir, tightPolicy).prune()
 
         assertTrue(
             "临时文件不应被 prune 删除（它可能正在被写入）",
             fakeTmp.exists(),
+        )
+        val remaining = lyricsDir.listFiles()!!.filter { it.name.endsWith(".json") }
+        assertEquals(
+            "正式缓存应被裁剪到 2 个（实际 ${remaining.size}）",
+            2, remaining.size,
         )
     }
 
