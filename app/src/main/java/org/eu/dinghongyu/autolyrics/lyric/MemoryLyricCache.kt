@@ -8,6 +8,7 @@
 
 package org.eu.dinghongyu.autolyrics.lyric
 
+import org.eu.dinghongyu.autolyrics.data.isPlainTextFallback
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
 import org.eu.dinghongyu.autolyrics.util.Settings
 
@@ -131,7 +132,7 @@ internal class MemoryLyricCache(
      * 一旦缓存就永久剥夺了后续找时间轴歌词的机会。
      */
     fun put(key: String, result: LyricResult, settings: Settings) {
-        if (isPlainTextFallback(result)) return
+        if (isPlainTextResult(result)) return
         synchronized(lock) {
             lru[key] = Entry(result, clock())
         }
@@ -197,9 +198,18 @@ internal class MemoryLyricCache(
             CachePolicy.negativeTtlMs(settings)
         }
 
-    // v1.19.79 第六轮（P2-M）：与 `LyricRepository` 共用同一份判据，
-    // 不再各写一遍（原来两处实现相同但分散，改一处会漏另一处）。
-    private fun isPlainTextFallback(result: LyricResult): Boolean =
+    /**
+     * 结果是否为纯文本降级。
+     *
+     * v1.19.79 第六轮（P2-M）：判据本身已提取到 `Lyric.isPlainTextFallback()`
+     * 这个**唯一实现**，这里只负责"解出 lyric 并处理 null"。
+     *
+     * 特意改名为 `isPlainTextResult` 而不是继续叫 `isPlainTextFallback`：
+     * 后者与扩展函数同名（接收者类型不同、能编译通过），
+     * 但读代码时容易混——尤其 `result.lyric?.isPlainTextFallback()`
+     * 这一行里会同时出现两个名字极为相似的函数。
+     */
+    private fun isPlainTextResult(result: LyricResult): Boolean =
         result.lyric?.isPlainTextFallback() ?: false
 
     companion object {

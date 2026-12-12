@@ -16,6 +16,7 @@ package org.eu.dinghongyu.autolyrics.lyric
 import org.eu.dinghongyu.autolyrics.i18n.tr
 
 import android.content.Context
+import org.eu.dinghongyu.autolyrics.data.isPlainTextFallback
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
@@ -1021,10 +1022,6 @@ object LyricRepository {
     // v1.19.79 第六轮（P2-M）：实现已提取到 `Lyric.isPlainTextFallback()`，
     // 与 `MemoryLyricCache` 共用同一份判据（原来两处各写一遍）。
     private fun isPlainTextFallback(lyric: Lyric): Boolean = lyric.isPlainTextFallback()
-
-        lyric.plainText.isNullOrBlank() &&
-            lyric.lines.isNotEmpty() &&
-            !isPlaceholder(lyric)
 
     // ---------------- 本地缓存 ----------------
     //

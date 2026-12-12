@@ -29,6 +29,32 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.80 · build158
+
+### Fixes: leftovers from the previous commit / 上一提交的残留
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.79.
+
+Removing  deleted the signature line but left its body behind, so
+the following declaration was parsed as a stray expression. Two 
+imports were also missing. The result helper in the memory cache was renamed to
+ so it no longer looks identical to the extension function it delegates
+to (both compiled fine, but the call site read as if it were recursive).
+
+**中文**
+
+仅构建修复。行为与 v1.19.79 相同。
+
+删除  时只删了签名行、留下了函数体，
+导致紧随其后的声明被解析成游离表达式。另外漏了两处
+ 的 import。内存缓存里的结果判定函数改名为
+，不再与它委托的扩展函数同名
+（两者能正常编译，但调用点读起来像是递归）。
+
+---
+
 ## v1.19.79 · build157
 
 ### Fixes: settings that never ran, a refresh that could be lost, and a layout that could not scroll / 从未运行的设置、会丢失的刷新、无法滚动的布局
