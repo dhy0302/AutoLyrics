@@ -879,7 +879,21 @@ object LyricRepository {
         //
         // 极端情况（全部源都失败）时行为与旧版一致：仍然不写负缓存，
         // 下次重试，不会把「没查成」固化成「没有歌词」。
-        val allSearchFailed = searched.all { (_, outcome) -> outcome == null || outcome.failed }
+        // ⭐ v1.19.94（第七轮 5）：判据抽成纯函数 [allSourcesIncomplete]，
+        // 生产与测试共用同一份逻辑（不是各写一遍）。
+        //
+        // 修复前是 `searched.all { (_, o) -> o == null || o.failed }` ——
+        // 把"某个变体失败但有候选"的源也算成失败，语义不准确。
+        val allSearchFailed = allSourcesIncomplete(
+            searched.mapNotNull { (_, outcome) ->
+                if (outcome == null) null  // null 源（搜索抛异常）另行计入
+                else outcome.failed to outcome.candidates.size
+            }.let { list ->
+                // null 的源（搜索抛异常）等价于"failed 且无候选"
+                val nullCount = searched.count { it.second == null }
+                list + List(nullCount) { true to 0 }
+            },
+        )
         var networkFailed = allSearchFailed
 
         val pools = ArrayList<SourcePool>(sources.size)
@@ -888,15 +902,77 @@ object LyricRepository {
                 attempts += failed(source, tr("搜索失败", "Search failed", "搜尋失敗"))
                 continue
             }
-            // 源自己报告「没查成」（网络/风控/结构异常）
-            if (outcome.failed) {
-                attempts += failed(source, tr("网络或接口异常", "Network or API error", "網路或介面異常"))
-                continue
-            }
+            // ⭐ v1.19.94（第七轮 5）：**部分失败不能丢弃已拿到的候选**。
+            //
+            // ## 修复前
+            //
+            // ```
+            // if (outcome.failed) {
+            //     attempts += failed(source, "网络或接口异常")
+            //     continue          // ← 整个源被跳过
+            // }
+            // val candidates = outcome.candidates   // ← 永远到不了
+            // ```
+            //
+            // 但 `searchMerged` 的语义是"合并多个搜索变体（繁/简/别名）"：
+            //
+            // ```kotlin
+            // var anyFailed = false
+            // for (o in outcomes) { anyFailed = anyFailed || o.failed; acc += o.candidates }
+            // return SearchOutcome(merged, anyFailed)   // ← 候选非空 + failed=true 合法
+            // ```
+            //
+            // 也就是说"歌手名的简体变体搜到了 3 个候选，繁体变体超时" →
+            // `candidates.size == 3 && failed == true`。
+            // 旧代码在这里 continue，把**已经拿到的 3 个候选全丢了**。
+            // 若其他源恰好都正常返回空，最终会被判成"没有歌词"并写负缓存 ——
+            // 用户明明天天能看到这首歌的歌词。
+            //
+            // ## 现在：先看有没有候选，再看完整性
+            //
+            // 有候选 → 照常进入匹配与取词（部分失败只影响"这次检索是否完整"，
+            // 不影响"这些候选是真实存在的"）。
+            //
+            // 没候选 + failed → 才是真的没查成，跳过并标记 networkFailed 语义。
+            //
+            // 信息不丢：部分失败仍记进 attempts（日志/诊断页可见），
+            // 也参与下面 allSearchFailed 的判定。
             val candidates = outcome.candidates
-            if (candidates.isEmpty()) {
-                attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
-                continue
+            // ⭐ 决策交给纯函数（生产与测试共用同一份判据）。
+            when (val decision = classifySourceOutcome(outcome.failed, candidates.size)) {
+                is SourceFetchDecision.Usable -> {
+                    // 正常：有候选且检索完整，什么都不用记
+                }
+
+                is SourceFetchDecision.UsableButIncomplete -> {
+                    // 有候选但检索不完整：候选照用，只记一条诊断
+                    attempts += failed(
+                        source,
+                        tr(
+                            "部分搜索失败，仍有 ${decision.candidateCount} 个候选",
+                            "Partial search failed, ${decision.candidateCount} candidates kept",
+                            "部分搜尋失敗，仍有 ${decision.candidateCount} 個候選",
+                        ),
+                    )
+                }
+
+                SourceFetchDecision.NoCandidates -> {
+                    attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
+                    continue
+                }
+
+                SourceFetchDecision.IncompleteNoCandidates -> {
+                    // "没查成"且没候选 —— 跳过这个源，但**不能**当成"没有歌词"
+                    attempts += failed(
+                        source,
+                        tr(
+                            "部分搜索失败且无候选",
+                            "Partial search failed, no candidates",
+                            "部分搜尋失敗且無候選",
+                        ),
+                    )
+                    continue
+                }
             }
 
             // 打分、降序、截断 —— 全部在检索阶段做完，八轮里不再重算。

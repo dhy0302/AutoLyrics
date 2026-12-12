@@ -29,6 +29,55 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.94 · build172
+
+### Fixes: a partially failed search threw away the candidates it had already found / 部分搜索失败会丢掉已经拿到的候选
+
+**English**
+
+No new features.
+
+A source searches several name variants concurrently — the original title, the traditional
+form, an alias — and merges whatever comes back. If any one variant fails it also flags the
+result as incomplete, so a source can legitimately return *three candidates and an
+"incomplete" flag at the same time*. That is exactly what a timed-out traditional-name
+variant next to a successful simplified-name query produces.
+
+The caller checked the flag first: `if (outcome.failed) { record; continue }`. The candidates
+were dropped before anything looked at them. With the other sources returning empty results,
+the song was then judged to have no lyrics at all and a negative cache entry was written — for
+a song whose lyrics were plainly available.
+
+The order is now reversed: candidates are the fact, completeness is metadata about them. A
+source that found candidates is used, and the incompleteness is recorded for diagnostics; only
+a source with no candidates can be "incomplete" in a way that affects whether a negative cache
+entry is justified. The decision lives in a small pure function that production code and tests
+both call, so the rule cannot drift apart in two places.
+
+The "did every source fail" check had the same flaw — a source that produced candidates was
+still being counted as failed. It now only counts sources that failed *and* found nothing.
+
+**中文**
+
+本版**不含新功能**。
+
+一个源会并发检索多个名称变体 —— 原名、繁体、别名 —— 再把返回的结果合并。
+只要有任意一个变体失败，它同时也会把结果标记为"不完整"。所以一个源**完全可以
+同时返回三个候选和一个"不完整"标记**。这正是"繁体名超时、简体名搜到了"的产物。
+
+而调用方先看标记：`if (outcome.failed) { 记录; continue }`。候选在任何人看它之前
+就被丢掉了。再加上其他源正常返回空，这首歌就被判定为完全没有歌词、写入了负缓存 ——
+而它的歌词其实一直都能搜到。
+
+现在顺序反过来了：候选是事实，完整性是关于这些事实的元信息。搜到候选的源照常使用，
+不完整只记入诊断；只有"没候选"的源才能以影响负缓存判定的方式算作不完整。
+这个判断放在一个小纯函数里，生产代码与测试都调它，规则不会在两处漂移。
+
+"是不是所有源都失败了"那条判断有同样的毛病 —— 产出过候选的源仍被算作失败。
+现在只统计**失败且什么都没找到**的源。
+
+---
+
 ## v1.19.93 · build171
 
 ### Fixes: refresh requests could still be lost, despite an earlier fix claiming otherwise / 刷新请求仍会丢失，尽管上一版声称已修好

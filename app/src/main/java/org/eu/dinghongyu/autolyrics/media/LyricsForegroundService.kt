@@ -210,7 +210,7 @@ class LyricsForegroundService : Service() {
         super.onTimeout(startId, fgsType)
         android.util.Log.w(
             TAG,
-            "FGS timeout: startId=$startId type=$fgsType —— dataSync 6h 限额已用尽，停止服务",
+            "FGS timeout: startId=$startId type=$fgsType; dataSync 6h quota exhausted, stopping service",
         )
         // 标记为"非用户主动停止"，让 UI 能区分"被我关了"与"被系统限流了"。
         lastStopReason = StopReason.SYSTEM_TIMEOUT
@@ -423,7 +423,7 @@ class LyricsForegroundService : Service() {
                 // 正确的恢复点是"用户再次打开 App"（那时应用在前台，必然允许）。
                 val kind = e.javaClass.simpleName
                 lastStartError = kind + ": " + (e.message ?: "")
-                android.util.Log.w(TAG, "startForegroundService 被拒（$kind），等前台再试", e)
+                android.util.Log.w(TAG, "startForegroundService rejected ($kind); will retry when app is foreground", e)
             }
             // 刻意不在这里置 running = true：
             // 请求发出 ≠ 服务真的起来了。真实状态由 onCreate/onDestroy 维护，
