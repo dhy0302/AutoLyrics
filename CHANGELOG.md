@@ -29,6 +29,72 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.84 · build162
+
+### Fixes: taps landing on the page that is sliding away / 点击落在正在滑出的那一页
+
+**English**
+
+No new features. The lyric page's bottom-right buttons could open the wrong settings page,
+and the cause was not the buttons.
+
+**What was actually happening.** `AnimatedContent` composes the outgoing and incoming
+content *simultaneously* while transitioning — both are live composable trees whose
+`clickable` and `pointerInput` work normally. The exit animation moved the old page only
+one third of the screen width, so two thirds of it stayed right where the user was
+tapping. The bottom-right corner of the screen overlays the lower rows of the settings
+list, and `ABOUT` / `LAB` sit adjacent near the end of that list — which is why tapping
+"sources" opened the lab and tapping "settings" opened about. The taps were not corrupt;
+they were landing on a different page that was still there.
+
+`contentKey` cannot help here. It governs content identity and state reuse so that
+`Sub(ABOUT)` → `Sub(LAB)` does not reuse a slot and read the previous page's enum. That
+was a real fix in its own right, but it has nothing to do with input isolation. Likewise
+`alpha = 0` only affects drawing — a fading-in row is fully clickable.
+
+**The fix.** A transition host now wraps the content and, while a transition is running,
+overlays a full-screen layer that consumes the entire pointer sequence (down, move, up).
+Three details matter: the condition is the animation system's own `isRunning` rather than
+a hand-maintained flag (which goes wrong when a transition is interrupted, reversed, or
+chained); the layer is declared *after* the content so it receives events first; and it
+consumes rather than buffers, so a tap during a transition is discarded instead of
+replayed afterwards. The exit animation now slides the old page fully off-screen as well,
+so there is no frame where a freshly removed blocker reveals a half-visible clickable page.
+
+**Tests.** The transition host is now a standalone composable, so it can be driven in
+instrumented Compose tests without starting the whole activity (which needs MediaSession,
+notification access and a foreground service). The tests use real touch coordinates
+instead of `performClick` — the latter dispatches the semantics action directly and would
+pass regardless of whether anything is blocking.
+
+**中文**
+
+本版**不含新功能**。歌词页右下角两个按钮会打开错误的设置页，而原因不在按钮。
+
+**实际发生的事。** `AnimatedContent` 在转场期间会**同时组合**退出与进入的两个内容 ——
+两者都是活的 composable 树，`clickable` 与 `pointerInput` 全都正常工作。退出动画
+只把旧页移出**三分之一屏宽**，于是它还有三分之二停在用户正在点的地方。屏幕右下角
+正好压在设置列表靠后的几行上，而 `ABOUT` / `LAB` 在枚举里相邻且靠后 ——
+这就是"点歌词源进了实验室、点设置进了关于"的由来。点击事件没有错乱，
+它只是**落在了另一页上**，而那一页还在原处。
+
+`contentKey` 在这里帮不上忙。它管的是内容身份与状态复用，避免
+`Sub(ABOUT)` → `Sub(LAB)` 复用同一槽位读到上一个页面的枚举 —— 那是它自己的一次
+真实修复，但与输入隔离无关。同理 `alpha = 0` 只影响绘制，正在淡入的那一行完全可点。
+
+**修复。** 现在由转场外壳包裹内容，转场进行时在其上叠加一层**消费整条指针序列**
+（down / move / up）的全屏层。三个细节是关键：判据用动画系统自己的 `isRunning`
+而不是手工维护的布尔量（后者在中断、反向、连续切换时会失准）；该层声明在内容
+**之后**，因而先收到事件；它是消费而不是缓冲，所以转场期间的点击被作废、
+不会在之后回放。退出动画也改为把旧页完全滑出屏幕，于是不存在
+"刚撤掉屏蔽层就露出半截可点页面"的那一帧。
+
+**测试。** 转场外壳现在是独立 composable，可以在 instrumented 测试里直接驱动，
+不必启动整个 Activity（那需要 MediaSession、通知权限与前台服务）。测试使用
+**真实触摸坐标**而不是 `performClick` —— 后者直接派发语义动作，
+无论有没有东西在拦截都会"成功"。
+
+---
 ## v1.19.83 · build161
 
 ### Fixes: fallback assertions were reading only the hit slot / 降级断言只读了 hit 槽

@@ -31,12 +31,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.CompositionLocalProvider
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -47,7 +42,6 @@ import org.eu.dinghongyu.autolyrics.i18n.I18n
 import org.eu.dinghongyu.autolyrics.i18n.LocalLanguageTick
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
-import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -587,25 +581,48 @@ private fun MainScaffold(
         }
         val uiStyle = LocalUiStyle.current
 
-        AnimatedContent(
-            targetState = target,
-            // ⭐ v1.19.71 修复（用户报「设置 → 关于」「歌词源 → 实验室」串页）：
-            //
-            // AnimatedContent 在过渡期间会**同时持有新旧两个 content**。
-            // 若不告诉它「什么算同一个目标」，它用 targetState 的 equals 判等
-            // ——而 `ShellTarget.Sub(page)` 是 data class，看起来能区分。
-            //
-            // 但 content lambda 的**槽位复用**是按 targetState 的类型与顺序来的：
-            // Sub(ABOUT) → Sub(LAB) 时两者都是 ShellTarget.Sub，
-            // 复用了同一个 composable 槽位，导致：
-            //   · SettingsSubPageContent 的 page 参数读到**上一个**枚举值
-            //   · 用户看到「点设置进了关于」「点歌词源进了实验室」
-            //     （LAB 与 ABOUT 在枚举里相邻，正是错位一位的表现）
-            //
-            // contentKey 让每个页面拥有独立的槽位与独立的状态树，
-            // 切换时不会互相复用。这是官方推荐的写法：
-            // 「当 targetState 的变化需要重建 content 而非复用，必须提供 contentKey」。
-            contentKey = { t ->
+        // ⭐ v1.19.84 导航串页专项：**统一的转场交互锁**。
+        //
+        // ## 修的是什么（用户报的现象）
+        //
+        // 「设置返回歌词页后，点右下角歌词源按钮，有时进了实验室」
+        // 「点设置按钮，有时直接进了关于」
+        //
+        // ## 根因（不是按钮映射错，也不是 contentKey 能治的）
+        //
+        // `AnimatedContent` 在转场期间会**同时组合新旧两个 content**，两者都是
+        // 活的 composable 树 —— 它们的 `clickable` / `pointerInput` 全都正常工作。
+        //
+        // 而退出动画原是 `slideOutHorizontally { it / 3 }`：旧设置页只移出
+        // **1/3 屏宽**，仍有 2/3 留在原位。右下角两个 CornerIcon 的位置
+        // 正好压在旧设置页列表**靠后的那几行**上（ABOUT / LAB 在枚举里相邻且靠后）
+        // → 用户点"歌词源"，实际点到的是旧设置页的 `NavigationRow`
+        // → 打开那一行对应的二级页。
+        //
+        // 这就是为什么"错开的正好是相邻一位"—— 不是状态串了，是**点错了目标**。
+        //
+        // `ShellTarget.None -> Box(Modifier.fillMaxSize())` 是个没有背景、
+        // 没有 pointerInput 的空 Box，既拦不住穿透也无法阻止**兄弟节点**接收事件。
+        //
+        // `contentKey` 解决的是"槽位复用导致页面参数读到旧值"（那是 v1.19.71
+        // 修的另一件事，真实有效），但**不负责输入隔离** —— 两者完全无关。
+        //
+        // ## 现在的做法
+        //
+        // 在 AnimatedContent **外层**套一个 Box，转场进行时在它**之后**叠加
+        // 一层全屏透明拦截层。Compose 的 Box 里后声明者绘制在上、命中优先，
+        // 所以这层能收到全部指针事件。
+        //
+        // 判据用 `transition.isRunning`（AnimatedContent 的 `transitionSpec`
+        // 作用域里可直接拿到）—— 它由 Compose 动画系统维护，
+        // 天然处理"被中断 / 反向 / 连续切换"，不需要我自己维护布尔量
+        //（自己维护才是"转场结束还残留屏蔽层"这类 bug 的来源）。
+        // ⭐ v1.19.84：转场外壳（含**交互锁**）已抽到 ShellTransitionHost.kt。
+        // 抽出是为了可测：这里依赖 MediaSession/权限/前台服务，
+        // instrumented 测试没法干净启动整个 MainActivity。
+        ShellTransitionHost(
+            target = target,
+            transitionKey = { t ->
                 when (t) {
                     is ShellTarget.Sub -> "sub:" + t.page.name
                     ShellTarget.SettingsHome -> "settings"
@@ -613,43 +630,14 @@ private fun MainScaffold(
                     ShellTarget.None -> "none"
                 }
             },
-            transitionSpec = {
-                val tokens = StyleTokens
-                when (uiStyle) {
-                    // v1.19.53：M3 Expressive（默认）——官方 expressive 空间弹簧
-                    //（0.8/380，ExpressiveMotionTokens 的精确数值）。
-                    UiStyle.M3E -> (
-                        slideInHorizontally(
-                            tokens.m3eSpringOffset()
-                        ) { it / 4 } +
-                            fadeIn(tokens.m3eSpring())
-                        ) togetherWith (
-                        slideOutHorizontally(
-                            tokens.m3eSpringOffset()
-                        ) { it / 3 } +
-                            fadeOut(tokens.m3eSpring())
-                        )
-
-                    // MIUIX 弹簧推入（视差 + 弹性）——MIUI 的动效语言是弹簧。
-                    UiStyle.MIUIX -> (
-                        slideInHorizontally(
-                            tokens.styleSpringOffset()
-                        ) { it / 4 } +
-                            fadeIn(tokens.styleSpring())
-                        ) togetherWith (
-                        slideOutHorizontally(
-                            tokens.styleSpringOffset()
-                        ) { it / 3 } +
-                            fadeOut(tokens.styleSpring())
-                        )
-                }
-            },
-            label = "shellTransition",
         ) { t ->
             when (t) {
                 // v1.19.53：三个覆盖页内容都挂预测性返回进度层——
                 // 返回手势进行中页面跟手平移，None（歌词页）不动。
-                is ShellTarget.Sub -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
+                is ShellTarget.Sub -> Box(
+                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                        .testTag("shell_sub_" + t.page.name)
+                ) {
                     SettingsShell(
                         title = t.page.title,
                         onBack = { nav.back() },
@@ -658,26 +646,16 @@ private fun MainScaffold(
                             page = t.page,
                             permTick = permTick,
                             modifier = pad,
-                            // v1.19.54：外观页内导航到歌词页/悬浮窗需要一级页同款跳转。
-                            // 这里显式传 from = APPEARANCE：返回时回到外观页而不是一级页
-                            // （用户报的「从外观进歌词页，返回却跳到设置首页」就是缺这个）。
                             onOpenPage = { nav.openSettings(it, from = SettingsPage.APPEARANCE) },
                         )
                     }
                 }
 
-                ShellTarget.SettingsHome -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
-                    SettingsShell(
-                        title = null,
-                        onBack = { nav.back() },
-                    ) { pad ->
-                        // ⭐ v1.19.71：显式传 from = null。
-                        //
-                        // 原来用默认参数 `from = subPage`——它在**调用瞬间**读
-                        // nav.subPage。而设置一级页本应 subPage == null，
-                        // 但在 AnimatedContent 双 content 过渡期间，
-                        // 读到的是当前 nav 的值，可能已被另一条内容改掉。
-                        // 从一级目录进去的页面，来源恒为「一级页」，显式写死更安全。
+                ShellTarget.SettingsHome -> Box(
+                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                        .testTag("shell_settings_home")
+                ) {
+                    SettingsShell(title = null, onBack = { nav.back() }) { pad ->
                         SettingsScreen(
                             permTick = permTick,
                             onOpenPage = { nav.openSettings(it, from = null) },
@@ -686,11 +664,17 @@ private fun MainScaffold(
                     }
                 }
 
-                ShellTarget.Sources -> Box(Modifier.fillMaxSize().then(predictiveBackLayer)) {
+                ShellTarget.Sources -> Box(
+                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                        .testTag("shell_sources")
+                ) {
                     SourcesShell(onBack = { nav.back() })
                 }
 
-                ShellTarget.None -> Box(Modifier.fillMaxSize())
+                // 刻意不加背景色：HomeScreen 是常驻底板，上底色会盖住歌词页。
+                ShellTarget.None -> Box(
+                    Modifier.fillMaxSize().testTag("shell_none")
+                )
             }
         }
     }

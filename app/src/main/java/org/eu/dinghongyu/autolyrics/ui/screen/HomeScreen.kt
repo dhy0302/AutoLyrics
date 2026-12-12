@@ -682,6 +682,7 @@ lyricColor: Color,
         tint = lyricColor,
             glassColor = glassColor,
         onClick = onOpenSources,
+        testTag = "corner_sources",
     )
     CornerIcon(
         icon = R.drawable.ic_corner_settings,
@@ -689,6 +690,7 @@ lyricColor: Color,
         tint = lyricColor,
             glassColor = glassColor,
         onClick = onOpenSettings,
+        testTag = "corner_settings",
     )
 }
 }

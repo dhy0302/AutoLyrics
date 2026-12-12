@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
@@ -51,6 +52,13 @@ internal fun CornerIcon(
     /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
     glassColor: Color,
     onClick: () -> Unit,
+    /**
+     * 测试用标记（v1.19.84）。
+     *
+     * 转场交互锁的回归测试必须精确定位这两个按钮 ——
+     * 用 `description` 文本定位在切换语言时会失效，用坐标则随布局漂移。
+     */
+    testTag: String? = null,
 ) {
     Box(
         modifier = Modifier
@@ -58,6 +66,7 @@ internal fun CornerIcon(
             .clip(CircleShape)
             // 半透明底：任何背景下都能撑住图标，同时不切断背景
             .background(glassColor)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

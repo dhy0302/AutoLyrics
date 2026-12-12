@@ -37,8 +37,8 @@ android {
         //  2. 通知栏三个按钮是否正常显示与点击；
         //  3. 悬浮窗在 Android 15 上是否仍能显示（SYSTEM_ALERT_WINDOW 行为）。
         targetSdk = 35
-        versionCode = 161
-        versionName = "1.19.83"
+        versionCode = 162
+        versionName = "1.19.84"
     }
 
     compileOptions {
@@ -207,4 +207,21 @@ android {
     androidTestImplementation("androidx.test:rules:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+
+    // ⭐ v1.19.84 导航串页专项：Compose UI 测试。
+    //
+    // ## 为什么必须加
+    //
+    // 本轮要证明的是「转场期间旧页面不再截获点击」——这是**真实页面交互**，
+    // 纯 JVM 测试（NavState 的状态转换）根本碰不到：状态机本来就是对的，
+    // 错的是 Compose 转场期间两个 content 同时可命中。
+    //
+    // ## 版本
+    //
+    // 走 compose-bom，不写死版本号（与 implementation 里那批保持一致）。
+    // `ui-test-junit4` 提供 createAndroidComposeRule / onNodeWithTag 等；
+    // `ui-test-manifest` 提供测试用的空 Activity（缺它会在真机上崩）。
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
