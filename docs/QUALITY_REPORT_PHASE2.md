@@ -324,3 +324,341 @@ cf40ba2  第二阶段 P2-1：发布安全校验加固（P0-1~P0-4）
 上一轮我以为"加了校验就够了"，结果四道闸门全部形同虚设。**这一轮最有价值的不是新代码，而是那 4 个"故意弄坏"的反向测试**——它们证明了校验器真的在工作。
 
 同理，本轮的 4 次 CI 失败（`failed()` 误删、两个 import 缺失、3 类字段/包路径假设错误）说明：**我对这块代码的熟悉程度被高估了**。`Candidate` 在哪个包这件事我错了三次。这些都不是"手滑"，而是"没查证就写"。下一阶段应把"写 import/字段名之前先 grep 一次定义"变成硬性步骤。
+---
+
+# 附录：补充任务闭环（v1.19.70）
+
+> 追加于 2026-12-12。本附录闭环上文第 11 节"未完成事项"清单。
+> 主报告保持原文不动——它记录的是 v1.19.69 时点的真实状态。
+
+**状态约定**（全篇严格区分）：
+
+| 标记 | 含义 |
+| --- | --- |
+| ✅ 已完成 | 改动落地且下列某种验证已通过 |
+| 🔵 CI 验证通过 | GitHub Actions 绿，有可查证据 |
+| 🟢 模拟器验证通过 | 在 Android 模拟器上真实执行通过 |
+| 🟡 已修改未验证 | 代码改了但没有可用的验证手段 |
+| ⚪ 真机待验收 | 必须人工在设备上确认 |
+| ⛔ 环境限制无法完成 | 有明确技术原因，附证据 |
+
+---
+
+## 附-1　HomeScreen 性能论证：✅ 已完成（含一处自我纠错）
+
+**先纠正主报告 P1-3 的因果错误。** 我写过"复杂度主要来自刻意的性能优化，
+盲拆会破坏这些优化"。后半句对，但**因果不成立**。
+
+### 证据：页面级重组仅 ~0.2 次/秒，与 ticker 档位无关
+
+`scripts/homescreen_recompose_model.py`（可重复运行）：
+
+```
+精度档             tick/s  isPlaying    caps   track   cover   index   state     合计/s
+power_saving       5.0      0.008   0.004   0.004   0.004   0.167   0.008     0.20
+balanced          10.0      0.008   0.004   0.004   0.004   0.167   0.008     0.20
+high              20.0      0.008   0.004   0.004   0.004   0.167   0.008     0.20
+```
+
+7 处 `collectAsState` 全部来自 `MutableStateFlow`，按 `equals` 去重 →
+发射次数 = 值真实变化次数。**tick 从 5/s 到 20/s，重组频率不变。**
+
+### 真正的高频源只有一个，且已正确处理
+
+`lyricPosition` 是 `remember { { LyricEngine.lyricPositionSample() } }` 得到的
+**lambda**（`HomeScreen.kt:200`），值不进重组树。这是 v1.12.1 的正确设计。
+
+### 本轮找到并修掉的真实问题
+
+`SettingsStore.settings` 被订阅了**两次**：`HomeScreen.kt:213` 与
+`AppleLyricList` 内部原 `:785`。第二次让**整个 451 行歌词列表子树**
+在每次改设置时重组。已改为 `centered: Boolean` 参数由父层下发，**订阅数 2 → 1**。
+
+这是本轮唯一触及生产行为的改动，改的是订阅数量，非视觉/交互/逻辑。
+**⚪ 真机待验收**：改设置时歌词列表是否不再整列表重组。
+
+### 组件可抽离性（按全局单例引用数排序）
+
+| 组件 | 行数 | 全局引用 | 判定 |
+| --- | --- | --- | --- |
+| `CornerIcon` | 37 | 0 | ✅ **已抽**（验证流程可行） |
+| `CornerActions` | 31 | 0 | 可抽但**不抽**（31 行单调用者，只增文件数） |
+| `AppleLyricLine` | 143 | 0 | 可抽但**不抽**（12 参数，动画核心，风险>收益） |
+| `EmptyHint` | 31 | **4** | ❌ 不可直接抽（耦合全局，参数化=改行为） |
+| `AppleLyricList` | 451 | 1（已修） | 慎抽（持有 LazyListState 与拖拽） |
+
+### 拆分的正确方向（本轮未做）
+
+不是抽 UI 组件，而是**把纯计算逻辑提成可测函数**（主题解析、歌词颜色派生、
+沉浸式边距）。纯函数可 JVM 单测（UI 层当前零测试），不改布局→视觉零风险。
+
+未做的原因：需精确理解 `playerThemeMode.resolve()`、`AlbumBackdrop` 取色契约、
+`inAppTextColor` 的 0 值语义，理解偏差会改视觉 → 需单独一轮 + 真机比对。
+
+详见 `docs/HOMESCREEN_SPLIT_ASSESSMENT.md`。
+
+### ⛔ 无法完成的测量
+
+Compose 编译器指标（需本地 JDK）、Macrobenchmark（需真机）、手动埋点（需用户配合）。
+
+**模型局限**：算的是"状态发射次数"，真重组次数受 Compose 智能重组影响，
+**只会更少**。场景参数是假设，写在脚本 `SCENE` 字典里。
+
+---
+
+## 附-2　Instrumentation 可行性：✅ **可行，已跑通 8/8**
+
+**这是本轮最重要的结果，推翻了主报告第 11 节的判断。**
+
+### 上一轮为什么错了
+
+我写"本机无 JDK/无 SDK 无法评估"。**真实原因不是环境**：
+
+```
+$ grep -n "testInstrumentationRunner" app/build.gradle.kts
+（无输出）
+```
+
+项目**从未声明 `testInstrumentationRunner`** → 即使写了 androidTest，
+`connectedDebugAndroidTest` 会被 Gradle **静默跳过**。这是评估的第一个发现。
+
+### 三次 CI 实测（证据链）
+
+| 尝试 | 提交 | 结果 | 原因 |
+| --- | --- | --- | --- |
+| #1 | `2d964aa` | run 结论 **success**，日志 `Timeout waiting for emulator to boot` | 我设了 `continue-on-error: true` → **假绿** |
+| #2 | `310029d` | ❌ KVM 检查失败 | `/dev/kvm` 权限 `crw-rw---- root:kvm`，runner 用户不在 kvm 组 |
+| #3 | `e75f2d8` | ❌ 模拟器启动成功、测试真的执行、断言失败 | 1 个产品缺陷 + 1 个测试假设错误 |
+| #4 | `2905cd4` | 🟢 **Instrumentation 通过 8/8** | 失败转移到证书指纹闸门（预期） |
+
+### 关键证据：JUnit XML artifact 实际内容
+
+```xml
+<testsuite tests="8" failures="0" errors="0" skipped="0">
+  PASS  stopSetsEnabledFalse
+  PASS  stopClearsRuntimeFields
+  PASS  startWithoutProjectionDoesNotCrash
+  PASS  serviceIntentTargetsDeclaredComponent
+  PASS  repeatedStopDoesNotAccumulateDetail
+  PASS  stopResetsStateToDisabledEvenFromError
+  PASS  stopWithoutStartDoesNotThrow
+  PASS  serviceActuallyAcceptsStartIntent
+</testsuite>
+```
+
+CI 日志同时有 `Running tests on devices: test(AVD) - 11` 与
+`68 actionable tasks: 49 executed` —— **真的在模拟器里跑，不是空跑。**
+
+### 最终配置
+
+| 项 | 值 | 理由 |
+| --- | --- | --- |
+| runner | `ubuntu-latest` | 暴露 `/dev/kvm`，比 mac/win 快 3~5 倍 |
+| KVM | `usermod -aG kvm` + `chmod 666 /dev/kvm` | 实测权限 660 root:kvm |
+| API | **30** | minSdk 26，但 26/27 镜像极慢；30 是"够低且够稳"折中 |
+| target | `default` | 不依赖 Play 服务，启动更快 |
+| boot timeout | 900s | 首次拉 image，600s 不够（实测） |
+| 失败行为 | **job 变红** | 移除 `continue-on-error` |
+
+### 覆盖任务书要求的 5 项
+
+| 要求 | 测试 |
+| --- | --- |
+| Service 生命周期 | `serviceActuallyAcceptsStartIntent` |
+| 重复启动和停止 | `stopWithoutStartDoesNotThrow`、`repeatedStopDoesNotAccumulateDetail` |
+| 状态转换 | `stopResetsStateToDisabledEvenFromError`、`stopSetsEnabledFalse` |
+| 异常退出 | `startWithoutProjectionDoesNotCrash` |
+| 资源释放 | `stopClearsRuntimeFields` |
+
+### ⚪ 仍须真机验收
+
+- `MediaProjection` 真实授权弹窗（含用户点"取消"）
+- API 34+ 的"单选应用"投影（本测试跑 API 30，**不覆盖**）
+- `AudioRecord` 能否真从某播放器捕获到音频
+- 各播放器 `allowAudioPlaybackCapture` 策略（Spotify 禁捕获）
+- 振动马达实际输出与厂商差异
+
+---
+
+## 附-3　性能基准：✅ 已完成 8 项；**性能未优化，也不宣称优化**
+
+新建 `PerformanceBaselineTest`（纯 JVM，🔵 CI 通过）：
+
+| 基准 | 对象 | 上限 | 性质 |
+| --- | --- | --- | --- |
+| `benchParseLrc200Lines` | 200 行 LRC | 50ms | 防 O(n²) |
+| `benchSerializeRoundTrip` | 100 行序列化 | 20ms | 缓存写入路径 |
+| `benchCandidateScoring` | 500 次评分 | 200ms | 实际单曲 ~50 次 |
+| `benchNormalize` | 5000 次归一化 | 100μs/次 | **最热路径**，曾因重编译正则变慢 |
+| `benchSimilarity` | 2000 次 Levenshtein | 200μs/次 | — |
+| `benchFftFrame` | FFT 2048 × 500 帧 | **11.6ms/帧** | **唯一硬实时约束**（86帧/秒） |
+| `benchFullAnalysisFrame` | 完整链路 | 11.6ms/帧 | 解码+加窗+FFT+频段+瞬态 |
+| `documentedLimitations` | 说明性 | — | 把"测不了什么"带进报告 |
+
+方法：预热一轮 + 多轮取最快 + 上限放宽 5~10 倍（目标"别退化"而非精确卡点）。
+
+### ⚠️ 真实陷阱
+
+`AudioFeatureAnalyzer.analyzeAll` 用 `android.os.SystemClock`。项目已配
+`unitTests.isReturnDefaultValues = true`，JVM 里返回 0 **不抛异常**——
+掩盖了问题，但也意味着 `lastAnalysisCostMs` 恒为 0，**不能用来测耗时**。
+已在代码注明，耗时一律由测试自己用 `System.nanoTime()` 量。
+
+### ⛔ 无法测量的项
+
+| 项目 | 原因 |
+| --- | --- |
+| 歌词冷/热缓存 | 依赖 `Context` + 真实磁盘 |
+| 多源并发搜索 | 依赖真实网络，CI 不可重复 |
+| 高频歌词状态更新 | 需 Compose 运行时 + 帧回调 |
+| 长时间功耗 | 需真机 + 电量计 |
+| 内存分配/GC | 需 profiling agent |
+
+**没有真实数据，所以不说"性能已优化"。**
+
+---
+
+## 附-4　APK 签名核验：✅ 已完成，🔵 **实测证明闸门真的阻断**
+
+### 配置（不硬编码敏感信息）
+
+新增 secret `RELEASE_CERT_SHA256`，与既有 4 个签名 secret 同一套机制。
+指纹本身是公开信息，放 secret 的理由不是保密，而是避免随 fork/PR 泄露后
+被用于伪造"看似合法"的包，且不引入第二种配置方式。
+
+### 缺失时的分档（任务书要求"不得静默跳过"）
+
+| 触发 | `IS_RELEASE_BUILD` | 缺 secret |
+| --- | --- | --- |
+| push 到 `master` | `1` | **失败**，阻断发布，日志给可照做的修复指引 |
+| `workflow_dispatch` | `0` | warning + 写进 job summary 明确声明未校验 |
+
+### 🔵 实测证据
+
+`2905cd4` 的 run：Instrumentation 通过，但 **APK 核验失败**，
+报错 `正式发布缺少 RELEASE_CERT_SHA256 secret`。
+**这就是任务书要的行为**——配置缺失时正式发布被阻断，而非静默放行。
+
+### 工具缺失不再可绕过
+
+| 情况 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `aapt2` 缺失 | warning + `exit 0` | **失败** |
+| `apksigner` 缺失且应签名 | warning 放过 | **失败** |
+
+### 指纹的两种独立验证（互证）
+
+| 方法 | 结果 |
+| --- | --- |
+| Python 解析 APK Signing Block（`0x669` v3.1） | `C4:B5:0D:2E:39:54:03:E7:6B:57:14:05:D4:E7:B6:54:7B:E3:7E:5D:9B:B0:52:5B:63:E8:EB:D5:77:2E:D6:E0` |
+| CI 的 `apksigner --print-certs`（前 16 位） | `C4B50D2E395403E7…` |
+
+**完全一致**。证书主体为 `Ding Hongyu`。不是靠猜。
+
+### ⚪ 需要用户操作
+
+下次 push 前配置（否则正式发布会一直被阻断，这是设计意图）：
+
+```
+名称：RELEASE_CERT_SHA256
+值：  C4:B5:0D:2E:39:54:03:E7:6B:57:14:05:D4:E7:B6:54:7B:E3:7E:5D:9B:B0:52:5B:63:E8:EB:D5:77:2E:D6:E0
+```
+
+详见 `docs/APK_SIGNING_VERIFICATION.md`。
+
+---
+
+## 附-5　修复过程质量复盘
+
+### 上轮 7 提交中 4 个失败（逐个根因）
+
+| 提交 | 现象 | 根因 | 防再犯 | 本轮是否再犯 |
+| --- | --- | --- | --- | --- |
+| `2ca17eb` | 11 处 Unresolved `failed` | 按「函数名」批量删码，但该符号被两阶段共用 | 改按「所有调用点」判断 | 未再犯 |
+| `5be9d97` | 缺 `CancellationException` import | 搬代码没带 import | 脚本核对新文件全部符号 | 未再犯 |
+| `3ae01a3` | 4 处测试编译错 | **凭印象**写 import/字段名 | 写前 grep 定义位置 | 未再犯 |
+| `ad93f44` | 6 处 Unresolved `LyricPerfTrace` | `str.replace()` 锚点错时**静默失败** | 替换后必须 grep 确认 | 未再犯 |
+
+### 本轮失败（同样记录，不隐瞒）
+
+| 提交 | 现象 | 根因 | 处理 |
+| --- | --- | --- | --- |
+| `310029d` | run 结论 success 但模拟器未跑 | 我设了 `continue-on-error: true` | 移除；与上轮"假绿校验器"同类错误 |
+| `e75f2d8` | KVM 权限不足 | 未预判 `crw-rw---- root:kvm` | 加 `usermod` + `chmod` |
+| `2905cd4` | instrumentation 断言红 | ① 产品缺陷 `outputMode` 漏重置 ② 测试假设错 `resolveService` 对未导出组件返回 null | ① 修产品 ② 改测试 |
+
+### 流程改进
+
+- 每批独立提交 + **立即推送验证**（6 个提交各自触发 CI），不攒改动
+- 不删测试、不放宽断言、不跳过检查——所有失败都是**修因**
+- 未改写已推送历史，失败提交全部保留
+
+### 核心教训
+
+**"让失败看起来通过的机制"是本项目反复出现的同一类错误**：
+
+1. 上轮 4 个静默通过的技术栈校验器
+2. 本轮的 `continue-on-error: true`
+
+两者都是"加了一个东西，它看起来在工作，实际什么都没做"。
+
+**判据：任何校验/检查，都必须有一次「故意弄坏 → 确认它变红」的实测。**
+
+---
+
+## 附-6　交付状态总表
+
+| 事项 | 状态 | 证据 |
+| --- | --- | --- |
+| HomeScreen 重组论证 | ✅ + 🔵 模型可重跑 | `homescreen_recompose_model.py` 输出 |
+| HomeScreen 重复订阅修复 | ✅ → ⚪ 真机待验收 | 订阅数 2→1 |
+| HomeScreen 拆分 | ⛔ 决定不拆（有论证） | `HOMESCREEN_SPLIT_ASSESSMENT.md` |
+| Instrumentation 可行性 | ✅ **可行，已跑通** | XML `tests=8 failures=0` |
+| 平台测试 5 项要求 | 🟢 模拟器验证通过 | 见附-2 表 |
+| 平台行为真机验证 | ⚪ 真机待验收 | MediaProjection/振动/AudioRecord |
+| 性能基准 8 项 | ✅ + 🔵 CI 通过 | 见附-3 |
+| 性能优化 | ⛔ **未做**（无数据时优化=猜测） | — |
+| 缓存/并发/功耗基准 | ⛔ 环境限制 | 见"无法测量"表 |
+| 证书指纹核验 | ✅ + 🔵 实测阻断 | `2905cd4` run 失败于该闸门 |
+| 配置 `RELEASE_CERT_SHA256` | ⚪ **待用户操作** | 指纹已给出 |
+| 上轮失败复盘 | ✅ | 见附-5 |
+| 产品缺陷 `outputMode` | ✅ + 🟢 模拟器验证 | instrumentation 抓到 |
+
+**测试总数：JVM 97 项 + Instrumentation 8 项 = 105 项**
+
+---
+
+## 附-7　本轮 Git 提交
+
+```
+2905cd4  修复：模拟器已跑通，测试抓到 1 个真实产品缺陷 + 1 个测试假设错误
+e75f2d8  修复：KVM 权限（实测 /dev/kvm 存在但 runner 用户不在 kvm 组）
+310029d  补充任务四：APK 证书指纹核验 + 修掉模拟器步骤的假绿
+2ad4d4e  补充任务三：性能基准测试（8 项，纯 JVM）
+2d964aa  补充任务二：Instrumentation 测试落地 + CI 模拟器配置
+f48f5c9  补充任务一：HomeScreen 重组压力论证 + 修掉重复订阅
+```
+
+6 个提交，3 个与失败修复相关。**全部保留，不 squash**——失败记录对后来者有用。
+
+---
+
+## 附-8　需要人工处理
+
+1. **配置 `RELEASE_CERT_SHA256`**（否则正式发布一直被阻断）
+2. **真机验收**：
+   - MediaProjection 授权弹窗 + 用户取消分支
+   - 各播放器 `allowAudioPlaybackCapture` 实际策略
+   - 振动马达实际输出
+   - 关闭功能后确实不再振动（验证 `CancellationException` 修复）
+   - 改设置时歌词列表是否不再整列表重组
+
+---
+
+## 附-9　下一阶段建议
+
+1. **HomeScreen 纯逻辑提取**：先只提 `lyricColor`/`lyricDim`，写测试，真机比对颜色
+2. **Instrumentation 扩展**：基础设施已通，可加 `AudioRecord` 生命周期、
+   `MediaProjection` 撤销（需 API 34 镜像覆盖单选应用）
+3. **采集真实性能数据**：装 v1.19.70 用几天，看调试页 `load XXXms` 再定优化点
+4. **`fetchFromNetwork` 抽取**：具备条件，但风险高于上轮，需更多测试兜底

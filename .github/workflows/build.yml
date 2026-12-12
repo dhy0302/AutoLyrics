@@ -649,6 +649,9 @@ jobs:
                       echo "::error::新建 RELEASE_CERT_SHA256，值为 apksigner 输出的 SHA-256 指纹"
                       echo "::error::（去掉冒号亦可，本流程会归一化）。"
                       echo "::error::若只想临时出包调试，请用 workflow_dispatch 手动触发（会被判为非正式发布）。"
+                      echo "::error::"
+                      echo "::error::本次 APK 的实际证书指纹（可直接复制到 secret）："
+                      echo "::error::$ACTUAL_SHA"
                       FAIL=1
                     else
                       echo "::warning::未配置 RELEASE_CERT_SHA256，本次跳过证书指纹比对（非正式发布）"

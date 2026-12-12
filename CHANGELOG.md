@@ -29,6 +29,92 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.70 · build148
+
+### Engineering: closure of phase-2 open items / 第二阶段遗留事项闭环（无新功能）
+
+**English**
+
+No user-facing features. This closes the items phase 2 left open.
+
+**The headline: Android instrumentation tests now actually run in CI.** In phase 2 I
+reported this as "cannot evaluate". That was wrong, and the reason was not the
+absence of a JDK — it was that `testInstrumentationRunner` had never been declared,
+so `connectedDebugAndroidTest` was silently skipped even if tests existed. Once
+declared, two real blockers surfaced and were fixed by measurement, not guesswork:
+
+1. `/dev/kvm` exists on `ubuntu-latest` but is `crw-rw---- root:kvm`, and the runner
+   user is not in the `kvm` group → `usermod -aG kvm` + `chmod 666`.
+2. The first CI run reported **success** while the log said
+   `Timeout waiting for emulator to boot` — my own `continue-on-error` was
+   manufacturing a green. Removed it; a boot failure now fails the job.
+
+The suite runs on an API 30 emulator and **8/8 tests pass**, verified from the JUnit
+XML artifact (`tests=8 failures=0 errors=0`), not from the job colour.
+
+**An instrumentation test found a real defect on its first run**: `resetRuntimeFields()`
+never cleared `outputMode`, so after turning the feature off the diagnostics page kept
+showing the previous output mode. Fixed.
+
+**Release gate for signing certificates.** The workflow now verifies the release APK's
+certificate SHA-256 against `RELEASE_CERT_SHA256` (a secret — not committed). When the
+secret is missing, a push-triggered release **fails** instead of silently skipping;
+a manual `workflow_dispatch` degrades to a warning recorded in the job summary. A
+missing `apksigner` on a build that should be signed now fails rather than warns.
+
+**Performance baseline, not optimisation.** 8 benchmarks for LRC parsing,
+serialisation, candidate scoring, normalisation, similarity, FFT, and the full
+analysis chain. No algorithm was changed. Items that cannot be measured here (cold/
+warm cache, multi-source search, long-run power, allocation) are listed as such
+instead of being faked.
+
+**HomeScreen**: the previous claim "too optimised to split" was wrong on causality.
+Page-level recomposition is ~0.2/s across all three precision modes because every
+stream is a `MutableStateFlow` and de-duplicates by `equals` — tick rate is
+irrelevant. The real fix found along the way: `SettingsStore.settings` was subscribed
+**twice**, and the second one re-composed the whole 451-line lyric list on every
+settings change. Now passed down from the single parent subscription.
+
+**中文**
+
+本版**不含任何新功能**，闭环了第二阶段遗留的未完成事项。
+
+**最重要的结论：Android instrumentation 测试真的在 CI 里跑起来了。**
+第二阶段我写的是「无法评估」——那是错的。原因不是没有 JDK，而是
+`testInstrumentationRunner` 从来没有声明过，所以即使写了 androidTest，
+`connectedDebugAndroidTest` 也会被**静默跳过**。补上声明后暴露出两个真实阻塞，
+都靠实测而非猜测解决：
+
+1. `ubuntu-latest` 上 `/dev/kvm` 存在，但权限是 `crw-rw---- root:kvm`，
+   runner 用户不在 `kvm` 组 → `usermod -aG kvm` + `chmod 666`。
+2. 第一次 CI 的结论是 **success**，日志里却是
+   `Timeout waiting for emulator to boot`——是我自己加的 `continue-on-error`
+   制造了假绿。已移除；模拟器起不来现在会让 job 变红。
+
+测试跑在 API 30 模拟器上，**8/8 全部通过**，依据是 JUnit XML artifact
+（`tests=8 failures=0 errors=0`），不是 job 的颜色。
+
+**instrumentation 测试第一次跑就抓到一个真实缺陷**：`resetRuntimeFields()`
+从未清空 `outputMode`，所以关掉功能后诊断页仍显示上次的输出模式。已修复。
+
+**签名证书发布闸门。** 现在比对 release APK 的证书 SHA-256 与
+`RELEASE_CERT_SHA256`（放在 secret，不进仓库）。secret 缺失时，
+push 触发的正式发布**失败**而不是静默跳过；手动 `workflow_dispatch`
+降级为警告并记入 job summary。本该签名的构建若找不到 `apksigner`，
+现在直接失败而非警告。
+
+**性能基准，不是优化。** 8 项基准：LRC 解析、序列化、候选评分、归一化、
+相似度、FFT、完整分析链路。**没有改动任何算法**。这里测不了的项
+（冷/热缓存、多源搜索、长时间功耗、内存分配）如实列出，不伪造。
+
+**HomeScreen**：此前「因为优化太好所以不能拆」的因果判断是错的。
+页面级重组约 **0.2 次/秒**，三个精度档完全一样——因为所有流都是
+`MutableStateFlow`，按 `equals` 去重，**与 tick 频率无关**。
+过程中找到的真问题：`SettingsStore.settings` 被订阅了**两次**，
+第二次会让整个 451 行歌词列表在每次改设置时重组。现由父层单次订阅下发。
+
+---
+
 ## v1.19.69 · build147
 
 ### Engineering: phase 2 remediation, no new features / 第二阶段整改（无新功能）
