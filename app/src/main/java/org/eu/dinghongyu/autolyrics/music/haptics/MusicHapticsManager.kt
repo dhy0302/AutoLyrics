@@ -45,7 +45,22 @@ object MusicHapticsManager {
     fun createProjectionRequestIntent(context: Context): Intent? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val manager = context.getSystemService(MediaProjectionManager::class.java)
-        return manager?.createScreenCaptureIntent()
+        // v1.19.66：Android 14+ 的授权弹窗默认可能让用户选「单个应用」，
+        // 一旦选了单个应用，AudioPlaybackCapture 就只能拿到那个应用的音频
+        // ——正是「抖音行、Spotify 不行」的一种可能成因。
+        // 这里显式请求**整个屏幕**范围，保证捕获对全系统生效。
+        return if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                manager?.createScreenCaptureIntent(
+                    android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay(),
+                )
+            } catch (t: Throwable) {
+                // 个别 ROM 未实现该方法，退回默认请求（不因此让功能不可用）
+                manager?.createScreenCaptureIntent()
+            }
+        } else {
+            manager?.createScreenCaptureIntent()
+        }
     }
 
     /**

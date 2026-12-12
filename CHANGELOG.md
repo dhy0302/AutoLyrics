@@ -29,6 +29,83 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.66 · build144
+
+### Fix: lyric assist never fired — it depended on a loop that may not run / 修复：歌词辅助从不触发
+
+**English**
+
+The page said "using lyric assist" but nothing vibrated. Root cause found: the fallback
+read `LyricEngine.index`, a StateFlow driven by `startIndexLoop` inside
+`LyricsForegroundService`. If you have not enabled any lyric feature, that loop never
+runs, so the index stays `-1` and the fallback returns early every single poll.
+
+The fallback now computes the current line itself from `LyricEngine.state` plus
+`PlaybackMonitor.positionMs`, so it works regardless of whether lyric features are on.
+
+Sensitivity was also raised (0.16 → 0.28/0.34) and an in-line pulse was added: one
+vibration per lyric line meant an event every 3–5 seconds, which reads as "nothing is
+happening". A 500 ms light pulse now runs while a line is displayed.
+
+### Fix: request full-display projection explicitly / 显式请求整屏投影
+
+**English**
+
+Android 14+ lets the user pick "a single app" in the capture dialog. With that choice
+`AudioPlaybackCapture` only sees that one app's audio — a plausible cause of "works in
+TikTok, not in Spotify". The request now explicitly asks for the default-display
+configuration.
+
+### Diagnostics: report the peak energy actually seen / 诊断：报出实际峰值
+
+**English**
+
+The silent-capture message now includes the peak RMS observed, which separates two very
+different situations that previously looked identical:
+
+- peak `0.000` → truly all-zero PCM: the player disallows capture (Spotify's case).
+- peak `0.4xx` → the pipeline works; that passage was simply quiet.
+
+**About Spotify specifically**: it sets `allowAudioPlaybackCapture=false`. Both it and
+TikTok use `USAGE_MEDIA`, so this is not a usage-matching problem — Spotify opts out of
+capture at the app level. Listening to it therefore runs on lyric assist, which the UI
+states plainly. There is no supported way around it; attempting one would also violate
+the platform policy this project explicitly respects.
+
+**中文**
+
+界面显示「当前使用歌词辅助」却完全没有振动。根因已定位：
+回退逻辑读的是 `LyricEngine.index`，而那个 StateFlow 由
+`LyricsForegroundService` 里的 `startIndexLoop` 驱动。用户若没开启任何
+歌词功能，该循环根本不运行，index 永远是 `-1`，回退每次都提前返回。
+
+现在回退改为**自己算**：从 `LyricEngine.state` + `PlaybackMonitor.positionMs`
+就地求当前行，不依赖任何外部循环。
+
+同时提高了强度（0.16 → 0.28/0.34）并加入行内脉冲：只按换行触发时
+一句歌词 3~5 秒才振一次，主观上就是「没有任何反应」。现在一句歌词显示期间
+会以 500ms 间隔补一次轻脉冲。
+
+### 修复：显式请求整屏投影
+
+Android 14+ 的授权弹窗允许用户选「单个应用」。一旦选了这个，
+`AudioPlaybackCapture` 只能看到那一个应用的音频——这正是「抖音行、
+Spotify 不行」的一种可能成因。现在显式请求默认显示器配置。
+
+### 诊断：报出实际峰值
+
+静音捕获的提示现在会带上观测到的峰值 RMS，区分两种此前看起来一样的情况：
+
+- 峰值 `0.000` → PCM 确实全零：播放器禁止捕获（Spotify 属于此类）。
+- 峰值 `0.4xx` → 链路正常，只是那一段安静。
+
+**关于 Spotify**：它设置了 `allowAudioPlaybackCapture=false`。它与抖音
+都用 `USAGE_MEDIA`，所以这不是用途匹配的问题——是 Spotify 在应用层面
+主动退出捕获。因此听 Spotify 时走的是歌词辅助，界面已如实标注。
+没有受支持的绕过方式；尝试绕过也会违反本项目明确遵守的平台策略。
+
+---
+
 ## v1.19.65 · build143
 
 ### Fix: test vibration cancelled itself / 修复：测试振动自己把自己取消了

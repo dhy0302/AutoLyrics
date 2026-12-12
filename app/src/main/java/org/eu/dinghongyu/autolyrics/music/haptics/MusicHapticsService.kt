@@ -99,9 +99,29 @@ class MusicHapticsService : Service() {
                         lyricFallback.clearActive()
                         break
                     }
-                    // 用「当前行下标」而不是文本：同一句重复出现（副歌）
-                    // 时按下标能识别为「新的一行」，按文本则不会触发。
-                    val idx = org.eu.dinghongyu.autolyrics.lyric.LyricEngine.index.value
+                    // ⚠️ v1.19.66 关键修复：不能依赖 LyricEngine.index！
+                    //
+                    // 那个 StateFlow 由 LyricsForegroundService 里的
+                    // startIndexLoop 驱动。用户若没开歌词相关功能
+                    // （悬浮窗/歌词页），那个循环根本不跑，index 永远 -1，
+                    // 于是歌词辅助一次都不会触发——这正是用户在 Spotify 上
+                    // 「已显示使用歌词辅助但完全没有振动」的原因。
+                    //
+                    // 改为**自己算**：读 LyricEngine.state 里的歌词，
+                    // 配合 PlaybackMonitor 的播放位置，用 LyricParser.indexAt
+                    // 就地求出当前行下标。不依赖任何外部循环。
+                    val st = org.eu.dinghongyu.autolyrics.lyric.LyricEngine.state.value
+                    val lines = st.lyric?.lines
+                    val pos = org.eu.dinghongyu.autolyrics.media.PlaybackMonitor.positionMs.value
+                    val adjusted = pos - s.globalOffsetMs - (st.lyric?.offsetMs ?: 0L)
+                    val idx = if (lines.isNullOrEmpty()) {
+                        -1
+                    } else {
+                        runCatching {
+                            org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
+                                .indexAt(lines, adjusted)
+                        }.getOrDefault(-1)
+                    }
                     if (idx >= 0 && idx != lastLyricIndex) {
                         lastLyricIndex = idx
                         val ev = lyricFallback.onLineStart(
@@ -110,6 +130,11 @@ class MusicHapticsService : Service() {
                             hasWordLevel = false,
                         )
                         if (ev != null) fallback.play(ev)
+                    } else if (idx >= 0) {
+                        // v1.19.66：同一行内按固定间隔补轻脉冲，
+                        // 否则一句歌词 3~5 秒才振一次、用户以为没反应。
+                        val pulse = lyricFallback.tickPulse(SystemClock.elapsedRealtime())
+                        if (pulse != null) fallback.play(pulse)
                     }
                 } catch (_: Throwable) {
                     // 歌词引擎未就绪等情况：静默跳过，不中断循环
@@ -303,6 +328,10 @@ class MusicHapticsService : Service() {
         captureLoop?.cancel()
         captureLoop = ioScope.launch {
             var silentFrames = 0
+            // v1.19.66：记录本次会话见过的最大能量。
+            // 若一直是 0.00 说明捕获到的是纯静音（播放器禁止），
+            // 若有过非零值说明链路通、只是当前段落安静——两者处置完全不同。
+            var peakRmsSeen = 0f
             var lastUiPushMs = 0L
             var framesInWindow = 0
             var windowStart = SystemClock.elapsedRealtime()
@@ -342,6 +371,8 @@ class MusicHapticsService : Service() {
                 mapper.sensitivity = s.hapticsSensitivity
 
                 for (frame in frames) {
+                    if (frame.rmsEnergy > peakRmsSeen) peakRmsSeen = frame.rmsEnergy
+
                     // ---- 「有授权但没数据」判定 ----
                     if (frame.rmsEnergy < 0.02f) {
                         silentFrames++
@@ -366,10 +397,10 @@ class MusicHapticsService : Service() {
                                         )
                                     } else {
                                         tr(
-                                            "已授权但捕获到的音频接近静音：当前播放器可能禁止被捕获",
-                                            "Authorized but captured audio is near-silent: this player may disallow capture",
-                                            "已授權但擷取到的音訊接近靜音：目前播放器可能禁止被擷取",
-                                        )
+                                            "已授权但捕获到的音频接近静音（峰值 %.3f）：当前播放器可能禁止被捕获",
+                                            "Authorized but captured audio is near-silent (peak %.3f): this player may disallow capture",
+                                            "已授權但擷取到的音訊接近靜音（峰值 %.3f）：目前播放器可能禁止被擷取",
+                                        ).format(peakRmsSeen)
                                     },
                                 )
                             }

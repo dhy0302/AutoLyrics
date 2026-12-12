@@ -37,6 +37,35 @@ import org.eu.dinghongyu.autolyrics.util.SettingsStore
 class LyricHapticFallback {
 
     private var lastEmitMs = -100_000L
+    private var lastPulseMs = -100_000L
+
+    /**
+     * 行内节拍脉冲（v1.19.66）。
+     *
+     * ## 为什么需要它
+     *
+     * 只按「换行」触发的话，一句歌词 3~5 秒才振一次，用户会觉得
+     * 「完全没有反应」（实测反馈）。这里在**同一行持续期间**按固定
+     * 间隔补轻脉冲，让歌词辅助有明显的存在感。
+     *
+     * ⚠️ 这仍然是**降级方案**，不是音乐分析：脉冲速度固定，
+     * 不跟随音乐。界面必须明确标注这一点，不能假装它是节拍。
+     *
+     * @param nowMs 单调时钟
+     * @return 到点则返回一个很轻的脉冲，否则 null
+     */
+    fun tickPulse(nowMs: Long): MusicHapticEvent? {
+        if (!SettingsStore.current().hapticsLyricFallback) return null
+        if (nowMs - lastPulseMs < PULSE_INTERVAL_MS) return null
+        lastPulseMs = nowMs
+        return MusicHapticEvent(
+            timestampMs = nowMs,
+            type = HapticEventType.ENERGY_FALL,
+            intensity = PULSE_INTENSITY,
+            durationMs = 18L,
+            confidence = 1f,
+        )
+    }
 
     /**
      * 根据歌词行变化产生触感事件。
@@ -78,6 +107,7 @@ class LyricHapticFallback {
 
     fun reset() {
         lastEmitMs = -100_000L
+        lastPulseMs = -100_000L
     }
 
     private companion object {
@@ -85,9 +115,15 @@ class LyricHapticFallback {
         const val MIN_GAP_MS = 220L
 
         /** 有逐字时间轴时的强度（仍低于音乐分析的普通节拍）。 */
-        const val WORD_INTENSITY = 0.22f
+        const val WORD_INTENSITY = 0.34f
 
         /** 只有逐句时间轴时的强度。 */
-        const val LINE_INTENSITY = 0.16f
+        const val LINE_INTENSITY = 0.28f
+
+        /** 行内脉冲间隔（120 BPM 的节奏感，但不是真实节拍）。 */
+        const val PULSE_INTERVAL_MS = 500L
+
+        /** 行内脉冲强度：明显但不刺眼。 */
+        const val PULSE_INTENSITY = 0.20f
     }
 }
