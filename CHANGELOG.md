@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.89 · build167
+
+### Fixes: backup rules had an illegal domain and tripped a release lint check / 备份规则用了非法 domain，触发了 release lint 拦截
+
+**English**
+
+The previous commit's backup rules failed `lintVitalRelease`, which blocks release builds.
+
+Two mistakes, both from misunderstanding how the rules compose. `<include>` switches the
+rule set to whitelist mode — anything not listed is excluded automatically. So the
+`<exclude domain="cache">` lines were not only unnecessary, `cache` is not a legal backup
+domain at all (the valid ones are `file`, `database`, `sharedpref`, `external`, `root` and
+their `device_*` counterparts). Lint reported both the unexpected domain and, for the
+`external` line, that the path was not inside any included path.
+
+The rules now contain only the two includes — settings and custom fonts. The cache
+directory cannot appear in a backup in the first place, so nothing needs excluding.
+
+**中文**
+
+上一个提交的备份规则让 `lintVitalRelease` 失败，而它会阻断 release 构建。
+
+两个错误都来自对规则组合方式的误解。`<include>` 一出现，规则就是**白名单模式** ——
+未列出的路径自动被排除。所以那几行 `<exclude domain="cache">` 不仅多余，
+`cache` 本身**就不是合法的备份 domain**（合法的是
+`file`、`database`、`sharedpref`、`external`、`root` 以及它们的 `device_*` 版本）。
+Lint 同时报了两件事：domain 非法，以及 `external` 那条的路径不在任何 include 范围里。
+
+现在规则里只剩两个 include —— 设置与自定义字体。缓存目录本来就不可能进备份，
+不需要再排除。
+
+---
+
 ## v1.19.88 · build166
 
 ### Fixes: cache statistics read before eviction finished, plus network and backup policy / 统计在淘汰完成前就被读取，以及网络与备份策略

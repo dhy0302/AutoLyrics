@@ -3,11 +3,20 @@
   Android 11 及以下的备份规则（v1.19.88 新增，P2 安全审计）
 
   `data-extraction-rules.xml` 只在 Android 12+ 生效；
-  低版本读的是本文件（通过 Manifest 的 `android:fullBackupContent`）。
+  低版本读本文件（通过 Manifest 的 `android:fullBackupContent`）。
   两份内容必须一致 —— 否则同一台设备升级系统前后备份行为会变。
 
-  策略与 Android 12+ 那份相同：带走设置与自定义字体，不带缓存。
-  详见 data_extraction_rules.xml 的说明。
+  策略：白名单只带设置与自定义字体。
+
+  ## ⚠️ 白名单模式下不能写 exclude cache（v1.19.88 首版踩过）
+
+  `<include>` 一出现就是白名单模式，未列出的路径自动排除。
+  而 `domain="cache"` **不是合法值**（合法的是
+  `file / database / sharedpref / external / root / device_*`），
+  写上去会被 lint 判 `Unexpected domain cache` —— 那是 **fatal 错误，
+  直接阻断 release 构建**（本轮实际踩到，lintVitalRelease FAILED）。
+
+  所以这里只写 include，不写 exclude。cache 目录本来就不可能进备份。
 -->
 <full-backup-content>
 
@@ -15,9 +24,5 @@
     <include domain="sharedpref" path="." />
     <!-- 包含：用户导入的自定义字体 -->
     <include domain="file" path="fonts/" />
-
-    <!-- 排除：歌词与封面缓存（不是用户数据，恢复后也会被 TTL 判过期） -->
-    <exclude domain="cache" path="." />
-    <exclude domain="external" path="." />
 
 </full-backup-content>
