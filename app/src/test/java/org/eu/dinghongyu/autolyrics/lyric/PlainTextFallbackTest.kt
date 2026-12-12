@@ -126,7 +126,7 @@ class PlainTextFallbackTest {
             pool(goodSource, "g1"),
         )
 
-        val result = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("应拿到结果", result)
         assertEquals("应来自有间轴的源", "good", result!!.fromSourceId)
@@ -154,7 +154,7 @@ class PlainTextFallbackTest {
         )
         val pools = listOf(pool(src, "c1", "c2"))
 
-        val result = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("应拿到结果", result)
         assertNull("不能是纯文本", result!!.lyric?.plainText)
@@ -171,7 +171,7 @@ class PlainTextFallbackTest {
         val src = FakeSource("s1", raws = mapOf("c1" to plainRaw()))
         val pools = listOf(pool(src, "c1"))
 
-        val result = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("无时间轴歌词时也应给出纯文本，而不是 null", result)
         assertNotNull("应带纯文本内容", result!!.lyric?.plainText)
@@ -189,7 +189,7 @@ class PlainTextFallbackTest {
         )))
         val pools = listOf(pool(first, "a"), pool(second, "b"))
 
-        val result = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertEquals("应取第一个源的纯文本", "first", result?.fromSourceId)
     }
@@ -213,7 +213,7 @@ class PlainTextFallbackTest {
         ))
         val pools = listOf(pool(src, "c1"))
 
-        val result = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNull("占位歌词不应作为降级返回（返回它没有意义）", result)
     }
@@ -232,7 +232,7 @@ class PlainTextFallbackTest {
 
         assertNull(
             "纯音乐占位不应返回",
-            selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {},
+            selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit,
         )
     }
 
@@ -248,7 +248,7 @@ class PlainTextFallbackTest {
                 translation = null,
             ),
         ))
-        val result = selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("两行时间轴歌词应命中", result)
         assertEquals(2, result!!.lyric?.lines?.size)
@@ -277,7 +277,7 @@ class PlainTextFallbackTest {
                 translation = null,
             ),
         ))
-        val result = selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("单行非占位文字是有效内容，应命中", result)
         assertEquals("应有一行", 1, result!!.lyric?.lines?.size)
@@ -295,7 +295,7 @@ class PlainTextFallbackTest {
         ))
         assertNull(
             "单行但内容是占位标记，应被拒",
-            selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {},
+            selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit,
         )
     }
 
@@ -305,7 +305,7 @@ class PlainTextFallbackTest {
         val src = FakeSource("s1", raws = emptyMap())
         assertNull(
             "源没给歌词时不应命中",
-            selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {},
+            selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit,
         )
     }
 
@@ -317,7 +317,7 @@ class PlainTextFallbackTest {
         ))
         assertNull(
             "空内容不应命中",
-            selector().select(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {},
+            selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit,
         )
     }
 }

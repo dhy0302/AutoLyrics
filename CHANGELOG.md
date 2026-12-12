@@ -29,6 +29,28 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.82 · build160
+
+### Fixes: second test file still calling the removed entry point / 第二个测试文件仍在调已删的入口
+
+**English**
+
+Build-only fix. v1.19.79 removed the old single-round  entry point after
+confirming production had no callers, but  was also using it —
+the earlier check only matched one call pattern. Its eleven call sites now use
+; the assertions themselves were already correct and are
+unchanged. A comment in  that referred to the removed function
+was updated too.
+
+**中文**
+
+仅构建修复。v1.19.79 确认生产零调用后删掉了旧的单轮  入口，
+但  也在用它 —— 之前的检查只匹配了一种写法。
+它的 11 处调用现在改用 ；断言本身是对的，未作改动。
+ 里提到该已删函数的注释也一并更新。
+
+---
+
 ## v1.19.81 · build159
 
 ### Fixes: missing Box import after the gesture split / 手势拆分后漏了 Box import

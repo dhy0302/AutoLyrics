@@ -21,7 +21,7 @@ import org.junit.Test
  *
  * ## 为什么需要这一组（而 PlainTextFallbackTest 不够）
  *
- * `PlainTextFallbackTest` 直接调 `LyricResultSelector.select()` 单次，
+ * `PlainTextFallbackTest` 直接调单轮选择（现为 `selectWithFallback()`），
  * 断言「纯文本不阻断后续源」。但它**没有走八轮循环**，
  * 因此漏掉了一个真实缺陷：
  *
