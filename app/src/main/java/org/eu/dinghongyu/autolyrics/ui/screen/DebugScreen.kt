@@ -58,6 +58,7 @@ import org.eu.dinghongyu.autolyrics.lyric.Candidate
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
+import org.eu.dinghongyu.autolyrics.util.LyricPerfTrace
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.launch
 
@@ -263,6 +264,22 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         // 看也看不见」。改为默认折叠，点标题展开；展开后限高 + 内部滚动，
         // 无论多少行都不再挤压候选区。
         var attemptsExpanded by remember { mutableStateOf(false) }
+
+        // v1.19.69（P2-7）：取词耗时一行摘要。
+        //
+        // 这是**观测**不是优化：项目此前没有任何耗时数据，
+        // 任务书 G 阶段要求先建基准再谈优化。数据来自 LyricPerfTrace，
+        // 只记录最近一次 load 的端到端时间与命中阶段（mem/disk/net/forced）。
+        //
+        // 放在折叠标题上方而不是里面：耗时是最常看的一行，
+        // 藏进折叠区会让人每次都要多点一下。
+        Text(
+            text = tr("耗时：", "Timing: ", "耗時：") + LyricPerfTrace.summary(),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

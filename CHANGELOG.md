@@ -29,6 +29,82 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.69 · build147
+
+### Engineering: phase 2 remediation, no new features / 第二阶段整改（无新功能）
+
+**English**
+
+No user-facing features. Second batch of quality work; audit and plan are
+committed as `docs/QUALITY_AUDIT_PHASE2.md` and `docs/REFACTOR_PLAN_PHASE2.md`.
+
+**Release gates were actually broken, and are now fixed.** Four checks I added in
+the previous round turned out to be able to pass silently. All four were verified by
+deliberately breaking things:
+
+- Deleting a row from the README tech table used to pass — the checker only compared
+  *when it found* a value. Removing the AGP version from Gradle also passed with just
+  a note. Both now fail.
+- The JDK check read `JavaVersion.VERSION_21` (the compile target) while the README
+  means the JDK CI actually installs. It now reads `java-version` from the workflow.
+- `BUILD.md` declared the full toolchain but was never checked. Now included.
+- APK verification was skipped entirely when no signing key was present, and a missing
+  `aapt2` was downgraded to a warning. It now always runs, fails if the tool is
+  missing, and checks signature state **both ways** — a release APK that should be
+  unsigned but isn't means someone else's package got in.
+
+**One structural refactor: `LyricResultSelector`.** Extracted from
+`LyricRepository` (807 → 715 lines). The motivation was **testability, not line
+count**: `SourcePool` was `private`, so tests could not construct a candidate pool at
+all, which meant the eight-round threshold descent, placeholder filtering, and
+fetch-failure handling had zero automated protection. All of it is now covered by
+11 new tests. Behaviours deliberately pinned: pool iteration order, `markTried`
+happening *before* the fetch (so a failure does not retry forever), `onFetchFailed`
+fire conditions, and `CancellationException` propagation.
+
+**Haptics testability.** Added a thin `AudioCapture` interface plus `FakeAudioCapture`
+so the state machine can be driven from JVM tests with scripted reads (silence, sine,
+zero bytes, error codes). `AudioCaptureSession` implements it with no behaviour
+change. 9 contract tests added. Real `AudioRecord` and `MediaProjection` remain
+untestable here and are listed for device verification — the tests do not pretend
+otherwise.
+
+**Test count 68 → 88.**
+
+**中文**
+
+本版**不含任何新功能**，是第二阶段整改；审计与计划见
+`docs/QUALITY_AUDIT_PHASE2.md` 与 `docs/REFACTOR_PLAN_PHASE2.md`。
+
+**发布闸门之前确实是坏的，现在修好了。** 上一轮我加的四道检查竟然都能静默通过，
+四个场景全部用「故意弄坏」的方式实测确认：
+
+- 删掉 README 技术栈表格的一行，过去会通过——因为校验器只在**找到时**才比对；
+  把 gradle 里的 AGP 版本删掉也只打一句提示就通过。两者现在都会失败。
+- JDK 检查读的是 `JavaVersion.VERSION_21`（编译目标），而 README 指的是 CI
+  实际安装的 JDK。现在改为从 workflow 的 `java-version` 读取。
+- `BUILD.md` 声明了完整技术栈却从未被检查，现已纳入。
+- APK 核验在没有签名密钥时**整段跳过**，`aapt2` 缺失也只降级为警告。
+  现在无条件执行、工具缺失即失败，并且**双向**核验签名状态——
+  本该未签名却已签名，说明混进了别人的包。
+
+**一次结构重构：`LyricResultSelector`。** 从 `LyricRepository` 抽出
+（807 → 715 行）。动机是**可测试性而非行数**：`SourcePool` 原来是 private，
+测试根本构造不出候选池，于是八轮阈值递降、占位过滤、取词失败处理
+完全没有自动化保护。现在由 11 项新测试覆盖。刻意钉死的行为包括：
+池遍历顺序、`markTried` 在取词**之前**（否则失败会无限重试）、
+`onFetchFailed` 触发条件、`CancellationException` 透传。
+
+**触感可测试性。** 新增薄接口 `AudioCapture` 与 `FakeAudioCapture`，
+让状态机能被 JVM 测试用脚本化读取驱动（静音/正弦/零字节/错误码）。
+`AudioCaptureSession` 实现该接口，行为零改动。新增 9 项契约测试。
+真实 `AudioRecord` 与 `MediaProjection` 在这里仍然测不了，已列入真机验收
+——测试里没有任何一处假装覆盖了它们。
+
+**测试数 68 → 88。**
+
+---
+
 ## v1.19.68 · build146
 
 ### Engineering: quality remediation, no new features / 工程质量整改（无新功能）

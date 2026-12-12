@@ -268,6 +268,13 @@ object LyricRepository {
     suspend fun load(track: TrackInfo, order: List<String>, forceRefresh: Boolean = false): LyricResult {
         if (track.isBlank()) return LyricResult(null, null)
 
+        // v1.19.69（P2-7）：耗时观测。只记录，不改变任何控制流。
+        // 放在最外层是为了把「等词表 + 缓存查找 + 网络 + 解析」全部算进去——
+        // 用户在意的正是「切歌后多久看到歌词」这个端到端时间。
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        var stage = LyricPerfTrace.Stage.UNKNOWN
+        try {
+
         // v1.12.1：等繁简词表就绪再干活。
         //
         // 词表现在是后台加载的（见 ChineseConverter.initAsync），
@@ -290,6 +297,7 @@ object LyricRepository {
         val ovSource = snap.sourceOverride[key]
         val ovCand = snap.sourceOverrideCandidate[key]
         if (ovSource != null && ovSource in snap.enabledSources) {
+            stage = LyricPerfTrace.Stage.FORCED
             val result = fetchForced(track, ovSource, ovCand)
             memoryPut(key, result)
             // v1.12.1：磁盘写挪到锁外。这条路径本来就没加 per-key 锁，
@@ -300,12 +308,18 @@ object LyricRepository {
         }
 
         if (!forceRefresh) {
-            memoryGet(key)?.let { return it }
+            memoryGet(key)?.let {
+                stage = LyricPerfTrace.Stage.MEMORY_CACHE
+                return it
+            }
             readCache(key)?.let {
                 memoryPut(key, it)
+                stage = LyricPerfTrace.Stage.DISK_CACHE
                 return it
             }
         }
+
+        stage = LyricPerfTrace.Stage.NETWORK
 
         // v1.12.1：锁只罩住「网络取词 + 填内存缓存」，
         // 且按歌曲 key 粒度 —— 查这首歌不会挡住查别的歌。
@@ -321,6 +335,15 @@ object LyricRepository {
         // 放在锁内会让「同歌并发」白等一次落盘。
         writeCache(key, result)
         return result
+        } finally {
+            // v1.19.69（P2-7）：无论成功、失败还是取消，都把耗时记下来。
+            // 异常路径尤其重要——「取词很慢然后失败了」和「立刻失败」
+            // 是完全不同的问题，只看成功样本会漏掉前者。
+            LyricPerfTrace.recordLoad(
+                android.os.SystemClock.elapsedRealtime() - startedAt,
+                stage,
+            )
+        }
     }
 
     /**
