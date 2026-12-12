@@ -70,54 +70,56 @@ class IndexJobLifecycleTest {
      * ```
      */
     @Test
-    fun `concurrent start leaves exactly one live job`(): Unit = runBlocking {
-        val lock = Any()
-        var job: Job? = null
-        val genCounter = AtomicInteger(0)
-        val aliveCount = AtomicInteger(0)
-        val maxAlive = AtomicInteger(0)
+    fun `concurrent start leaves exactly one live job`() {
+        runBlocking {
+            val lock = Any()
+            var job: Job? = null
+            val genCounter = AtomicInteger(0)
+            val aliveCount = AtomicInteger(0)
+            val maxAlive = AtomicInteger(0)
 
-        // 计数逻辑内联在 launch 块里。
-        // ⚠️ 不用局部/顶层 `suspend fun` 辅助：曾导致 JUnit
-        // InvalidTestClassError（加载类即失败，不是断言失败）。
+            // 计数逻辑内联在 launch 块里。
+            // ⚠️ 不用局部/顶层 `suspend fun` 辅助：曾导致 JUnit
+            // InvalidTestClassError（加载类即失败，不是断言失败）。
 
-        val threads = 16
-        val latch = CountDownLatch(1)
-        val done = CountDownLatch(threads)
+            val threads = 16
+            val latch = CountDownLatch(1)
+            val done = CountDownLatch(threads)
 
-        repeat(threads) {
-            Thread {
-                latch.await()
-                synchronized(lock) {
-                    job?.cancel()
-                    genCounter.incrementAndGet()
-                    job = launch(Dispatchers.Default) {
-                        // 内联计数（不用 suspend 辅助函数：Kotlin 局部 suspend fun
-                    // 曾导致 JUnit InvalidTestClassError）
-                    aliveCount.incrementAndGet()
-                    maxAlive.updateAndGet { maxOf(it, aliveCount.get()) }
-                    try {
-                        CompletableDeferred<Unit>().await()
-                    } finally {
-                        aliveCount.decrementAndGet()
+            repeat(threads) {
+                Thread {
+                    latch.await()
+                    synchronized(lock) {
+                        job?.cancel()
+                        genCounter.incrementAndGet()
+                        job = launch(Dispatchers.Default) {
+                            // 内联计数（不用 suspend 辅助函数：Kotlin 局部 suspend fun
+                        // 曾导致 JUnit InvalidTestClassError）
+                        aliveCount.incrementAndGet()
+                        maxAlive.updateAndGet { maxOf(it, aliveCount.get()) }
+                        try {
+                            CompletableDeferred<Unit>().await()
+                        } finally {
+                            aliveCount.decrementAndGet()
+                        }
+                        }
                     }
-                    }
-                }
-                done.countDown()
-            }.start()
+                    done.countDown()
+                }.start()
+            }
+            latch.countDown()
+            done.await()
+
+            // 给取消一点时间生效
+            delay(300)
+
+            assertEquals(
+                "串行化后同一时刻最多应有 1 个存活协程（实测峰值 $maxAlive）",
+                1, maxAlive.get(),
+            )
+            assertTrue("协程代号应等于启动次数", genCounter.get() == threads)
+            job?.cancel()
         }
-        latch.countDown()
-        done.await()
-
-        // 给取消一点时间生效
-        delay(300)
-
-        assertEquals(
-            "串行化后同一时刻最多应有 1 个存活协程（实测峰值 $maxAlive）",
-            1, maxAlive.get(),
-        )
-        assertTrue("协程代号应等于启动次数", genCounter.get() == threads)
-        job?.cancel()
     }
 
     /**
@@ -171,61 +173,65 @@ class IndexJobLifecycleTest {
      * ```
      */
     @Test
-    fun `stale generation cannot write state after restart`(): Unit = runBlocking {
-        val genCounter = AtomicInteger(0)
-        val state = AtomicInteger(-1)   // 模拟 _index
+    fun `stale generation cannot write state after restart`() {
+        runBlocking {
+            val genCounter = AtomicInteger(0)
+            val state = AtomicInteger(-1)   // 模拟 _index
 
-        // 旧协程拿到 gen=1
-        val oldGen = genCounter.incrementAndGet()
-        // 新协程启动，gen=2
-        val newGen = genCounter.incrementAndGet()
+            // 旧协程拿到 gen=1
+            val oldGen = genCounter.incrementAndGet()
+            // 新协程启动，gen=2
+            val newGen = genCounter.incrementAndGet()
 
-        // 新协程先写
-        if (genCounter.get() == newGen) state.set(42)
+            // 新协程先写
+            if (genCounter.get() == newGen) state.set(42)
 
-        // 旧协程随后试图写（模拟它在取消生效前跑完了一帧）
-        if (genCounter.get() == oldGen) state.set(99)   // 不应发生
+            // 旧协程随后试图写（模拟它在取消生效前跑完了一帧）
+            if (genCounter.get() == oldGen) state.set(99)   // 不应发生
 
-        assertEquals(
-            "旧代号不得覆盖新代号写入的状态",
-            42, state.get(),
-        )
+            assertEquals(
+                "旧代号不得覆盖新代号写入的状态",
+                42, state.get(),
+            )
+        }
     }
 
     /**
      * 多次重启不积累旧协程（每次 cancel 都生效）。
      */
     @Test
-    fun `repeated restarts do not accumulate coroutines`(): Unit = runBlocking {
-        val lock = Any()
-        var job: Job? = null
-        val genCounter = AtomicInteger(0)
-        val alive = AtomicInteger(0)
+    fun `repeated restarts do not accumulate coroutines`() {
+        runBlocking {
+            val lock = Any()
+            var job: Job? = null
+            val genCounter = AtomicInteger(0)
+            val alive = AtomicInteger(0)
 
-        val scope = this
-        repeat(50) {
-            synchronized(lock) {
-                job?.cancel()
-                val g = genCounter.incrementAndGet()
-                job = scope.launch(Dispatchers.Default) {
-                    alive.incrementAndGet()
-                    try {
-                        CompletableDeferred<Unit>().await()
-                    } finally {
-                        alive.decrementAndGet()
+            val scope = this
+            repeat(50) {
+                synchronized(lock) {
+                    job?.cancel()
+                    val g = genCounter.incrementAndGet()
+                    job = scope.launch(Dispatchers.Default) {
+                        alive.incrementAndGet()
+                        try {
+                            CompletableDeferred<Unit>().await()
+                        } finally {
+                            alive.decrementAndGet()
+                        }
+                        g.toString()
                     }
-                    g.toString()
                 }
+                // 让 cancel 有机会生效
+                delay(5)
             }
-            // 让 cancel 有机会生效
-            delay(5)
+            delay(300)
+            assertEquals(
+                "重启 50 次后应只剩 1 个存活协程（实测 ${alive.get()}）",
+                1, alive.get(),
+            )
+            job?.cancel()
         }
-        delay(300)
-        assertEquals(
-            "重启 50 次后应只剩 1 个存活协程（实测 ${alive.get()}）",
-            1, alive.get(),
-        )
-        job?.cancel()
     }
 
     /**
@@ -239,53 +245,57 @@ class IndexJobLifecycleTest {
      * 修复前只有 `catch (Throwable)`，取消会被记成故障。
      */
     @Test
-    fun `cancellation propagates without being recorded as failure`(): Unit = runBlocking {
-        var recordedError: String? = null
-        var running = true
+    fun `cancellation propagates without being recorded as failure`() {
+        runBlocking {
+            var recordedError: String? = null
+            var running = true
 
-        val job = launch(Dispatchers.Default) {
-            try {
+            val job = launch(Dispatchers.Default) {
                 try {
-                    delay(10_000)   // 会被取消打断
-                } catch (c: CancellationException) {
-                    running = false      // 只改运行态
-                    throw c               // 原样抛出，不记错误
-                } catch (t: Throwable) {
-                    recordedError = t.javaClass.simpleName   // 不应走到
-                    throw t
+                    try {
+                        delay(10_000)   // 会被取消打断
+                    } catch (c: CancellationException) {
+                        running = false      // 只改运行态
+                        throw c               // 原样抛出，不记错误
+                    } catch (t: Throwable) {
+                        recordedError = t.javaClass.simpleName   // 不应走到
+                        throw t
+                    }
+                } finally {
+                    // 模拟真实协程的收尾
                 }
-            } finally {
-                // 模拟真实协程的收尾
             }
-        }
-        delay(150)          // 让它进入 delay
-        job.cancel()
-        job.join()
+            delay(150)          // 让它进入 delay
+            job.cancel()
+            job.join()
 
-        assertTrue("取消后不应仍标记为运行中", !running)
-        assertEquals(
-            "CancellationException 不得被记成故障（实际记录：$recordedError）",
-            null, recordedError,
-        )
+            assertTrue("取消后不应仍标记为运行中", !running)
+            assertEquals(
+                "CancellationException 不得被记成故障（实际记录：$recordedError）",
+                null, recordedError,
+            )
+        }
     }
 
     /** 对照：真正的 Throwable 仍应被记录（不能为了放过取消而吞掉真错误）。 */
     @Test
-    fun `real throwable is still recorded`(): Unit = runBlocking {
-        var recordedError: String? = null
-        val job = launch(Dispatchers.Default) {
-            try {
-                throw IllegalStateException("上游 Flow 崩了")
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                recordedError = t.javaClass.simpleName
-                throw t
+    fun `real throwable is still recorded`() {
+        runBlocking {
+            var recordedError: String? = null
+            val job = launch(Dispatchers.Default) {
+                try {
+                    throw IllegalStateException("上游 Flow 崩了")
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    recordedError = t.javaClass.simpleName
+                    throw t
+                }
             }
+            job.join()
+            assertNotNull("真实异常必须被记录", recordedError)
+            assertEquals("IllegalStateException", recordedError)
         }
-        job.join()
-        assertNotNull("真实异常必须被记录", recordedError)
-        assertEquals("IllegalStateException", recordedError)
     }
 
     /** 代号在并发自增下必须唯一（P0-3 的延续验证）。 */

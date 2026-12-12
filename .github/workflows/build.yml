@@ -254,9 +254,9 @@ jobs:
           for f in "$DIR"/*.xml; do
             [ -e "$f" ] || continue
             if grep -q "<failure\|<error" "$f"; then
-              echo "--- $(basename "$f") ---"
-              sed -n 's/.*<testcase name="\([^"]*\)".*/CASE: \1/p' "$f"
-              sed -n 's/.*<failure message="\([^"]*\)".*/  MSG: \1/p' "$f" | head -20
+              echo "=== $(basename "$f") 全文（前 120 行）==="
+              head -120 "$f"
+              echo "=== 该文件结束 ==="
             fi
           done
 
