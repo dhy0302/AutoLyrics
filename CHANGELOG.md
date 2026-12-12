@@ -29,6 +29,115 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.72 · build150
+
+### Fixes: theme consistency, floating-window layout, playback monitoring / 主题一致性、悬浮窗布局、播放监控
+
+**English**
+
+No new features. This release fixes the dark/light theme being inconsistent across
+the app, a theme button that appeared broken, a colour picker that could push its own
+buttons off-screen, and playback monitoring that did cross-process work on the main
+thread. It also fixes several silent data-layer bugs found while doing so.
+
+**One source of truth for light/dark.** Three different values were in play:
+`darkMode` (the user's manual choice), `darkModeFollowSystem`, and what is actually
+on screen. `effectiveDark` was computed independently in three places, and one of
+them was wrong — `AppearancePage` hard-coded light whenever "follow system" was on.
+The visible symptom: system goes dark, the app follows, the settings shell stays
+light, and the lyrics page picks the light theme. There is now a single
+`LocalEffectiveDark` provided once at the top, and every consumer reads it.
+`darkMode` is still stored — it is only the *manual* value, never "what is showing".
+
+**The theme button actually switches now.** `toggleDarkMode()` flipped the *manual*
+value. With system-dark + follow-on + manual `false`, the icon showed "sun" (tap to go
+light) but tapping it left the screen dark. It now takes the target state and writes
+it together with "stop following" in one update — no intermediate frame, no flip of a
+value the user never set.
+
+**OLED true-black works while following the system.** The MIUIX branch decided
+"is it dark" from the manual value, so pure black never applied in the
+follow-system case. It now uses the effective state.
+
+**The floating window no longer guesses sizes.** The colour wheel was sized by
+`if (landscape) 110dp else 180dp` — and `wheelSize` only controls the wheel, not the
+whole panel (the two sliders and the button row add about 110dp on top). Split screen,
+free-form windows and 21:9 all fell through the cracks. The panel now measures the
+actual available height, derives the wheel size from it, and falls back to vertical
+scrolling when even the minimum does not fit — so Cancel and OK stay reachable instead
+of the wheel shrinking forever. The toolbar switches to two rows when the width is not
+enough (it used to overflow, cutting off exactly "transparent" and "lock"). Window
+clamping now uses dp plus real `WindowInsets` (system bars **and** display cutout)
+instead of 200 raw pixels against the full screen rectangle.
+
+**Playback monitoring moved off the main thread.** Three notification callbacks called
+`PlaybackMonitor.update()` directly, and `update()` reads `MediaController` metadata
+over Binder. `onNotificationPosted` fires roughly once a second on many players — one
+main-thread IPC per second. They now all go through a single background entry point
+that coalesces bursts (ten triggers become two runs) and carries a generation number so
+a slow old query cannot overwrite a newer result. The ticker's generation token is now
+created and swapped inside the same lock as the job replacement, closing a window where
+no collector was running.
+
+**Silent cache bugs fixed.** The rule "the disk cache must not delete temporary files"
+was written with `endsWith(".tmp")`, but temporary files are actually named
+`….tmp7` — the check never matched, so it had never worked. Separately, plain-text
+lyrics (no timestamps) were being written into the normal 30-day timeline cache, so
+re-fetching hit the same non-scrolling result. They are no longer cached at all.
+
+**Also**: lyric search now finishes all eight matching rounds before falling back to
+timestamp-less plain text (previously round one could return it and skip the rest);
+the index heartbeat only advances when the index was actually computed; generation
+counters are atomic; pinned-source failures no longer poison the negative cache;
+unknown durations no longer cost points; and the default dark-mode switch now
+reports the state that is actually on screen.
+
+**中文**
+
+本版**不含新功能**。修复了明暗主题全局不一致、主题按钮看起来失效、取色盘把自身按钮
+挤出屏幕、播放监控在主线程做跨进程调用，以及顺带发现的数据层静默缺陷。
+
+**明暗状态只有一个来源。** 代码里有三个不同的值：`darkMode`（用户手动选择）、
+`darkModeFollowSystem`（是否跟随）、以及真正显示的状态。`effectiveDark` 被独立
+计算了三遍，其中 `AppearancePage` 那处**是错的**——只要开了"跟随系统"就硬编码成浅色。
+用户可见症状：系统转夜间、App 跟了，但设置壳仍是浅色、歌词页选了浅色主题。
+现在顶部只提供一个 `LocalEffectiveDark`，所有消费方都读它。`darkMode` 仍保留存储，
+它只是**手动值**，永远不等于"当前显示的是什么"。
+
+**主题按钮现在真的会切换。** `toggleDarkMode()` 翻的是**手动值**。在
+「系统夜间 + 跟随开 + 手动 false」下，图标显示"太阳"（按下去变浅色），
+但按完屏幕还是深的。现在它接收目标状态，并在**一次**更新里同时写入
+"停止跟随"，没有中间帧，也不会去翻一个用户从没设过的值。
+
+**跟随系统时 OLED 纯黑也能生效。** MIUIX 分支用**手动值**判断"是不是深色"，
+所以跟随系统时纯黑从不生效。现在用有效状态。
+
+**悬浮窗不再靠猜尺寸。** 取色盘按 `if (横屏) 110dp else 180dp` 定尺寸——
+而 `wheelSize` 只控制圆盘，不代表整个面板（两条滑条加按钮行还要再加约 110dp）。
+分屏、自由窗口、21:9 全都没覆盖到。现在按**实际可用高度**算圆盘尺寸，
+连最小尺寸都放不下时退回**垂直滚动**——这样取消/确定始终可达，而不是把圆盘一直缩小。
+工具栏宽度不够时改成两行（原来会溢出，切掉的正好是"透明"和"锁定"）。
+窗口边界从 200 **像素** + 整个屏幕矩形，改为 dp + 真实 `WindowInsets`
+（系统栏**和**刘海/挖孔）。
+
+**播放监控离开主线程。** 三个通知回调直接调 `PlaybackMonitor.update()`，
+而 `update()` 会通过 Binder 读 `MediaController` 元数据。很多播放器的
+`onNotificationPosted` 大约每秒触发一次——等于每秒一次主线程 IPC。
+现在全部走统一的**后台**入口：合并密集触发（十次变两次），并带代号，
+慢的旧查询不会覆盖新结果。ticker 的换代令牌现在与 Job 替换在**同一把锁**内完成，
+补上了一个"没有任何收集器在跑"的窗口。
+
+**静默的缓存缺陷已修。** "磁盘缓存不得删除临时文件"那条规则写的是
+`endsWith(".tmp")`，但临时文件实际叫 `….tmp7`——这个判断**从来没匹配过**，
+所以它一直没生效。另外，无时间轴的纯文本歌词被写进了普通的 30 天时间轴缓存，
+导致重取也命中同一条不滚动的结果；现在这类结果**完全不缓存**。
+
+**其他**：歌词检索现在会跑完八轮后才降级到无时间轴纯文本（以前第一轮就可能返回它、
+跳过后面七轮）；下标心跳只在真正算出结果后推进；代号改为原子；pin 失败的源不再
+污染负缓存；时长未知不再扣分；深色开关显示的状态与实际屏幕一致。
+
+---
+
 ## v1.19.71 · build149
 
 ### Fixes: lyric false-hits, index heartbeat, cache pollution, navigation / 歌词假命中、下标心跳、缓存污染、导航串页

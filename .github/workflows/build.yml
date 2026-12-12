@@ -214,6 +214,46 @@ jobs:
       # 不合格就不浪费后面几分钟的编译时间。
       #
       # 注意：这里**只做版本校验，不跑单元测试**（用户明确要求测试不进 CI）。
+      # ⭐ v1.19.72 新增：**提醒升版本号**（警告，不阻断）。
+      #
+      # ## 为什么需要
+      #
+      # tag = `v{versionName}-build{versionCode}`。若代码改了但版本号没升，
+      # CI 会用同一个 tag 重新发布 → 同一 Release 页面堆多批 APK
+      # （v1.19.69 曾堆到 6 个资产）。
+      #
+      # 2026-12-12 用户问"怎么不自动升版本号了"——答案是从没自动过，
+      # 一直是人工改。而我连续四轮整改都没改，20 个提交挤在同一个 build149 上。
+      #
+      # ## 为什么是 warning 而不是 error
+      #
+      # 修一个 CI 脚本、改注释、补测试**不应该**强制升版本号 ——
+      # 那些改动不改变用户可见行为。强制会逼出"为了过 CI 而乱升版"的反效果，
+      # 版本号会失去"代表一次发布"的意义。
+      #
+      # 判据：本次推送是否改变了 `app/src/main/**`（生产代码）。
+      # 只看这一条就能把"改了用户能看到的东西"和"改了工具"分开。
+      - name: 提醒升版本号（改了生产代码但 versionCode 没变）
+        if: github.event_name == 'push'
+        run: |
+          set +e
+          CUR=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
+          PREV=$(git show HEAD~1:app/build.gradle.kts 2>/dev/null \
+                 | grep -oP 'versionCode\s*=\s*\K[0-9]+' | head -1)
+          if [ -z "$PREV" ] || [ -z "$CUR" ]; then
+            echo "读不到版本号（首次提交或路径变化），跳过"; exit 0
+          fi
+          # 本次提交是否动了生产代码
+          SRC_CHANGED=$(git diff --name-only HEAD~1 HEAD -- app/src/main | wc -l)
+          if [ "$CUR" = "$PREV" ] && [ "$SRC_CHANGED" -gt 0 ]; then
+            NAMES=$(git diff --name-only HEAD~1 HEAD -- app/src/main | head -5 | tr '\n' ' ')
+            echo "::warning title=版本号未升::本次改动了 $SRC_CHANGED 个生产代码文件（$NAMES）但 versionCode 仍是 $CUR。若这是一次面向用户的修复，请升 versionCode 与 versionName，否则多个改动会堆进同一个 Release。"
+            echo "⚠️ 生产代码有改动，但 versionCode 未变（$CUR）"
+          else
+            echo "✅ 无需提醒（versionCode=$CUR，生产代码改动=$SRC_CHANGED 处）"
+          fi
+          exit 0
+
       - name: 校验版本一致性（gradle / CHANGELOG / README / BUILD）
         run: python3 scripts/check_version.py
 
