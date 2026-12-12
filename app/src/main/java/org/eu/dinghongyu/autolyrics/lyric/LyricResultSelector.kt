@@ -8,6 +8,7 @@
 
 package org.eu.dinghongyu.autolyrics.lyric
 
+import kotlinx.coroutines.CancellationException
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.i18n.tr
 
