@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  显示与交互（v1.20.0 新增）
+
+  设计说明：与项目现有 ic_cat_* 同一风格 ——
+  24dp / viewport 24 / 单色 tint / 外轮廓描边 + 实心小部件。
+
+  图形语义：一块悬浮的矩形卡片 + 手指触点的同心圆 = "浮在别处显示" + "交互"。
+  与 ic_cat_overlay（纯悬浮窗轮廓）的区别：这里多出手指点，
+  强调"可操作"，正好对应本页的悬浮窗开关与返回手势两项系统交互。
+
+  刻意不用箭头：返回手势虽然叫"手势"，但画箭头会与
+  ic_cat_source（回退语义）撞车，而本页不涉及歌词源。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 悬浮卡片：外描边 + 两条"歌词行" -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M4.6,3.4 L19.4,3.4 A2,2 0 0,1 21.4,5.4 L21.4,12.6 A2,2 0 0,1 19.4,14.6 L4.6,14.6 A2,2 0 0,1 2.6,12.6 L2.6,5.4 A2,2 0 0,1 4.6,3.4 Z M4.9,5 L4.9,13 L19.1,13 L19.1,5 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M6,6.8 L14.4,6.8 L14.4,8.1 L6,8.1 Z M6,9.9 L11.8,9.9 L11.8,11.2 L6,11.2 Z" />
+    <!-- 手指触点：外圈 + 实心内点 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M15.4,15.4 A4.4,4.4 0 1,0 15.4,24.2 A4.4,4.4 0 1,0 15.4,15.4 Z M15.4,16.9 A2.9,2.9 0 1,1 15.4,22.7 A2.9,2.9 0 1,1 15.4,16.9 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M15.4,18.4 A1.4,1.4 0 1,0 15.4,21.2 A1.4,1.4 0 1,0 15.4,18.4 Z" />
+</vector>

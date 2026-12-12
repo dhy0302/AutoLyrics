@@ -78,6 +78,46 @@ enum class SettingsPage(
         titleEn = "Appearance",
         summaryEn = "Style, accent, display",
     ),
+    /**
+     * v1.20.0：外观信息架构重构 —— 「主题与配色」。
+     *
+     * 外观页从"所有设置摊平"改为纯目录，这是三个分类之一。
+     * 内容见 `AppearanceSubPages.kt` 的 `ThemeAppearanceSettings`。
+     *
+     * 位置：放在 APPEARANCE 之后、LYRIC_PAGE 之前 ——
+     * 三个分类紧跟在它们的父页面后面，与 `entries` 的语义顺序一致
+     *（虽然一级目录会过滤掉它们，但 `entries` 的顺序仍影响维护者阅读）。
+     */
+    THEME(
+        titleZh = "主题与配色",
+        summaryZh = "风格、明暗、强调色",
+        icon = R.drawable.ic_cat_theme,
+        titleEn = "Theme & color",
+        summaryEn = "Style, appearance mode, accent color",
+        // 显式填繁体：构造参数默认回退简体，漏填会让繁体模式显示简体。
+        titleZhTw = "主題與配色",
+        summaryZhTw = "風格、明暗、強調色",
+    ),
+    /** v1.20.0：外观分类 —— 「文字与语言」（字体 / 界面语言）。 */
+    TYPE_LANGUAGE(
+        titleZh = "文字与语言",
+        summaryZh = "字体、界面语言",
+        icon = R.drawable.ic_cat_type_language,
+        titleEn = "Text & language",
+        summaryEn = "Font, interface language",
+        titleZhTw = "文字與語言",
+        summaryZhTw = "字型、介面語言",
+    ),
+    /** v1.20.0：外观分类 —— 「显示与交互」（悬浮窗 / 返回手势 / 详细设置）。 */
+    DISPLAY(
+        titleZh = "显示与交互",
+        summaryZh = "悬浮窗、返回手势、详细设置",
+        icon = R.drawable.ic_cat_display_interact,
+        titleEn = "Display & interaction",
+        summaryEn = "Overlay, back gesture, detailed settings",
+        titleZhTw = "顯示與互動",
+        summaryZhTw = "懸浮視窗、返回手勢、詳細設定",
+    ),
     LYRIC_PAGE(
         titleZh = "歌词页",
         summaryZh = "颜色、字号、逐字、背景",
@@ -230,8 +270,23 @@ fun SettingsScreen(
                 // AnimatedContent 的旧 content 复用槽位时把旧的列表实例带过去。
                 //
                 // 补 key 后，只要 entries 引用变了就重算，代价为零（过滤 10 个元素）。
+                // v1.20.0：过滤掉“外观的子页”与“外观页自己挂的详细设置入口”。
+                //
+                // 这 5 个都不是一级分类：
+                //  · THEME / TYPE_LANGUAGE / DISPLAY —— 外观的三个分类子页
+                //  · LYRIC_PAGE / OVERLAY —— 从外观的「显示与交互」进入的详细设置
+                //
+                // ⚠️ 过滤列表必须与 `PageBody` 的分派、`AppearancePage` 的入口
+                // 三者一致。新增外观子页时三处都要改，漏一处就会出现
+                // “一级目录里多出一个不该有的条目”或“点进去是空页”。
                 val topPages = remember(SettingsPage.entries) {
-                    SettingsPage.entries.filter { it != SettingsPage.LYRIC_PAGE && it != SettingsPage.OVERLAY }
+                    SettingsPage.entries.filter {
+                        it != SettingsPage.LYRIC_PAGE &&
+                            it != SettingsPage.OVERLAY &&
+                            it != SettingsPage.THEME &&
+                            it != SettingsPage.TYPE_LANGUAGE &&
+                            it != SettingsPage.DISPLAY
+                    }
                 }
                 topPages.forEachIndexed { index, page ->
                     if (index > 0) SettingDivider()
@@ -303,6 +358,56 @@ private fun summaryOf(
         add(
             if (s.overlayEnabled) tr("桌面歌词 开", "Overlay on", "桌面歌詞 開")
             else tr("桌面歌词 关", "Overlay off", "桌面歌詞 關")
+        )
+    }.joinToString(" · ")
+
+    // v1.20.0：三个外观分类子页的摘要。
+    //
+    // 说明：它们会被一级目录过滤掉，所以这些摘要**当前不会显示**。
+    // 但 `summaryOf` 是穷尽式 when，新枚举必须有分支 ——
+    // 否则编译不过；而且将来若有人把某个分类提到一级目录，摘要已经是对的。
+    // 这也是为什么这里照常写完整状态而不是返回空串。
+    SettingsPage.THEME -> buildList {
+        add(s.uiStyle.label)
+        // 明暗用"实际生效值"表述，与页内夜间模式开关一致（不看手动值）。
+        add(
+            if (s.darkModeFollowSystem) {
+                tr("跟随系统", "Follows system", "跟隨系統")
+            } else if (s.darkMode) {
+                tr("夜间", "Dark", "夜間")
+            } else {
+                tr("白天", "Light", "白天")
+            }
+        )
+    }.joinToString(" · ")
+
+    SettingsPage.TYPE_LANGUAGE -> buildList {
+        add(
+            if (org.eu.dinghongyu.autolyrics.util.CustomFont.displayName != null) {
+                tr("自定义字体", "Custom font", "自訂字型")
+            } else {
+                tr("默认字体", "Default font", "預設字型")
+            }
+        )
+        add(
+            when (s.language) {
+                org.eu.dinghongyu.autolyrics.data.AppLanguage.AUTO -> tr("跟随系统", "System", "跟隨系統")
+                // 语言自称不翻译（与页内选项列表保持一致）
+                org.eu.dinghongyu.autolyrics.data.AppLanguage.ZH -> "简体中文"
+                org.eu.dinghongyu.autolyrics.data.AppLanguage.ZH_TW -> "繁體中文"
+                org.eu.dinghongyu.autolyrics.data.AppLanguage.EN -> "English"
+            }
+        )
+    }.joinToString(" · ")
+
+    SettingsPage.DISPLAY -> buildList {
+        add(
+            if (s.overlayEnabled) tr("悬浮窗 开", "Overlay on", "懸浮視窗 開")
+            else tr("悬浮窗 关", "Overlay off", "懸浮視窗 關")
+        )
+        add(
+            if (s.predictiveBack) tr("返回手势 开", "Back gesture on", "返回手勢 開")
+            else tr("返回手势 关", "Back gesture off", "返回手勢 關")
         )
     }.joinToString(" · ")
 
@@ -406,6 +511,10 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
         when (page) {
             // v1.19.52：外观页是「外观相关设置」的集散地；原显示方式页并入其中。
             SettingsPage.APPEARANCE -> AppearancePage(onOpenPage)
+            // v1.20.0：外观的三个分类子页（实现在 AppearanceSubPages.kt）。
+            SettingsPage.THEME -> ThemeAppearanceSettings()
+            SettingsPage.TYPE_LANGUAGE -> TypeLanguageSettings()
+            SettingsPage.DISPLAY -> DisplayAppearanceSettings(onOpenPage)
             SettingsPage.LYRIC_PAGE -> LyricPageSettings()
             SettingsPage.OVERLAY -> OverlaySettings()
             SettingsPage.SOURCES -> SourceSettings()

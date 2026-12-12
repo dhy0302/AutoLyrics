@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  主题与配色（v1.20.0 新增）
+
+  设计说明：与项目现有 ic_cat_* 保持同一风格 ——
+  24dp / viewport 24 / 单色 tint / 外轮廓描边 + 实心小部件，
+  不使用渐变、不使用多色。
+
+  图形语义：半个太阳 + 半块调色板 = "亮暗"与"颜色"两件事合在一处。
+  比单纯一个太阳（只表达明暗）或单纯一个色轮（只表达配色）更贴合本页内容，
+  同时与 ic_cat_display（纯方框屏幕）在形状上明显不同，不会看混。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 左半：太阳（明暗）—— 圆盘 + 三道光芒 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M9.4,7.2 A4.3,4.3 0 1,0 9.4,15.8 A4.3,4.3 0 1,0 9.4,7.2 Z M9.4,9.1 A2.4,2.4 0 1,1 9.4,13.9 A2.4,2.4 0 1,1 9.4,9.1 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M8.6,2 L10.2,2 L10.2,4.6 L8.6,4.6 Z M3.2,10.7 L5.8,10.7 L5.8,12.3 L3.2,12.3 Z M8.6,18.4 L10.2,18.4 L10.2,21 L8.6,21 Z" />
+    <!-- 右半：调色板（配色）—— 圆角外框 + 三个颜料点 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M16.2,6.4 L18.6,6.4 A3.4,3.4 0 0,1 22,9.8 L22,14.2 A3.4,3.4 0 0,1 18.6,17.6 L16.2,17.6 A3.4,3.4 0 0,1 12.8,14.2 L12.8,9.8 A3.4,3.4 0 0,1 16.2,6.4 Z M16.2,8 L16.2,16 L18.6,16 A1.8,1.8 0 0,0 20.4,14.2 L20.4,9.8 A1.8,1.8 0 0,0 18.6,8 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M16.2,10.1 A1.2,1.2 0 1,0 16.2,12.5 A1.2,1.2 0 1,0 16.2,10.1 Z M19,10.1 A1.2,1.2 0 1,0 19,12.5 A1.2,1.2 0 1,0 19,10.1 Z M17.6,13.1 A1.2,1.2 0 1,0 17.6,15.5 A1.2,1.2 0 1,0 17.6,13.1 Z" />
+</vector>

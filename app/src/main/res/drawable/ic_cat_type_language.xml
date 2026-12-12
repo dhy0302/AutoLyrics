@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  文字与语言（v1.20.0 新增）
+
+  设计说明：与项目现有 ic_cat_* 同一风格 ——
+  24dp / viewport 24 / 单色 tint / 外轮廓描边 + 实心小部件。
+
+  图形语义：一个大写「A」+ 一个汉字笔画的方块 = "字体"与"语言"。
+  A 代表拉丁文字（English 选项），方块内的横竖笔画代表汉字（简/繁）。
+  两者并置正是本页两件事：换字体、换界面语言。
+
+  刻意不用「翻译」常见的双向箭头（⇄ 或 文A）：
+  那类图形在本项目已有图标集里没有同类语言，且箭头会与
+  ic_cat_source（回退顺序）在轮廓上接近，容易混淆。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 左：字母 A（描边三角 + 中横） -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M7.4,3.2 L10.8,3.2 L15.2,18.6 L13.1,18.6 L12.1,15 L6.1,15 L5.1,18.6 L3,18.6 Z M6.7,13.2 L11.5,13.2 L9.1,5.2 Z" />
+    <!-- 右：汉字感的方格 + 内部笔画 -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M16.2,3.2 L22.4,3.2 A1.2,1.2 0 0,1 23.6,4.4 L23.6,15.6 A1.2,1.2 0 0,1 22.4,16.8 L16.2,16.8 A1.2,1.2 0 0,1 15,15.6 L15,4.4 A1.2,1.2 0 0,1 16.2,3.2 Z M16.6,4.8 L16.6,15.2 L22,15.2 L22,4.8 Z" />
+    <path android:fillColor="@android:color/white"
+        android:pathData="M16.9,7.6 L21.7,7.6 L21.7,8.9 L16.9,8.9 Z M18.6,7 L19.9,7 L19.9,14.6 L18.6,14.6 Z M17.6,11.5 L20.9,11.5 L20.9,12.8 L17.6,12.8 Z" />
+    <!-- 底部：一条下划基线，暗示"文字排版" -->
+    <path android:fillColor="@android:color/white"
+        android:pathData="M3,20.4 L21.4,20.4 L21.4,21.8 L3,21.8 Z" />
+</vector>
