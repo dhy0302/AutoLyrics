@@ -16,6 +16,12 @@ android {
     defaultConfig {
         applicationId = "org.eu.dinghongyu.autolyrics"
         minSdk = 26
+
+        // v1.19.70：Instrumentation 测试的入口。
+        //
+        // 此前项目**没有这一行**，意味着即使写了 androidTest 也不会被执行
+        // ——Gradle 会静默跳过 connectedAndroidTest。这是任务二评估的第一个发现。
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // v1.19.61：targetSdk 34 → 35（截图审计 P2，兼容性规划）。
         //
         // 为什么只升一级、不直接到 36/37：
@@ -191,4 +197,14 @@ android {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+
+    // v1.19.70：Instrumentation 测试依赖。只进 androidTest 变体，不进 APK。
+    //
+    // 版本选择说明：androidx.test 1.6.x 要求 JDK 11+（本项目 21，满足），
+    // 且与 AGP 9.4 的 androidTest 任务兼容。故意不追最新 alpha，
+    // 遵循「不为追新而升级」的原则。
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }
