@@ -122,7 +122,20 @@ object LyricEngine {
      * 每次 [fetch] 自增；协程写回状态前比对，发现自己不是最新一次就直接放弃。
      */
     @Volatile
-    private var loadGeneration = 0
+    /**
+     * 取词代号（v1.19.72 P0-3：改用 AtomicInteger）。
+     *
+     * ## 为什么必须是原子的
+     *
+     * 原来 `++loadGeneration` 是「读-改-写」三步，不是原子操作。
+     * `fetch()` 会被多个调用方并发触发（切歌 + 手动重取 + 服务重启恢复），
+     * 两个请求交错执行时可能**拿到相同的代号**——于是「过期结果保护」
+     * （`if (generation != loadGeneration) return`）失效，
+     * 旧请求的结果会覆盖新请求。
+     *
+     * 用户的感受是「明明切了歌，歌词却是上一首的」。
+     */
+    private val loadGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * v1.15.0：取词配置的指纹。
@@ -194,13 +207,37 @@ object LyricEngine {
      * 用 IO 会占用 IO 线程池（上限 64），而那个池本该留给真正阻塞的
      * 取词请求（[fetch] 就在 `AppScope.io` 上）。
      */
+    /**
+     * 当前下标循环的 Job（v1.19.72 P0-2：新增引用，用于真正取消旧协程）。
+     *
+     * ## 为什么需要它
+     *
+     * 修复前换代只做两件事：`++indexGeneration` + 旧协程里 `return@collect`。
+     * 问题在于 `return@collect` 只是**从这一帧的回调返回**，
+     * `Flow.collect` 本身仍在运行 —— 旧协程继续订阅
+     * `positionMs + _state + settings` 三个 Flow，每帧被唤醒、
+     * 走一次 generation 判断、什么都不做、再挂起。
+     *
+     * 后果：
+     *   · 每次 startIndexLoop 泄漏一个永久 Flow 订阅
+     *   · combine 里有 3 个上游，泄漏 N 个协程 = 3N 个订阅
+     *   · 看门狗重启 N 次后，主线程之外积累 N 个空转协程
+     *
+     * 现在保存 Job 并在换代时 `cancel()`，旧协程真正退出。
+     */
+    private var indexJob: Job? = null
+
     fun startIndexLoop(scope: CoroutineScope) {
         // v1.18.5：这个协程必须有自己的心跳，不能只观测 PlaybackMonitor。
         // 通知栏歌词是两级流水线（MediaSession → positionMs → index → 通知），
         // v1.18.4 只观测了第一级，结果它正常时面板一切正常，
         // 而真正卡住的是这一级 —— 面板看不出任何异常，白查一轮。
-        val myGeneration = ++indexGeneration
-        scope.launch(Dispatchers.Default) {
+        // 先取消旧协程，再启动新的 —— 顺序不能反：
+        // 若先启动再取消，新协程可能先拿到代号，而旧协程在被取消前
+        // 又跑了一帧（那一帧 generation 已不匹配，不会写状态，但仍是多余唤醒）。
+        indexJob?.cancel()
+        val myGeneration = indexGeneration.incrementAndGet()
+        indexJob = scope.launch(Dispatchers.Default) {
             indexRunning = true
             try {
                 combine(PlaybackMonitor.positionMs, _state, SettingsStore.settings) { position, st, settings ->
@@ -218,7 +255,14 @@ object LyricEngine {
                     // 被换代的协程从此每帧都走这个分支、什么都不做，
                     // 它不会写 `_index`、不会心跳，实质上已经退役；
                     // 同时置 `indexRunning = false`，让看门狗与面板都看到真相。
-                    if (indexGeneration != myGeneration) {
+                    if (indexGeneration.get() != myGeneration) {
+                        // v1.19.72：这里仍然 return@collect（不能写 return@launch，
+                        // Flow.collect 的 lambda 是 crossinline，非局部返回编译不过）。
+                        //
+                        // 但**不再是唯一手段**：startIndexLoop 已在启动前
+                        // cancel() 掉旧 Job，所以正常换代路径下本协程会被直接取消、
+                        // 根本走不到这里。这条分支保留作为双保险
+                        // （例如 Job 取消失败、或未来有别的路径推进 generation）。
                         indexRunning = false
                         return@collect
                     }
@@ -234,15 +278,44 @@ object LyricEngine {
                     //
                     // ⇒ 教训：**一条数据流上每个协程都要单独观测**，
                     // 上层心跳正常不代表下层没死。
-                    runCatching {
-                        _index.value = st.lyric?.lines?.let { LyricParser.indexAt(it, adjusted) } ?: -1
-                    }.onFailure {
-                        lastIndexError = "${it.javaClass.simpleName}: ${it.message}"
-                    }.onSuccess {
-                        lastIndexError = null
+                    // ⭐ v1.19.72（P0-2 修复）：心跳**只在计算成功后更新**。
+                    //
+                    // ## 修复前的问题
+                    //
+                    // 原代码把 `indexHeartbeatAt = ...` 与 `indexHeartbeatCount++`
+                    // 放在 `runCatching {...}.onFailure{...}.onSuccess{...}` **之后**，
+                    // 属于无条件执行 —— 于是：
+                    //
+                    //   · indexAt 每次都抛异常时，心跳照样每帧更新
+                    //   · 看门狗只看心跳时间戳，永远认为「计算健康」
+                    //   · 而 _index 其实一直是旧值 ⇒ 歌词不滚动，面板却显示正常
+                    //
+                    // 更糟的是 `onSuccess { lastIndexError = null }`：
+                    // 只要有一次成功就清掉错误，即使之后连续失败。
+                    // 故障状态被伪装成健康。
+                    //
+                    // ## 修复后的语义
+                    //
+                    //   · 成功 → 更新心跳 + 清空错误 + 累加计数
+                    //   · 失败 → 更新 lastIndexError，**不动心跳与计数**
+                    //   · 连续失败 → 心跳停滞 ⇒ 看门狗能识别 ⇒ 触发重启
+                    //
+                    // 这不改变"单次异常不该终止协程"的设计（那是对的，
+                    // 一帧算不出来不代表数据流坏了），只是不再谎报健康。
+                    val computedIndex = runCatching {
+                        st.lyric?.lines?.let { LyricParser.indexAt(it, adjusted) } ?: -1
                     }
-                    indexHeartbeatAt = SystemClock.elapsedRealtime()
-                    indexHeartbeatCount++
+                    val failure = computedIndex.exceptionOrNull()
+                    if (failure != null) {
+                        // 失败：只记录，不动心跳。让看门狗通过"心跳停滞"发现。
+                        lastIndexError = "${failure.javaClass.simpleName}: ${failure.message}"
+                    } else {
+                        _index.value = computedIndex.getOrDefault(-1)
+                        // 成功才清错误、才心跳、才计数
+                        lastIndexError = null
+                        indexHeartbeatAt = SystemClock.elapsedRealtime()
+                        indexHeartbeatCount++
+                    }
                 }
                 // 正常结束只发生在被换代或 Flow 结束时，
                 // 两者都意味着「本协程不该再被当作健康的」。
@@ -303,7 +376,13 @@ object LyricEngine {
      * 每次 [startIndexLoop] 自增；协程内部记住自己诞生时的值，不一致就退出。
      */
     @Volatile
-    private var indexGeneration: Int = 0
+    /**
+     * 下标循环代号（v1.19.72 P0-3：改用 AtomicInteger）。
+     *
+     * 同 [loadGeneration]：并发 `startIndexLoop` 可能拿到相同代号，
+     * 导致两个协程都认为自己是最新一代、同时写 `_index`。
+     */
+    private val indexGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * v1.18.5：看门狗判定「下标计算已停」的心跳阈值（毫秒）。
@@ -423,7 +502,7 @@ object LyricEngine {
         // 这条赋值真正生效前就跑完了，那时 loadJob 还是上一条或 null，
         // 用身份比较会把**正常结果**误判为过期而丢弃 —— 歌词就永远不出来了。
         // 序号在发起请求前自增，与协程何时被调度无关，判断可靠。
-        val generation = ++loadGeneration
+        val generation = loadGeneration.incrementAndGet()
         loadJob?.cancel()
         _state.value = State(track = track, status = Status.LOADING)
         loadJob = AppScope.io.launch {
@@ -443,7 +522,7 @@ object LyricEngine {
             // v1.12.1：写回之前再确认「我还是最新的一次请求」。
             // cancel() 到协程真正抛异常之间有窗口，若这期间用户已切到别的歌，
             // 这里就会把**旧歌的结果**写进**新歌**的状态里（表现为歌词闪一下错歌）。
-            if (generation != loadGeneration) return@launch
+            if (generation != loadGeneration.get()) return@launch
             _state.value = State(
                 track = track,
                 status = if (result.lyric != null) Status.FOUND else Status.NOT_FOUND,
