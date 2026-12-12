@@ -112,6 +112,12 @@ object MusicHapticsStatus {
             bassEnergy = 0f,
             rmsEnergy = 0f,
             usingLyricFallback = false,
+            // v1.19.70：outputMode 之前**漏了重置**。
+            //
+            // 这是 instrumentation 测试抓到的第一个真实缺陷：
+            // 关闭功能后诊断页仍显示「Fine waveform」等上次的输出模式，
+            // 看起来像"还在跑"。日志里没有任何报错，纯逻辑遗漏。
+            outputMode = "",
         )
         latestFrame = null
     }

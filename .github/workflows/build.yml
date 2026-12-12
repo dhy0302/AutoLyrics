@@ -292,6 +292,19 @@ jobs:
             echo "运行 connectedDebugAndroidTest…"
             ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
 
+      # 上传 instrumentation 测试报告。失败时尤其需要——否则只能看到
+      # "There were failing tests" 而不知道是哪个断言。
+      - name: 上传 Instrumentation 报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: androidtest-report
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          if-no-files-found: warn
+          retention-days: 7
+
       # 把结果写进 summary。注意：这里**不再用 continue-on-error**，
       # 失败会正常让 job 变红；summary 只是补充说明，不是掩盖手段。
       - name: 汇总 Instrumentation 结果
