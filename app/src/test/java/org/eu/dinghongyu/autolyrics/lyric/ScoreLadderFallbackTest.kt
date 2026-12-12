@@ -50,23 +50,6 @@ class ScoreLadderFallbackTest {
 
     // ---------------- 真实评分构造 ----------------
 
-    /**
-     * 用一个假源，但候选分数由 `CandidateMatcher.score()` **真的算出来**。
-     *
-     * 不硬编码分数的意义：如果将来评分权重变了，这些测试会跟着变，
-     * 而不是变成一组"分数是我说了算"的假测试。
-     */
-    private fun poolWithRealScores(
-        sourceId: String,
-        track: TrackInfo,
-        candidates: List<Candidate>,
-    ): SourcePool {
-        val ranked = candidates
-            .map { it to CandidateMatcher.score(track, it) }
-            .sortedByDescending { it.second }
-        return SourcePool(FakeLyricSource(sourceId), ranked)
-    }
-
     // ---------------- 核心：八轮不得被纯文本短路 ----------------
 
     /**
@@ -90,32 +73,44 @@ class ScoreLadderFallbackTest {
     @Test
     fun `timeline lyric at 0_90 wins over plain text at 1_00`() = runBlocking {
         val track = TrackInfo(title = "晴天", artist = "周杰伦", durationMs = 269_000)
-        // 纯文本候选：标题艺术家完全一致 → 分数接近 1.00
-        // 时间轴候选：标题一致但艺术家略有差异 → 落在 0.90 档
+
+        // ⭐ 分数由 CandidateMatcher.score() **真算**，不硬编码。
+        //
+        // 造出 1.00 与 ~0.90 两个候选：
+        //  · 纯文本候选：标题/歌手/时长全对 → 1.00
+        //  · 时间轴候选：标题歌手全对，但时长差 130s → durationScore≈0.5
+        //    → 0.55 + 0.25 + 0.20×0.5 = 0.90
+        //
+        // 注意不能用"歌手带空格"来扣分：TextMatch.normalize 会 trim，
+        // 两者归一化后相同，分数仍是 1.00（我第一版就是这么写的，等于没造出 0.90）。
         val plainCand = Candidate(
             sourceId = "plain", id = "p",
             title = "晴天", artist = "周杰伦", durationMs = 269_000,
         )
         val timelineCand = Candidate(
             sourceId = "tl", id = "t",
-            title = "晴天", artist = "周杰伦 ", durationMs = 269_000,
+            title = "晴天", artist = "周杰伦", durationMs = 399_000,
         )
 
         val plainScore = CandidateMatcher.score(track, plainCand)
         val timelineScore = CandidateMatcher.score(track, timelineCand)
-        println("[test] plain=$plainScore timeline=$timelineScore")
-        // 前提校验：两个候选的分数必须能落在不同轮次，否则这测试没意义
-        assertNotNull(plainScore)
-        assertNotNull(timelineScore)
+        println("[test] plainScore=$plainScore timelineScore=$timelineScore")
+
+        // 前提校验：纯文本必须在第 1 轮（≥1.00 不成立则测试无意义）
+        assertTrue2("纯文本候选应达到 1.00（实际 $plainScore），否则测不到短路",
+            plainScore >= 1.00 - 1e-9)
+        // 时间轴候选必须落在 1.00 以下、0.90 以上
+        assertTrue2("时间轴候选应落在 (0.85, 1.0) 区间（实际 $timelineScore）",
+            timelineScore < 1.00 && timelineScore >= 0.85)
 
         val pools = mutableListOf(
             SourcePool(
                 FakeLyricSource("plain", rawFactory = { PLAIN_RAW }),
-                listOf(plainCand to 1.00),      // 纯文本：第 1 轮
+                listOf(plainCand to plainScore),      // 真算：第 1 轮
             ),
             SourcePool(
                 FakeLyricSource("tl", rawFactory = { TIMELINE_RAW }),
-                listOf(timelineCand to 0.90),   // 时间轴：第 4 轮
+                listOf(timelineCand to timelineScore), // 真算：第 2~4 轮
             ),
         )
 
@@ -140,7 +135,7 @@ class ScoreLadderFallbackTest {
         val pools = mutableListOf(
             SourcePool(
                 FakeLyricSource("plain", rawFactory = { PLAIN_RAW }),
-                listOf(Candidate("plain", "p", "晴天", "周杰伦", 269_000) to 1.00),
+                listOf(Candidate("plain", "p", "晴天", "周杰伦", 269_000) to ROUND_1),
             ),
         )
 
@@ -161,7 +156,7 @@ class ScoreLadderFallbackTest {
         val pools = mutableListOf(
             SourcePool(
                 FakeLyricSource("late", rawFactory = { PLAIN_RAW }),
-                listOf(Candidate("late", "x", "晴天", "周杰伦", 269_000) to 0.70),
+                listOf(Candidate("late", "x", "晴天", "周杰伦", 269_000) to ROUND_8),
             ),
         )
 
@@ -180,11 +175,11 @@ class ScoreLadderFallbackTest {
         val pools = mutableListOf(
             SourcePool(
                 FakeLyricSource("plain", rawFactory = { PLAIN_RAW }),
-                listOf(Candidate("plain", "p", "晴天", "周杰伦", 269_000) to 1.00),
+                listOf(Candidate("plain", "p", "晴天", "周杰伦", 269_000) to ROUND_1),
             ),
             SourcePool(
                 FakeLyricSource("tl", rawFactory = { TIMELINE_RAW }),
-                listOf(Candidate("tl", "t", "晴天", "周杰伦", 269_000) to 0.70),
+                listOf(Candidate("tl", "t", "晴天", "周杰伦", 269_000) to ROUND_8),
             ),
         )
 
@@ -203,15 +198,15 @@ class ScoreLadderFallbackTest {
         val pools = mutableListOf(
             SourcePool(
                 FakeLyricSource("first", rawFactory = {
-                    RawLyric(RawFormat.LRC, "第一个源的纯文本", null)
+                    RawLyric(main = "第一个源的纯文本")
                 }),
-                listOf(Candidate("first", "a", "晴天", "周杰伦", 269_000) to 1.00),
+                listOf(Candidate("first", "a", "晴天", "周杰伦", 269_000) to ROUND_1),
             ),
             SourcePool(
                 FakeLyricSource("second", rawFactory = {
-                    RawLyric(RawFormat.LRC, "第二个源的纯文本", null)
+                    RawLyric(main = "第二个源的纯文本")
                 }),
-                listOf(Candidate("second", "b", "晴天", "周杰伦", 269_000) to 0.95),
+                listOf(Candidate("second", "b", "晴天", "周杰伦", 269_000) to ROUND_4),
             ),
         )
 
@@ -273,6 +268,25 @@ class ScoreLadderFallbackTest {
     // ---------------- 测试数据 ----------------
 
     private companion object {
+        /**
+         * 测试脚手架用的"轮次锚点"分数。
+         *
+         * ## 为什么这里可以硬编码（而核心用例不行）
+         *
+         * 这些值不用于"证明缺陷已修复"，只用于**把候选放到指定的轮次**
+         * ——比如"纯文本在第 1 轮"这件事，必须让它 ≥1.00 才能成立。
+         *
+         * 核心用例（`timeline lyric at 0_90 wins over plain text at 1_00`）
+         * 的分数是**真算**的（CandidateMatcher.score），因为那条测试要证明的是
+         * "真实评分下这个场景会发生短路"，分数不能由我说了算。
+         *
+         * 对照：若把核心用例也写死 1.00/0.90，那么"时间轴歌词赢了"
+         * 只能说明我的循环写对了，不能说明真实场景下也如此。
+         */
+        const val ROUND_1 = 1.00
+        const val ROUND_4 = 0.90
+        const val ROUND_8 = 0.70
+
         val PLAIN_RAW = RawLyric(
             format = RawFormat.LRC,
             main = "第一行纯文本\n第二行纯文本\n第三行纯文本",

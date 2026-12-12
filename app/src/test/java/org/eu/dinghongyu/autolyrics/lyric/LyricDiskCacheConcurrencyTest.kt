@@ -10,7 +10,7 @@ package org.eu.dinghongyu.autolyrics.lyric
 
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.LyricLine
-import org.eu.dinghongyu.autolyrics.data.Settings
+import org.eu.dinghongyu.autolyrics.util.Settings
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -54,7 +54,8 @@ class LyricDiskCacheConcurrencyTest {
 
     @Before
     fun setUp() {
-        cacheDir = createTempDir("lyriccache").also { it.deleteOnExit() }
+        cacheDir = java.nio.file.Files.createTempDirectory("lyriccache").toFile()
+            .also { it.deleteOnExit() }
     }
 
     @After
