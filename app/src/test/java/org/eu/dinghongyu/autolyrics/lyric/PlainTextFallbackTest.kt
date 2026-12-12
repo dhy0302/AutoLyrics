@@ -171,7 +171,12 @@ class PlainTextFallbackTest {
         val src = FakeSource("s1", raws = mapOf("c1" to plainRaw()))
         val pools = listOf(pool(src, "c1"))
 
-        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        // ⚠️ 这条测的是**降级语义**：没有时间轴时纯文本要作为 fallback 返回。
+        // v1.19.79 起 `selectWithFallback` 把 hit 与 fallback **分开**返回
+        // （旧 `select()` 混在一起，正是八轮短路的成因）。
+        // 所以这里必须 `hit ?: fallback` —— 只取 hit 会永远是 null。
+        val outcome = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = outcome.hit ?: outcome.fallback
 
         assertNotNull("无时间轴歌词时也应给出纯文本，而不是 null", result)
         assertNotNull("应带纯文本内容", result!!.lyric?.plainText)
@@ -189,7 +194,9 @@ class PlainTextFallbackTest {
         )))
         val pools = listOf(pool(first, "a"), pool(second, "b"))
 
-        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        // 同样测降级语义 → 取 hit ?: fallback
+        val outcome = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        val result = outcome.hit ?: outcome.fallback
 
         assertEquals("应取第一个源的纯文本", "first", result?.fromSourceId)
     }
@@ -213,9 +220,12 @@ class PlainTextFallbackTest {
         ))
         val pools = listOf(pool(src, "c1"))
 
-        val result = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        // 必须同时看 hit 与 fallback —— 只断言 hit 为 null 证明不了"没被当降级"
+        //（hit 本来就该是 null，任何候选都不会进 hit 除非真的命中时间轴）
+        val outcome = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
 
-        assertNull("占位歌词不应作为降级返回（返回它没有意义）", result)
+        assertNull("占位歌词不应作为命中返回", outcome.hit)
+        assertNull("占位歌词也不应作为降级返回（返回它没有意义）", outcome.fallback)
     }
 
     /** 纯音乐占位同样不返回。 */

@@ -29,6 +29,33 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.83 · build161
+
+### Fixes: fallback assertions were reading only the hit slot / 降级断言只读了 hit 槽
+
+**English**
+
+Test-only fix. Two tests in  assert that a timestamp-less lyric is
+returned as a *fallback*, but after the entry point was split into  and 
+they were reading only  — which is null by definition for a fallback, so the
+assertions failed even though production behaved correctly. They now read
+.
+
+A third test asserts that placeholder text is *not* returned as a fallback; it previously
+asserted only on , which was null regardless and therefore proved nothing. It now
+checks both slots.
+
+**中文**
+
+仅测试修复。 里有两条测试断言无时间轴的歌词应作为**降级**返回，
+但入口拆成  /  之后它们只读了  —— 对降级结果来说  必然是 null，
+于是断言失败，而生产行为其实是对的。现在改读 。
+
+第三条测试断言占位歌词**不**作为降级返回，原来只断言  为 null ——
+那本来就恒为 null，什么都没证明。现在两个槽都检查。
+
+---
+
 ## v1.19.82 · build160
 
 ### Fixes: second test file still calling the removed entry point / 第二个测试文件仍在调已删的入口
