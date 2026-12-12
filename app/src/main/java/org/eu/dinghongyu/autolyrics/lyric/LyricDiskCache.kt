@@ -8,7 +8,6 @@
 
 package org.eu.dinghongyu.autolyrics.lyric
 
-import android.content.Context
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
 import org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
@@ -40,7 +39,20 @@ import java.security.MessageDigest
  * **业务规则**（「一次网络抖动不该锁死某首歌 3 天」），不是缓存机制的一部分。
  */
 internal class LyricDiskCache(
-    private val context: Context,
+    /**
+     * 缓存目录（v1.19.72 第三轮：从 Context 改为显式传入）。
+     *
+     * ## 为什么不再直接持有 Context
+     *
+     * 原实现只有两处用到 Context，都是 `context.cacheDir`。
+     * 为了这两行而持有一个 Context 引用，代价是**这个类无法在 JVM 单测里构造**
+     * —— 而它恰好承载了「并发写入原子性」「prune 不误删临时文件」这类
+     * 必须测的逻辑。
+     *
+     * 改为传目录后：生产代码传 `context.cacheDir`（行为完全不变），
+     * 单测传 `createTempDir()`，于是并发写、中断、prune 都能真测。
+     */
+    private val cacheDir: File,
     /**
      * v1.19.58：读当前缓存规则（用户在「高级」页可调）。
      *
@@ -51,7 +63,10 @@ internal class LyricDiskCache(
     private val policy: () -> Settings = { SettingsStore.current() },
 ) {
 
-    private fun fileFor(key: String) = File(context.cacheDir, "lyrics/${md5(key)}.json")
+    private fun fileFor(key: String) = File(dir(), "${md5(key)}.json")
+
+    /** 歌词缓存子目录（懒创建，避免构造时就碰磁盘）。 */
+    private fun dir(): File = File(cacheDir, "lyrics").also { it.mkdirs() }
 
     /**
      * v1.13.10：磁盘缓存瘦身——**按 mtime 倒序，只删最旧的**。
@@ -81,8 +96,18 @@ internal class LyricDiskCache(
         val maxFiles = CachePolicy.maxFiles(s)
         val maxBytes = CachePolicy.maxBytes(s)
 
-        val dir = File(context.cacheDir, "lyrics")
-        val files = dir.listFiles { f -> f.isFile } ?: return
+        val dir = dir()
+        // ⭐ v1.19.72 第三轮（第 5 项）：**排除临时文件**。
+        //
+        // 修复前 `listFiles { f -> f.isFile }` 把 `.tmp` 也当成缓存条目：
+        //   · 它可能正在被写入（另一次写入的中间态）
+        //   · prune 按 lastModified 排序，刚创建的 .tmp 会被判为"最新"而保留，
+        //     但真正的缓存文件反而被删 —— 更糟的是若 .tmp 恰好排到末尾，
+        //     它会被直接删掉，导致那次写入 rename 失败。
+        // 现在只在正式缓存文件之间做淘汰。
+        val files = dir.listFiles { f ->
+            f.isFile && !f.name.endsWith(TMP_SUFFIX)
+        } ?: return
         // 数量通常远低于上限，直接返回是最常见路径
         if (files.size <= maxFiles) {
             var total = 0L
@@ -188,12 +213,34 @@ internal class LyricDiskCache(
             // 不该为它付 IO 同步代价）。任务书说"必要时考虑 fsync"——
             // 判定为不必需，理由在此。
             val target = fileFor(key)
-            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+            // ⭐ v1.19.72 第三轮（第 5 项）：**临时文件名必须唯一**。
+            //
+            // 修复前是固定名 `target.name + ".tmp"`。同一个 key 被并发写入时：
+            //   线程 A: 写 xx.apk.tmp（写到一半）
+            //   线程 B: 覆盖同一个 xx.apk.tmp（A 的内容没了）
+            //   线程 A: renameTo(target) → 把 B 还没写完的内容发布出去
+            //   线程 B: renameTo(target) → 失败（源已被移走）
+            // 结果：一条**半截 JSON** 被当成有效缓存写入正式文件。
+            //
+            // 现在用「进程内唯一序号」做后缀：每次写入有独立的临时文件，
+            // 谁先 rename 谁生效（后 rename 的覆盖前一个，仍是完整文件）。
+            val tmp = java.io.File(target.parentFile, target.name + TMP_SUFFIX + nextTmpId())
             tmp.writeText(jo.toString())
             if (!tmp.renameTo(target)) {
-                // rename 失败（跨文件系统/权限）：退回直写并清理临时文件
+                // ⭐ v1.19.72 第三轮（第 5 项）：**rename 失败不得直接覆盖正式文件**。
+                //
+                // 修复前是 `tmp.delete(); target.writeText(...)` —— 等于放弃了
+                // 原子性保证，退回到"可能写出半截文件"的老问题。
+                // 任务书明确要求：rename 失败不能退回直接覆盖正式缓存文件。
+                //
+                // 现在：删掉自己的临时文件，**保留原有正式文件不动**。
+                // 代价是这次写入丢失（下次读取会重新联网），
+                // 但保证任何时刻正式文件都是完整的旧版本或完整的新版本，
+                // 绝不会出现半截。
+                //
+                // rename 失败在同一文件系统内几乎不会发生（都写在 cacheDir 下），
+                // 真正可能的是权限问题 —— 那种情况本来也写不进去。
                 tmp.delete()
-                target.writeText(jo.toString())
             }
         } catch (_: Throwable) {
             // 缓存写失败不影响主流程
@@ -269,10 +316,24 @@ internal class LyricDiskCache(
             "[${LyricParser.formatTime(line.timeMs)}]${line.translation.orEmpty()}"
         }
 
+    /** 生成唯一的临时文件名后缀。 */
+    private fun nextTmpId(): String = tmpCounter.incrementAndGet().toString(36)
+
     private fun md5(s: String): String =
         MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object {
+        /**
+         * 临时文件后缀（v1.19.72 第三轮）。
+         *
+         * 常量而非字面量：prune 的排除判断与写入命名必须用**同一个值**，
+         * 否则会出现"排除了一个、写出另一个"的不一致。
+         */
+        private const val TMP_SUFFIX = ".tmp"
+
+        /** 进程内自增序号，保证并发写入的临时文件互不覆盖。 */
+        private val tmpCounter = java.util.concurrent.atomic.AtomicLong(0)
+
         // v1.19.58：TTL 与容量上限不再是常量 —— 全部改由用户在「高级」页
         // 自定义，取值见 [org.eu.dinghongyu.autolyrics.util.CachePolicy]。
 

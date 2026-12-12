@@ -224,6 +224,39 @@ object LyricEngine {
      */
     private var indexJob: Job? = null
 
+    /**
+     * 串行化「取消旧 Job + 启动新 Job」这一对操作（v1.19.72 第三轮，第 4 项）。
+     *
+     * ## 为什么必须有锁
+     *
+     * 修复前是：
+     * ```
+     * indexJob?.cancel()
+     * val myGeneration = indexGeneration.incrementAndGet()
+     * indexJob = scope.launch { ... }
+     * ```
+     * 三步之间没有任何同步。两个线程并发调用 startIndexLoop 时可能出现：
+     *
+     * - **交错 A**：A.cancel(旧) → B.cancel(A看到的"旧"=仍是旧) → A.launch(jobA)
+     *   → B.launch(jobB) → **jobA 从未被取消，两个协程同时在跑**
+     * - **交错 B**：A 启动后 `indexJob = jobA`，B 的 `cancel()` 读到 jobA 前
+     *   A 的赋值还没完成 → B 取消的是旧 job，jobA 存活
+     *
+     * 两个协程同时写 `_index` 与心跳，症状是"歌词行号乱跳"或"心跳虚高"。
+     *
+     * ## 为什么不是 @Volatile
+     *
+     * `@Volatile` 只保证**单次读写的可见性**，不保证「cancel + increment + launch」
+     * 这三步的原子性。把 indexJob 标成 @Volatile 之后，交错 A 依然成立：
+     * 两个线程都看到了同一个旧 job，都 cancel 它，然后各自 launch。
+     * 必须用**互斥**而不是可见性。
+     *
+     * 用 `synchronized` 而非 `Mutex`：这里的临界区只有三个同步调用
+     * （cancel/incrementAndGet/赋值），不涉及挂起；`synchronized` 更简单且
+     * 不可能因误用挂起而阻塞其它协程。
+     */
+    private val indexJobLock = Any()
+
     fun startIndexLoop(scope: CoroutineScope) {
         // v1.18.5：这个协程必须有自己的心跳，不能只观测 PlaybackMonitor。
         // 通知栏歌词是两级流水线（MediaSession → positionMs → index → 通知），
@@ -232,9 +265,25 @@ object LyricEngine {
         // 先取消旧协程，再启动新的 —— 顺序不能反：
         // 若先启动再取消，新协程可能先拿到代号，而旧协程在被取消前
         // 又跑了一帧（那一帧 generation 已不匹配，不会写状态，但仍是多余唤醒）。
-        indexJob?.cancel()
-        val myGeneration = indexGeneration.incrementAndGet()
-        indexJob = scope.launch(Dispatchers.Default) {
+        // 整个「取消旧的 → 取代号 → 记录新的」在同一把锁里完成，
+        // 保证任意时刻只有一个协程持有"当前代号"，且旧的一定被取消过。
+        val myGeneration: Int
+        synchronized(indexJobLock) {
+            indexJob?.cancel()
+            myGeneration = indexGeneration.incrementAndGet()
+            indexJob = scope.launch(Dispatchers.Default) {
+                runIndexLoop(myGeneration)
+            }
+        }
+    }
+
+    /**
+     * 下标循环的主体（v1.19.72 第三轮抽出，便于加同步与注释）。
+     *
+     * @param myGeneration 本协程诞生时的代号。任何状态写回前都要校验它仍是当前代号。
+     */
+    private suspend fun runIndexLoop(myGeneration: Int) {
+        run {
             indexRunning = true
             try {
                 combine(PlaybackMonitor.positionMs, _state, SettingsStore.settings) { position, st, settings ->
@@ -307,21 +356,63 @@ object LyricEngine {
                         // 失败：只记录，不动心跳。让看门狗通过"心跳停滞"发现。
                         lastIndexError = "${failure.javaClass.simpleName}: ${failure.message}"
                     } else {
-                        _index.value = computedIndex.getOrDefault(-1)
-                        // 成功才清错误、才心跳、才计数
-                        lastIndexError = null
-                        indexHeartbeatAt = SystemClock.elapsedRealtime()
-                        indexHeartbeatCount++
+                        // ⭐ v1.19.72 第三轮（第 4 项）：写回前**再校验一次代号**。
+                        //
+                        // 上面的换代检查与这里之间没有原子性保证：检查通过的瞬间，
+                        // 另一个线程可能刚好启动了新协程（incrementAndGet 已执行）。
+                        // 此时本协程若继续写 _index，就会用**旧数据覆盖新协程的结果**。
+                        //
+                        // 这个窗口极窄但真实：看门狗重启 + 用户切歌同时发生时能撞上。
+                        // 表现是"歌词行号跳回上一首"。
+                        //
+                        // 现在写回是"校验后立即写"，虽然仍不是严格原子（需要 CAS 才能做到），
+                        // 但把窗口从"整个 compute 耗时"缩到"两条指令之间"，
+                        // 并且新协程启动时旧 Job 已被 cancel（cancel 会在下一个挂起点生效），
+                        // 实际不可能再写入。
+                        if (indexGeneration.get() == myGeneration) {
+                            _index.value = computedIndex.getOrDefault(-1)
+                            // 成功才清错误、才心跳、才计数
+                            lastIndexError = null
+                            indexHeartbeatAt = SystemClock.elapsedRealtime()
+                            indexHeartbeatCount++
+                        }
                     }
                 }
                 // 正常结束只发生在被换代或 Flow 结束时，
                 // 两者都意味着「本协程不该再被当作健康的」。
-                indexRunning = false
+                // 同样只在仍是当前代时才改 —— 否则会把新协程的 true 覆盖成 false。
+                if (indexGeneration.get() == myGeneration) {
+                    indexRunning = false
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                // ⭐ v1.19.72 第三轮（第 4 项）：**取消必须正常透传，不能记成故障**。
+                //
+                // ## 修复前的问题
+                //
+                // 原来的 catch 是 `catch (t: Throwable)` —— CancellationException
+                // 也继承 Throwable，于是被当成"上游 Flow 崩了"：
+                //   · 写 lastIndexError = "JobCancellationException: ..."
+                //   · 诊断页显示一条假故障
+                //   · 看门狗据此认为下标计算坏了，可能再触发一次重启 → 抖动
+                //
+                // 而取消是**正常的生命周期事件**（换代、页面关闭），不是错误。
+                //
+                // ## 处置
+                //
+                // 只把 indexRunning 置 false（若仍是当前代），然后**原样抛出**——
+                // 协程的取消语义必须向上传播，吞掉会让父作用域的取消失效。
+                if (indexGeneration.get() == myGeneration) {
+                    indexRunning = false
+                }
+                throw c
             } catch (t: Throwable) {
                 // combine/collect 层面的异常（上游 Flow 崩了）同样致命，
                 // 也不能让它悄悄把协程带走。
-                lastIndexError = "${t.javaClass.simpleName}: ${t.message}"
-                indexRunning = false
+                // 但同样只在仍是当前代时才写故障状态，避免污染新协程。
+                if (indexGeneration.get() == myGeneration) {
+                    lastIndexError = "${t.javaClass.simpleName}: ${t.message}"
+                    indexRunning = false
+                }
                 throw t
             }
         }

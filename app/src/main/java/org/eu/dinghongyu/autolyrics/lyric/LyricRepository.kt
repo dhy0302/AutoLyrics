@@ -875,7 +875,9 @@ object LyricRepository {
     //
     // 拆分理由：缓存读写/淘汰与「取词编排」无关，混在一起时
     // 改 TTL 或淘汰策略要在 900 行里翻找，风险高且无法单独替换。
-    private val diskCache: LyricDiskCache by lazy { LyricDiskCache(app) }
+    // v1.19.72：LyricDiskCache 改为接收 cacheDir（原为 Context），
+    // 生产行为不变，但该类现在可在 JVM 单测里用临时目录构造。
+    private val diskCache: LyricDiskCache by lazy { LyricDiskCache(app.cacheDir) }
 
     private fun readCache(key: String): LyricResult? = diskCache.read(key)
 
