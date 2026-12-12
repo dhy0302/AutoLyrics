@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.90-build168` (version name +
+Every release has its own tag, formatted as `v1.19.91-build169` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.90-build168-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.91-build169-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.

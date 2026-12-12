@@ -27,7 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.CompositionLocalProvider
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
-import org.eu.dinghongyu.autolyrics.ui.theme.UiStyle
+import org.eu.dinghongyu.autolyrics.data.UiStyle
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag

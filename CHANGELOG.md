@@ -29,6 +29,30 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.91 · build169
+
+### Fixes: wrong package for UiStyle, and an unsupported label parameter / UiStyle 包名写错、label 参数不存在
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.90.
+
+`UiStyle` lives in the `data` package, not `theme` — the import resolved nowhere, which also
+made the `when` expressions look non-exhaustive. And `Transition.AnimatedContent` takes
+`modifier`, `transitionSpec`, `contentAlignment`, `contentKey` and `content` — there is no
+`label` parameter on that overload, unlike the top-level `AnimatedContent`.
+
+**中文**
+
+仅构建修复。行为与 v1.19.90 相同。
+
+`UiStyle` 在 `data` 包而不是 `theme`，import 解析不到，连带 `when` 表达式被判定为不穷尽。
+另外 `Transition.AnimatedContent` 的参数是 `modifier` / `transitionSpec` /
+`contentAlignment` / `contentKey` / `content`——**没有 `label`**，与顶层
+`AnimatedContent` 不同。
+
+---
+
 ## v1.19.90 · build168
 
 ### Fixes: the transition lock was tying itself to a guessed duration, and the style split had been dropped / 交互锁建立在猜测的时长上，且风格分派被丢掉

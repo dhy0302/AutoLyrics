@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
-import org.eu.dinghongyu.autolyrics.ui.theme.UiStyle
+import org.eu.dinghongyu.autolyrics.data.UiStyle
 
 /**
  * 覆盖层转场外壳 —— 带**转场期间的完整交互锁**。
@@ -171,7 +171,6 @@ internal fun <T> ShellTransitionHost(
         transition.AnimatedContent(
             transitionSpec = { shellTransitionSpec(uiStyle) },
             contentKey = transitionKey,
-            label = "shellTransition",
         ) { t ->
             content(t)
         }

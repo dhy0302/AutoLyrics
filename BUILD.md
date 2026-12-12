@@ -27,22 +27,22 @@ rather than duplicated.
 
 Every release is published as its own Release on the
 [Releases page](https://github.com/dhy0302/AutoLyrics/releases), tagged
-`v1.19.90-build168`. **All historical builds are kept** — scroll down to grab
+`v1.19.91-build169`. **All historical builds are kept** — scroll down to grab
 any older APK.
 
 Products live on the [Releases page](https://github.com/dhy0302/AutoLyrics/releases),
-one Release per version, tag format `v1.19.90-build168`.
+one Release per version, tag format `v1.19.91-build169`.
 **Every historical version is retained** — scroll down to download any old build.
 
 | File | Type | Size | Notes |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.90-build168-*-release.apk` | Release | ~2.2 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
-| `AutoLyrics-1.19.90-build168-*-debug.apk` | Debug | ~18.1 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
+| `AutoLyrics-1.19.91-build169-*-release.apk` | Release | ~2.2 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
+| `AutoLyrics-1.19.91-build169-*-debug.apk` | Debug | ~18.1 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
 
 Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signingType}.apk`
 (`*` is the short commit SHA, which changes every build).
 
-- Package `org.eu.dinghongyu.autolyrics`, current versionCode 168 / versionName 1.19.90
+- Package `org.eu.dinghongyu.autolyrics`, current versionCode 169 / versionName 1.19.91
 - `minSdk 26` (Android 8.0+) / `targetSdk 35`, universal dex (no native libs)
 - **Ships a foreground service** `LyricsForegroundService` (added in v1.18.2).
   Under `targetSdk 34+` `foregroundServiceType` is mandatory — omitting it throws
@@ -61,7 +61,7 @@ Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signin
 - Signing: release APKs need the repo key (`*.jks`, **not checked in**). Without
   it CI only produces a debug APK and says so on the Release page.
 
-中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.90-build168`，
+中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.91-build169`，
 历史版本全部保留；`release` 约 2.2 MB（R8 + 资源裁剪，无 native 库，
 全平台可装），`debug` 约 18.1 MB（不混淆、不裁剪、带调试符号）；
 包名 `org.eu.dinghongyu.autolyrics`，`minSdk 26` / `targetSdk 35`；
