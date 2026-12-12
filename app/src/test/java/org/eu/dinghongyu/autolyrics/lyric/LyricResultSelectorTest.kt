@@ -10,7 +10,6 @@ package org.eu.dinghongyu.autolyrics.lyric
 
 import kotlinx.coroutines.runBlocking
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
-import org.eu.dinghongyu.autolyrics.data.Candidate
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -91,9 +90,9 @@ class LyricResultSelectorTest {
         val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
         val pools = listOf(pool(src, "1" to 1.0))
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf()) {}
+        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
         assertNotNull("应命中", r)
-        assertEquals("应来自 s1", "s1", r!!.sourceId)
+        assertEquals("应来自 s1", "s1", r!!.fromSourceId ?: "null")
         assertEquals("应取过候选 1", listOf("1"), src.fetched)
     }
 
@@ -103,7 +102,7 @@ class LyricResultSelectorTest {
         val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
         val pools = listOf(pool(src, "1" to 0.80))
 
-        val r = selector().select(pools, 0.95, 1, mutableListOf()) {}
+        val r = selector().select(pools, 0.95, 1, mutableListOf<SourceAttempt>()) {}
         assertNull("0.80 < 0.95 不应命中", r)
         assertTrue("不应发起任何取词", src.fetched.isEmpty())
     }
@@ -121,8 +120,8 @@ class LyricResultSelectorTest {
         val second = FakeLyricSource("s2", responses = mapOf("2" to okRaw("B")))
         val pools = listOf(pool(first, "1" to 1.0), pool(second, "2" to 1.0))
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf()) {}
-        assertEquals("应优先第一个源", "s1", r!!.sourceId)
+        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}
+        assertEquals("应优先第一个源", "s1", r!!.fromSourceId ?: "null")
         assertTrue("第二个源不应被取词", second.fetched.isEmpty())
     }
 
@@ -136,7 +135,7 @@ class LyricResultSelectorTest {
         // 注意：SourcePool 的 ranked 由调用方保证降序（这是它文档里的契约）
         val pools = listOf(pool(src, "high" to 0.99, "low" to 0.90))
 
-        selector().select(pools, 0.90, 1, mutableListOf()) {}
+        selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}
         assertEquals("应先试高分候选", listOf("high"), src.fetched)
     }
 
@@ -182,7 +181,7 @@ class LyricResultSelectorTest {
         val pools = listOf(pool(src, "1" to 1.0, "2" to 0.95))
         var failedCalls = 0
 
-        val r = selector().select(pools, 0.90, 1, mutableListOf()) { failedCalls++ }
+        val r = selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }
 
         assertNotNull("应继续命中候选 2", r)
         assertEquals("onFetchFailed 应被调用一次", 1, failedCalls)
@@ -195,7 +194,7 @@ class LyricResultSelectorTest {
         val pools = listOf(pool(src, "1" to 1.0))
         var failedCalls = 0
 
-        val r = selector().select(pools, 1.0, 1, mutableListOf()) { failedCalls++ }
+        val r = selector().select(pools, 1.0, 1, mutableListOf<SourceAttempt>()) { failedCalls++ }
 
         assertNull("无歌词不应命中", r)
         assertEquals("「没歌词」不是网络失败，不应回调", 0, failedCalls)
@@ -221,11 +220,11 @@ class LyricResultSelectorTest {
         )
         val pools = listOf(pool(src, "1" to 1.0, "2" to 0.95))
 
-        val r = selector().select(pools, 0.90, 1, mutableListOf()) {}
+        val r = selector().select(pools, 0.90, 1, mutableListOf<SourceAttempt>()) {}
 
         assertNotNull("应跳过占位并命中候选 2", r)
         assertEquals("应试过两个候选", listOf("1", "2"), src.fetched)
-        assertEquals("命中内容应来自候选 2", "真正的歌词", r!!.lyric.lines.firstOrNull()?.text)
+        assertEquals("命中内容应来自候选 2", "真正的歌词", r!!.lyric?.lines?.firstOrNull()?.text)
     }
 
     // ---------------- 重复取词保护 ----------------
@@ -260,7 +259,7 @@ class LyricResultSelectorTest {
     /** 空池表应安全返回 null。 */
     @Test
     fun `empty pools return null`() = runBlocking {
-        assertNull(selector().select(emptyList(), 0.70, 1, mutableListOf()) {})
+        assertNull(selector().select(emptyList(), 0.70, 1, mutableListOf<SourceAttempt>()) {})
     }
 
     /** 池内空候选表应安全跳过。 */
@@ -268,7 +267,7 @@ class LyricResultSelectorTest {
     fun `empty ranked list is skipped`() = runBlocking {
         val src = FakeLyricSource("s1")
         val pools = listOf(SourcePool(src, emptyList()))
-        assertNull(selector().select(pools, 0.70, 1, mutableListOf()) {})
+        assertNull(selector().select(pools, 0.70, 1, mutableListOf<SourceAttempt>()) {})
         assertTrue("不应发起取词", src.fetched.isEmpty())
     }
 }
