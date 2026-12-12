@@ -167,7 +167,34 @@ internal class LyricDiskCache(
                 jo.put("main", serialize(lyric))
                 jo.put("trans", serializeTranslation(lyric))
             }
-            fileFor(key).writeText(jo.toString())
+            // ⭐ v1.19.72（P0-5 第 6/7 条修复）：**原子写入**。
+            //
+            // ## 修复前的风险
+            //
+            // 原来直接 `fileFor(key).writeText(...)`。若写到一半进程被杀
+            // （用户强杀、系统回收、电量耗尽），文件会被截断成不完整 JSON：
+            //   · 下次读取解析失败 → 当作无缓存重新联网（可接受）
+            //   · **但原来那份完整的旧缓存已经被这次写入覆盖掉了**，
+            //     再也回不去 → 一次意外断电就丢掉一首歌的缓存
+            //
+            // ## 修法
+            //
+            // 写临时文件 → 成功后 `renameTo` 覆盖正式文件。
+            // POSIX rename 在同一文件系统内是原子的：要么旧文件完好，
+            // 要么新文件完整，不存在"半个文件"的中间态。
+            //
+            // 不加 fsync：Android 的缓存目录本身允许在极端情况下丢数据，
+            // fsync 每个缓存文件会显著拖慢取词（这是"省流量"功能，
+            // 不该为它付 IO 同步代价）。任务书说"必要时考虑 fsync"——
+            // 判定为不必需，理由在此。
+            val target = fileFor(key)
+            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(jo.toString())
+            if (!tmp.renameTo(target)) {
+                // rename 失败（跨文件系统/权限）：退回直写并清理临时文件
+                tmp.delete()
+                target.writeText(jo.toString())
+            }
         } catch (_: Throwable) {
             // 缓存写失败不影响主流程
         }

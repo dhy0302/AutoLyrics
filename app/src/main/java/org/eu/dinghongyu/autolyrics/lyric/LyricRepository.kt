@@ -188,6 +188,11 @@ object LyricRepository {
         synchronized(memoryLock) { memory[key] }
 
     /** 写内存缓存。 */
+    /** 从内存缓存移除（v1.19.72：pin 失败时清掉，避免同 session 内错误命中）。 */
+    private fun memoryRemove(key: String) {
+        synchronized(memoryLock) { memory.remove(key) }
+    }
+
     private fun memoryPut(key: String, value: LyricResult) {
         synchronized(memoryLock) { memory[key] = value }
     }
@@ -301,10 +306,34 @@ object LyricRepository {
             stage = LyricPerfTrace.Stage.FORCED
             val result = fetchForced(track, ovSource, ovCand)
             memoryPut(key, result)
-            // v1.12.1：磁盘写挪到锁外。这条路径本来就没加 per-key 锁，
-            // 但下面主路径原来在锁内写 —— 写文件是纯 IO，
-            // 没有任何理由让同歌的第二个请求陪着一起等磁盘。
-            writeCache(key, result)
+            // ⭐ v1.19.72（P0-5 修复）：**强制来源的失败结果不进磁盘缓存**。
+            //
+            // ## 修复前的污染路径
+            //
+            // 用户 pin 了「酷狗」。酷狗对这个候选返回「无搜索结果」或「无歌词」
+            // —— `networkFailed=false`（不是网络问题，是真的没有）。
+            // 旧代码照样 `writeCache(key, result)` → 写进**负缓存（默认 3 天）**。
+            //
+            // 然后用户取消 pin → 走自动多源搜索 → `readCache(key)` 命中那条负缓存
+            // → 直接返回「没有歌词」，**根本不去联网**。
+            // 用户看到：取消 pin 后反而彻底没歌词了，只能等 3 天或清缓存。
+            //
+            // ## 为什么只拦"失败"不拦"成功"
+            //
+            // pin 成功命中的歌词是正常的、应当缓存（下次同一首直接命中，省流量）。
+            // 只有"这次 pin 没拿到"才不该被记住——因为它只代表**那一个源**
+            // 在这次没给，不代表其他源也没有。
+            //
+            // `networkFailed` 的情况本来就被 writeCache 拦掉了；
+            // 这里补上「success 以外的一切」（空结果 + 纯占位）。
+            if (result.lyric != null) {
+                // v1.12.1：磁盘写挪到锁外（纯 IO，不必让同歌的第二个请求陪着等）
+                writeCache(key, result)
+            } else {
+                // 不写盘，但也不留内存——否则 same-session 内切回这首歌
+                // 会命中这个"pin 失败"的内存结果。
+                memoryRemove(key)
+            }
             return result
         }
 
