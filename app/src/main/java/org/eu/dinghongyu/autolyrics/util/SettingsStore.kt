@@ -597,13 +597,66 @@ object SettingsStore {
      * 是为了顺手把 [KEY_DARK_TOUCHED] 置true —— 这是「用户主动表达过偏好」
      * 的唯一来源。以后再改默认主题时，就不会把他 resetting 掉。
      */
+    /**
+     * 把主题**设为指定的目标明暗**，并关闭「跟随系统」（v1.19.72 第四轮，2.2）。
+     *
+     * ## 为什么不是"翻转 darkMode"
+     *
+     * 修复前是 `s.copy(darkMode = !s.darkMode, darkModeFollowSystem = false)` ——
+     * 翻的是**手动值**，而界面表达的目标态由 [effectiveDark] 决定，两者不等价。
+     *
+     * 任务书指定的复现条件：系统夜间 + 跟随系统开 + 手动 `darkMode = false`
+     *
+     * 1. 按钮图标按 `effectiveDark = true` 显示"太阳"（表示点下去变浅色）
+     * 2. 点击 → `darkMode = !false = true`，`followSystem = false`
+     * 3. 结果 `effectiveDark = true` → **仍是深色，界面一点没变**
+     *
+     * 用户看到的就是"这个按钮是坏的"。
+     *
+     * ## 为什么需要调用方传 targetDark
+     *
+     * `SettingsStore` 是纯数据层，**不能**依赖 Compose 的 `isSystemInDarkTheme()`
+     * （那是 Compose 运行时 API，且需要 Composition 上下文）。
+     * 调用方（设置页 / 外观页）本来就持有 `effectiveDark`，传进来最直接。
+     *
+     * ## 为什么一次 update 写两个字段
+     *
+     * `copy()` 是一次性构造新对象，`_settings.value` 是一次赋值 ——
+     * 不存在"已关跟随但还没改 darkMode"的中间状态。
+     * 若分成两次 `update`，中间那一帧会让界面闪一下（跟随已关、明暗未变）。
+     *
+     * @param targetDark 目标状态：true = 深色，false = 浅色。
+     *   应传 `!effectiveDark`（快捷按钮）或用户明确选择的值（外观页开关）。
+     */
+    fun setDarkTheme(targetDark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_TOUCHED, true).apply()
+        update { s ->
+            s.copy(darkMode = targetDark, darkModeFollowSystem = false)
+        }
+    }
+
+    /**
+     * 切换明暗（v1.19.72 起标记为"语义不足"，新代码请用 [setDarkTheme]）。
+     *
+     * ## 为什么它不能继续用
+     *
+     * 它只能翻**手动值**，无法知道"当前实际主题"是什么。
+     * 在「跟随系统 + 系统夜间 + 手动 false」这个组合下，
+     * 翻转 `darkMode` 之后实际主题不变，用户感知为"点了没反应"。
+     *
+     * 保留这个函数只是为了不破坏可能存在的旧调用点；
+     * 若无调用者，下个版本可删。
+     */
+    // 注：@Deprecated 的 message 是**编译期给开发者看的警告**，不是界面文案，
+    // 所以用英文（也与项目里其它 @Deprecated 一致）。check_i18n.py 会把
+    // 中文串字面量判为"未接入 tr()"，这里不该为它开白名单。
+    @Deprecated(
+        message = "Cannot express target state; use setDarkTheme(targetDark) instead",
+        replaceWith = ReplaceWith("setDarkTheme(!effectiveDark)"),
+    )
     fun toggleDarkMode() {
         prefs.edit().putBoolean(KEY_DARK_TOUCHED, true).apply()
         update { s ->
-            // v1.19.61（用户实测）：跟随系统打开时，主题实际由 darkModeFollowSystem
-            // 决定，只翻转 darkMode 界面毫无反应——右上角那个按钮看起来是坏的。
-            // 手动切明暗本身就是「我要自己决定」的明确信号，顺手关掉跟随，
-            // 与外观页那个开关的行为保持一致。
             s.copy(darkMode = !s.darkMode, darkModeFollowSystem = false)
         }
     }

@@ -76,7 +76,10 @@ import org.eu.dinghongyu.autolyrics.util.SettingsStore
 fun LyricPageSettings() {
     val s by SettingsStore.settings.collectAsState()
     // 实际生效的歌词页主题（跟随全局时由 darkMode 决定）。
-    val activeTheme = s.playerThemeMode.resolve(s.darkMode)
+    // ⭐ v1.19.72 第四轮（2.1）：同 HomeScreen，必须传有效明暗。
+    val activeTheme = s.playerThemeMode.resolve(
+        org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
+    )
     // v1.19.39：自动取色的**参考色**。
     //
     // 设置页本身没有流光背景可采样，所以这里用「主题倾向 + 中性背景」

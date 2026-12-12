@@ -103,15 +103,37 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 } else {
                     tr("墨黑底 + 象牙白字", "Ink-black background with ivory text", "墨黑底 + 象牙白字")
                 },
-                checked = s.darkMode,
-                onCheckedChange = {
-                    // 手动切换 = 明确表达偏好 → 自动关掉「跟随系统」。
-                    SettingsStore.update { st -> st.copy(darkModeFollowSystem = false) }
-                    SettingsStore.toggleDarkMode()
+                // ⭐ v1.19.72 第四轮（2.2）：显示**实际生效**状态，不是手动值。
+                //
+                // 修复前 `checked = s.darkMode`。跟随系统时：
+                // 系统夜间 → effectiveDark=true（界面是深色），
+                // 但 s.darkMode 可能仍是 false → 开关显示"关"
+                // → **开关与实际主题相反**，用户会以为开关坏了。
+                checked = effectiveDark,
+                onCheckedChange = { target ->
+                    // ⭐ 修复前这里是**两步**：
+                    //     SettingsStore.update { it.copy(darkModeFollowSystem = false) }
+                    //     SettingsStore.toggleDarkMode()
+                    // 问题：
+                    //   1. 两次赋值之间有中间帧（跟随已关、darkMode 未变）→ 界面闪
+                    //   2. toggleDarkMode() 内部又关一次跟随（冗余）
+                    //   3. toggleDarkMode() 翻的是"当前手动值"，不是用户点的目标值
+                    //      —— 若手动值恰好等于目标，点了等于没点
+                    //
+                    // 现在一次写入：目标值 + 关跟随。setDarkTheme 的语义就是
+                    // "用户明确指定了这个明暗"，与复选框的行为完全一致。
+                    SettingsStore.setDarkTheme(target)
                 },
             )
             // OLED 纯黑只在夜间有意义，白天模式下隐藏而不是禁用。
-            val effectiveDark = if (s.darkModeFollowSystem) false else s.darkMode
+            // ⭐ v1.19.72 第四轮（2.1）：修复前的写法是
+            //     if (s.darkModeFollowSystem) **false** else s.darkMode
+            // 跟随系统时**硬编码为浅色** —— 系统夜间 + 跟随开时，
+            // 下面那句 `if (followSystem || effectiveDark)` 会判"不是深色"，
+            // 于是不显示深色参考色块。
+            //
+            // 现在读全局唯一来源，与 App 其余部分完全一致。
+            val effectiveDark = org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
             if (s.darkModeFollowSystem || effectiveDark) {
                 SettingDivider()
                 SwitchRow(

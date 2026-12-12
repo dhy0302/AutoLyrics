@@ -229,7 +229,12 @@ fun HomeScreen(
     // 歌词页主题（深色流光 / 浅色流光）。
     // v1.19.34：默认跟随全局白天/夜间（设置页右上角的太阳/月亮），
     // 也可在设置里强制深色/浅色。主题决定背景蒙层方向。
-    val playerTheme = settings.playerThemeMode.resolve(settings.darkMode)
+    // ⭐ v1.19.72 第四轮（2.1）：resolve 的实参必须是**有效**明暗，不是手动值。
+    // FOLLOW_GLOBAL 的语义是"跟随全局实际主题"，传 settings.darkMode
+    // 会导致"跟随系统 + 系统夜间 + 手动值 false"时解析成浅色歌词主题。
+    val playerTheme = settings.playerThemeMode.resolve(
+        org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
+    )
 
     // 歌词高亮色 —— v1.19.34 改成**按背景取色**。
     //

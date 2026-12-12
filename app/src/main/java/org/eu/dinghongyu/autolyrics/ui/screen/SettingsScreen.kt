@@ -13,7 +13,6 @@
 
 package org.eu.dinghongyu.autolyrics.ui.screen
 
-import androidx.compose.foundation.isSystemInDarkTheme
 
 import org.eu.dinghongyu.autolyrics.R
 import androidx.annotation.DrawableRes
@@ -181,8 +180,12 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     // v1.19.61：跟随系统打开时，按钮图标必须显示**实际生效**的明暗，
     // 否则系统已切夜间而图标还是太阳，用户会以为按钮坏了。
-    val systemDark = isSystemInDarkTheme()
-    val effectiveDark = if (settings.darkModeFollowSystem) systemDark else settings.darkMode
+    // ⭐ v1.19.72 第四轮（2.1）：不再自己算 —— 读全局唯一来源。
+    //
+    // 修复前这里写的是 `if (settings.darkModeFollowSystem) isSystemInDarkTheme()
+    // else settings.darkMode`，与 MainActivity 里那份完全相同（重复实现）。
+    // 三处独立实现里已经有一处（AppearancePage）算错了，这就是重复的代价。
+    val effectiveDark = org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark.current
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -206,7 +209,10 @@ fun SettingsScreen(
                 Box(Modifier.weight(1f))
                 ThemeToggleButton(
                     dark = effectiveDark,
-                    onToggle = { SettingsStore.toggleDarkMode() },
+                    // ⭐ v1.19.72（2.2）：传目标态而非"翻转手动值"。
+                    // 按钮图标按 effectiveDark 显示"点下去会变成什么"，
+                    // 这里就传那个目标 —— 两者语义对齐，点击必然生效。
+                    onToggle = { SettingsStore.setDarkTheme(!effectiveDark) },
                 )
             }
         }

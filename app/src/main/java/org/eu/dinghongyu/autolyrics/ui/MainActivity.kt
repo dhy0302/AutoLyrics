@@ -45,6 +45,7 @@ import org.eu.dinghongyu.autolyrics.data.AppLanguage
 import org.eu.dinghongyu.autolyrics.data.UiStyle
 import org.eu.dinghongyu.autolyrics.i18n.I18n
 import org.eu.dinghongyu.autolyrics.i18n.LocalLanguageTick
+import org.eu.dinghongyu.autolyrics.ui.theme.LocalEffectiveDark
 import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
 import androidx.compose.foundation.background
@@ -175,6 +176,15 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalUiStyle provides settings.uiStyle,
                     LocalLanguageTick provides I18n.tick,
+                    // ⭐ v1.19.72 第四轮（2.1）：提供**唯一**的有效明暗来源。
+                    //
+                    // 修复前 effectiveDark 被独立实现了三遍：
+                    //   MainActivity ✅ / SettingsScreen ✅（重复）/ AppearancePage ❌
+                    // AppearancePage 那处写的是 `if (followSystem) false else darkMode`
+                    // —— 跟随系统时永远判浅色。
+                    //
+                    // 现在下游一律读 LocalEffectiveDark.current，不允许各自再算。
+                    LocalEffectiveDark provides effectiveDark,
                 ) {
                     // 跟随系统模式下系统主题一变就要重组（effectiveDark 变化
                     // 已通过 settings 的重组覆盖；这里显式读一次 systemDark
@@ -706,8 +716,15 @@ private fun SettingsShell(
         // v1.19.53：OLED 纯黑——夜间 + oledBlack 时 miuix 的背景/表面换纯黑。
         UiStyle.MIUIX -> {
             val settings by SettingsStore.settings.collectAsState()
+            // ⭐ v1.19.72（2.1）：从 CompositionLocal 读，不是自己算。
+            // 这个 composable 里没有 MainActivity 局部的 effectiveDark，
+            // 修复前它读的是 settings.darkMode（手动值）。
+            val effectiveDark = LocalEffectiveDark.current
             MiuixTheme(
-                colors = if (settings.darkMode) {
+                // darkMode 是"手动值"，跟随系统时它可能仍是 false，
+                // 而实际主题是深色 —— 那时这里会走 else 分支给出浅色壳，
+                // 整个设置页与 App 其余部分割裂。
+                colors = if (effectiveDark) {
                     if (settings.oledBlack) {
                         darkColorScheme(background = Color.Black, surface = Color.Black)
                     } else {
@@ -782,8 +799,15 @@ private fun SourcesShell(onBack: () -> Unit) {
 
         UiStyle.MIUIX -> {
             val settings by SettingsStore.settings.collectAsState()
+            // ⭐ v1.19.72（2.1）：从 CompositionLocal 读，不是自己算。
+            // 这个 composable 里没有 MainActivity 局部的 effectiveDark，
+            // 修复前它读的是 settings.darkMode（手动值）。
+            val effectiveDark = LocalEffectiveDark.current
             MiuixTheme(
-                colors = if (settings.darkMode) {
+                // darkMode 是"手动值"，跟随系统时它可能仍是 false，
+                // 而实际主题是深色 —— 那时这里会走 else 分支给出浅色壳，
+                // 整个设置页与 App 其余部分割裂。
+                colors = if (effectiveDark) {
                     if (settings.oledBlack) {
                         darkColorScheme(background = Color.Black, surface = Color.Black)
                     } else {
