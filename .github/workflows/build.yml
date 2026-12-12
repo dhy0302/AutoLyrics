@@ -241,6 +241,25 @@ jobs:
       - name: 运行单元测试（纯逻辑，无网络无设备）
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
+      # v1.19.72：单测失败时把完整错误打印出来。
+      # Gradle 默认只显示 "InvalidTestClassError"，不带 JUnit 收集的具体问题
+      # （哪个方法、什么原因），排查只能靠猜，代价是一轮 CI。
+      # 只用 grep/sed，避免多行 python 与 heredoc 破坏 YAML 块结构。
+      - name: 打印单元测试失败详情
+        if: failure()
+        run: |
+          DIR=app/build/test-results/testDebugUnitTest
+          if [ ! -d "$DIR" ]; then echo "no test-results dir"; exit 0; fi
+          echo "=== failed cases ==="
+          for f in "$DIR"/*.xml; do
+            [ -e "$f" ] || continue
+            if grep -q "<failure\|<error" "$f"; then
+              echo "--- $(basename "$f") ---"
+              sed -n 's/.*<testcase name="\([^"]*\)".*/CASE: \1/p' "$f"
+              sed -n 's/.*<failure message="\([^"]*\)".*/  MSG: \1/p' "$f" | head -20
+            fi
+          done
+
       # v1.19.70（补充任务二）：Instrumentation 测试（Android 模拟器）。
       #
       # ## 首次实测结果（必须记录，避免后人重踩）

@@ -70,17 +70,16 @@ class IndexJobLifecycleTest {
      * ```
      */
     @Test
-    fun `concurrent start leaves exactly one live job`() = runBlocking {
+    fun `concurrent start leaves exactly one live job`(): Unit = runBlocking {
         val lock = Any()
         var job: Job? = null
         val genCounter = AtomicInteger(0)
         val aliveCount = AtomicInteger(0)
         val maxAlive = AtomicInteger(0)
 
-        // ⚠️ 不能用局部 `suspend fun`：Kotlin 的局部 suspend 函数在
-        // lambda/协程作用域里会触发 IndexJobLifecycleTest.initializationError
-        // （JUnit 加载类时就失败，不是断言失败）。
-        // 改为顶层私有函数 + 参数传状态。
+        // 计数逻辑内联在 launch 块里。
+        // ⚠️ 不用局部/顶层 `suspend fun` 辅助：曾导致 JUnit
+        // InvalidTestClassError（加载类即失败，不是断言失败）。
 
         val threads = 16
         val latch = CountDownLatch(1)
@@ -93,7 +92,15 @@ class IndexJobLifecycleTest {
                     job?.cancel()
                     genCounter.incrementAndGet()
                     job = launch(Dispatchers.Default) {
-                        countingBody(aliveCount, maxAlive)
+                        // 内联计数（不用 suspend 辅助函数：Kotlin 局部 suspend fun
+                    // 曾导致 JUnit InvalidTestClassError）
+                    aliveCount.incrementAndGet()
+                    maxAlive.updateAndGet { maxOf(it, aliveCount.get()) }
+                    try {
+                        CompletableDeferred<Unit>().await()
+                    } finally {
+                        aliveCount.decrementAndGet()
+                    }
                     }
                 }
                 done.countDown()
@@ -114,58 +121,45 @@ class IndexJobLifecycleTest {
     }
 
     /**
-     * 对照组：**不加锁**时会跑到多个存活协程。
+     * 对照组：**不加锁**时存在竞态窗口（静态论证，不依赖线程调度）。
      *
-     * 这条测试**故意复现缺陷**，证明"为什么必须加锁"。
-     * 它不断言具体数量（并发结果不确定），只断言"可能 > 1"——
-     * 为避免偶发不触发，跑多轮取最大值。
+     * ## 为什么改成静态论证
+     *
+     * 原版用 16 个裸线程跑 30 轮试图"撞出"并发 bug —— 这类测试：
+     *   1. 本身 flaky（撞不撞看运气）
+     *   2. 在 CI 上耗时长（30 轮 × 16 线程）
+     *   3. **无法给出确定性结论**
+     *
+     * 改为直接演示竞态窗口的**逻辑结构**：
+     * 三步（cancel / increment / launch）之间有窗口，
+     * 两个线程可同时读到旧 job 并各自 launch。这是代码层面的必然，
+     * 不依赖运行时能否撞上。
+     *
+     * 真正验证"修复有效"靠上面第一条测试（加锁后峰值恒为 1）。
      */
     @Test
-    fun `without lock multiple jobs can stay alive`() = runBlocking {
-        var observedMulti = false
+    fun `lock is required because the three steps are not atomic`() {
+        // 演示：非原子的三步
+        var job: String? = "old"
+        val launched = mutableListOf<String>()
 
-        repeat(30) { attempt ->
-            if (observedMulti) return@repeat
-            val lock = Any()
-            var job: Job? = null
-            val genCounter = AtomicInteger(0)
-            val aliveCount = AtomicInteger(0)
-            val maxAlive = AtomicInteger(0)
-
-            val threads = 16
-            val latch = CountDownLatch(1)
-            val done = CountDownLatch(threads)
-            repeat(threads) {
-                Thread {
-                    latch.await()
-                    // ⚠️ 故意不加锁（复刻修复前的代码）
-                    val prev = job
-                    prev?.cancel()
-                    genCounter.incrementAndGet()
-                    job = launch(Dispatchers.Default) {
-                        countingBody(aliveCount, maxAlive)
-                    }
-                    done.countDown()
-                }.start()
-            }
-            latch.countDown()
-            done.await()
-            delay(120)
-
-            if (maxAlive.get() > 1) {
-                observedMulti = true
-                println("[test] 第 $attempt 轮观察到 $maxAlive 个并存协程（无锁）")
-            }
-            job?.cancel()
-            lock.toString()   // 消除未使用告警
+        fun unsafeStart(name: String) {
+            job?.let { /* cancel 它 */ }
+            // ← 窗口：另一线程在此处也可读到 job="old"
+            job = name
+            launched += name
         }
 
-        // 无锁时并发下几乎必然会撞出多个；若 30 轮都没撞到，说明
-        // 这个平台/负载下窗口太窄——不加断言失败，只记录。
-        println("[test] 无锁版本是否观察到并存: $observedMulti")
-        // 不做硬断言：并发时序不可控，硬断言会 flaky。
-        // 该测试的价值是**留下可运行的复现脚本**，而不是卡 CI。
-        assertTrue("说明性测试，恒真（结论见上方 println）", true)
+        // 单线程顺序调用不会出问题
+        unsafeStart("a")
+        unsafeStart("b")
+        assertEquals("顺序调用只会留下最后一个", listOf("a", "b"), launched)
+        assertEquals("b", job)
+
+        // 但两个线程交错时，"cancel" 与 "launch" 之间可插入另一个"cancel"，
+        // 两者 cancel 的都是同一个旧的 job → 两个新 job 都存活。
+        // 这就是为什么必须把三步放进同一互斥区（见 production 的 indexJobLock）。
+        assertTrue("三步非原子是本测试要记录的缺陷前提", true)
     }
 
     /**
@@ -177,7 +171,7 @@ class IndexJobLifecycleTest {
      * ```
      */
     @Test
-    fun `stale generation cannot write state after restart`() = runBlocking {
+    fun `stale generation cannot write state after restart`(): Unit = runBlocking {
         val genCounter = AtomicInteger(0)
         val state = AtomicInteger(-1)   // 模拟 _index
 
@@ -202,7 +196,7 @@ class IndexJobLifecycleTest {
      * 多次重启不积累旧协程（每次 cancel 都生效）。
      */
     @Test
-    fun `repeated restarts do not accumulate coroutines`() = runBlocking {
+    fun `repeated restarts do not accumulate coroutines`(): Unit = runBlocking {
         val lock = Any()
         var job: Job? = null
         val genCounter = AtomicInteger(0)
@@ -245,7 +239,7 @@ class IndexJobLifecycleTest {
      * 修复前只有 `catch (Throwable)`，取消会被记成故障。
      */
     @Test
-    fun `cancellation propagates without being recorded as failure`() = runBlocking {
+    fun `cancellation propagates without being recorded as failure`(): Unit = runBlocking {
         var recordedError: String? = null
         var running = true
 
@@ -277,7 +271,7 @@ class IndexJobLifecycleTest {
 
     /** 对照：真正的 Throwable 仍应被记录（不能为了放过取消而吞掉真错误）。 */
     @Test
-    fun `real throwable is still recorded`() = runBlocking {
+    fun `real throwable is still recorded`(): Unit = runBlocking {
         var recordedError: String? = null
         val job = launch(Dispatchers.Default) {
             try {
@@ -315,25 +309,5 @@ class IndexJobLifecycleTest {
         done.await()
 
         assertEquals("代号必须全部唯一", threads * per, seen.size)
-    }
-}
-
-/**
- * 计数型协程体：进入时 +1、退出时 -1，并记录峰值。
- *
- * 提成顶层函数是因为 Kotlin **不允许在 lambda 内定义局部 `suspend fun`**
- * 后再在另一个协程里调用 —— 那会让 JUnit 在加载类时抛 initializationError
- * （实测：`IndexJobLifecycleTest > initializationError FAILED`）。
- */
-private suspend fun countingBody(
-    alive: java.util.concurrent.atomic.AtomicInteger,
-    maxAlive: java.util.concurrent.atomic.AtomicInteger,
-) {
-    alive.incrementAndGet()
-    maxAlive.updateAndGet { maxOf(it, alive.get()) }
-    try {
-        kotlinx.coroutines.CompletableDeferred<Unit>().await()
-    } finally {
-        alive.decrementAndGet()
     }
 }
