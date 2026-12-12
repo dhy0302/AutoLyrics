@@ -172,16 +172,40 @@ fun HomeScreen(
     val listenerOk = remember(permTick) { Permissions.notificationListenerGranted(context) }
     val overlayOk = remember(permTick) { Permissions.overlayGranted(context) }
     val notifyOk = remember(permTick) { Permissions.notificationPostGranted(context) }
-    // 抓取链路是否就绪：以 MediaSession 实际能否取到会话为准，
-    // 而不是 NotificationListenerService 有没有回调 onListenerConnected
-    // （系统强杀/回收后可能永远不再回调，但权限在，检测照样可用）
-    var linked by remember { mutableStateOf(false) }
+    // 抓取链路是否就绪 —— **订阅 MediaSessionWatcher 的状态流**（v1.20.1）。
+    //
+    // ## 修复前（这一行是 P0 回归的第二个成因）
+    //
+    // ```kotlin
+    // var linked by remember { mutableStateOf(false) }
+    // LaunchedEffect(permTick, listenerOk) {
+    //     MediaSessionWatcher.ensureStarted(context)      // 异步，只是提交任务
+    //     linked = MediaSessionWatcher.isLinked           // ← 立刻读，必然读到旧值
+    // }
+    // ```
+    //
+    // v1.19.92 把 `ensureStarted` 改成异步之后，这两行就必然拿到 `false`：
+    // 任务还在队列里，`linked` 当然是 false。而且之后再没有任何东西更新它 ——
+    // 后台初始化成功了，UI 也不知道。**重试按钮是同一个问题**：
+    // 点一下提交任务、立刻读 false、界面毫无变化，所以"点重试无效"。
+    //
+    // ## 现在
+    //
+    // 由 watcher 自己发布状态，UI 只负责订阅。初始化成功的那一刻
+    // StateFlow 发射 Ready，这一行自动重建、提示自动消失。
+    //
+    // ⚠️ 不看 `track == null`：「没有播放器」不等于「链路没就绪」——
+    // 那两件事分开维护（任务书 3.3）。
+    val watcherState by MediaSessionWatcher.state.collectAsState()
+
     LaunchedEffect(permTick, listenerOk) {
+        // 权限有 → 请 watcher 建链（幂等，多入口重复调用安全）
+        // 权限无 → watcher 状态会由 start() 的 SecurityException 分支置为
+        //          PermissionDenied，这里不需要手动改状态。
         if (listenerOk) {
             MediaSessionWatcher.ensureStarted(context)
-            linked = MediaSessionWatcher.isLinked
         } else {
-            linked = false
+            MediaSessionWatcher.stop()
         }
     }
 
@@ -409,14 +433,26 @@ fun HomeScreen(
         }
 
         // 权限已授予但抓取链路仍未建立：给出可操作的重试入口
-        if (!minimalRaw && listenerOk && !linked) {
+        // 「播放检测未就绪」只在**链路真的没就绪**时显示（v1.20.1）。
+        //
+        // 判据是 watcher 的状态机，不是 `track == null`：
+        // - Ready 且没有播放器 → 正常，不该提示（用户只是还没放歌）
+        // - Initializing → 显示"正在恢复中"，不给用户"重试"的错觉
+        // - Failed / PermissionDenied → 显示真实原因
+        val notReady = watcherState != MediaSessionWatcher.State.Ready
+        if (!minimalRaw && listenerOk && notReady) {
             RebindHint(
+                state = watcherState,
                 lyricColor = lyricColor,
                 glassColor = glassColor,
                 theme = playerTheme,
                 onRetry = {
+                    // 真实重试：请求建链一次。状态由 watcher 发布，
+                    // UI 随 [watcherState] 自动更新 —— 不需要手动读 isLinked，
+                    // 也就不存在"点两次才生效"。
+                    //
+                    // 失败后重试仍能再点：Failed 状态没有把任何东西锁死。
                     MediaSessionWatcher.ensureStarted(context)
-                    linked = MediaSessionWatcher.isLinked
                 },
                 onOpenListenerSettings = onOpenListenerSettings,
             )

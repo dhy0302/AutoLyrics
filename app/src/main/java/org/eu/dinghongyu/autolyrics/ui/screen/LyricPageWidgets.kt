@@ -30,10 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import org.eu.dinghongyu.autolyrics.media.MediaSessionWatcher
 import org.eu.dinghongyu.autolyrics.R
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
 
@@ -225,28 +223,77 @@ Row(
  */
 @Composable
 internal fun RebindHint(
-lyricColor: Color,
+    /**
+     * 链路真实状态（v1.20.1 新增）。
+     *
+     * ## 为什么必须传状态而不是一个"是否显示"的布尔量
+     *
+     * 修复前的提示文案靠 `delay(1500)` 之后把 `waited` 置 true 来切换：
+     * 前 1.5 秒说"正在恢复"，之后说"没就绪，先点重试"。
+     * 那是**用时间伪造状态** —— 它不知道后台到底在做什么，
+     * 只是假设"1.5 秒应该够了"。
+     *
+     * 现在的文案完全由状态决定：
+     *
+     * | 状态 | 文案 |
+     * | --- | --- |
+     * | [MediaSessionWatcher.State.Initializing] | 正在建立播放检测… |
+     * | [MediaSessionWatcher.State.Failed] | 播放检测初始化失败 |
+     * | [MediaSessionWatcher.State.PermissionDenied] | 需要通知读取权限 |
+     *
+     * Ready 不会走到这里（调用方已经过滤），所以不需要为它准备文案。
+     */
+    state: MediaSessionWatcher.State,
+    lyricColor: Color,
     /** v1.19.32：玻璃片底色，跟随歌词页主题。 */
     glassColor: Color,
     /** v1.19.32：主题，用于「重试」按钮的反色底。 */
     theme: PlayerTheme,
-onRetry: () -> Unit,
-onOpenListenerSettings: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenListenerSettings: () -> Unit,
 ) {
-var waited by remember { mutableStateOf(false) }
-LaunchedEffect(Unit) { delay(1500); waited = true }
+    // 修复前这里有一个 `delay(1500)` + `waited` 标志，用来"假装"初始化进度。
+    // 现在不需要了：状态是真实推送过来的。
+    val initializing = state == MediaSessionWatcher.State.Initializing
 
     Column(
         Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .background(glassColor)
+            // 测试标识（v1.20.1）：供 instrumentation 断言它何时真的消失。
+            .testTag("rebind_hint")
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            if (waited) tr("播放检测未就绪：先点「重试」，无效再去系统设置重新开启「通知读取」", "Playback detection not ready: tap Retry first; if that fails, re-enable notification access in system settings", "播放偵測尚未就緒：先點「重試」，無效再至系統設定重新開啟「通知讀取」")
-            else tr("正在恢复播放检测…", "Restoring playback detection…", "正在恢復播放偵測…"),
+            text = when (state) {
+                MediaSessionWatcher.State.Initializing ->
+                    tr(
+                        "正在建立播放检测…",
+                        "Setting up playback detection…",
+                        "正在建立播放偵測…",
+                    )
+                MediaSessionWatcher.State.PermissionDenied ->
+                    tr(
+                        "需要「通知读取」权限才能检测正在播放的歌曲",
+                        "Notification access is required to detect the current track",
+                        "需要「通知讀取」權限才能偵測目前播放的歌曲",
+                    )
+                MediaSessionWatcher.State.Failed ->
+                    tr(
+                        "播放检测初始化失败，可点「重试」再试一次",
+                        "Playback detection failed to start; tap Retry to try again",
+                        "播放偵測初始化失敗，可點「重試」再試一次",
+                    )
+                // Ready / NotStarted 理论上不会渲染本组件
+                //（Ready 时调用方不显示；NotStarted 时上游尚未请求初始化）。
+                else -> tr(
+                    "播放检测未就绪",
+                    "Playback detection not ready",
+                    "播放偵測尚未就緒",
+                )
+            },
             color = lyricColor,
             fontSize = 13.sp,
         )
@@ -254,7 +301,9 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (waited) {
+            // 权限缺失时才强引导去系统设置 —— 初始化失败给"重试"就够了，
+            // 把用户推去系统设置反而让他以为是自己没开权限。
+            if (state == MediaSessionWatcher.State.PermissionDenied) {
                 Text(
                     tr("去设置 ›", "Settings ›", "前往設定 ›"),
                     fontSize = 11.sp,
@@ -265,23 +314,25 @@ LaunchedEffect(Unit) { delay(1500); waited = true }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
-            Text(
-                tr("重试", "Retry", "重試"),
-                fontSize = 11.sp,
-                color = lyricColor,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    // v1.19.32：按钮底与卡片底要反色，否则浅色主题下白底压白底看不见。
-                    .background(
-                        if (theme.isDarkTheme) {
-                            Color.White.copy(alpha = 0.12f)
-                        } else {
-                            Color.Black.copy(alpha = 0.10f)
-                        }
-                    )
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            if (!initializing) {
+                Text(
+                    tr("重试", "Retry", "重試"),
+                    fontSize = 11.sp,
+                    color = lyricColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        // v1.19.32：按钮底与卡片底要反色，否则浅色主题下白底压白底看不见。
+                        .background(
+                            if (theme.isDarkTheme) {
+                                Color.White.copy(alpha = 0.12f)
+                            } else {
+                                Color.Black.copy(alpha = 0.10f)
+                            }
+                        )
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }

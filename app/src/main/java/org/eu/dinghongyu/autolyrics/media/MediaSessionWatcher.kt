@@ -18,6 +18,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.util.Log
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.HandlerThread
@@ -50,6 +51,10 @@ data class SessionSnapshot(
  *    播放器上报是稀疏的，必须自己插值，否则进度条会一跳一跳
  */
 object MediaSessionWatcher {
+
+    /** 统一日志标签（v1.20.1）。P0 排查时靠它过滤整条链路。 */
+    private const val TAG = "MediaSessionWatcher"
+
 
     @Volatile
     private var app: Context? = null
@@ -201,6 +206,92 @@ object MediaSessionWatcher {
     var lastScanError: String? = null
         private set
 
+    // ==================== v1.20.1（P0 回归修复）新增的状态发布 ====================
+
+    /**
+     * 抓取链路的**真实状态**（v1.20.1 新增）。
+     *
+     * ## 为什么必须有一个状态机，而不是一个 `linked` 布尔量
+     *
+     * v1.19.92 把 [ensureStarted] 改成异步之后，`linked` 这个布尔量
+     * 无法表达"任务已提交但还没跑完"。`HomeScreen` 拿到的是
+     * "提交完立刻读"的旧值 → 永远 false → 一直显示「播放检测未就绪」。
+     *
+     * 但仅仅加一个 `Initializing` 还不够。任务书 3.3 指出：以下四件事
+     * **不是同一件事**，不能挤进一个布尔量 ——
+     *
+     * 1. 通知读取权限是否授予（[permissionGranted]）
+     * 2. 监听器是否注册成功（[listenerRegistered]）
+     * 3. 最近一次扫描是否成功（[lastScanError]）
+     * 4. 当前有没有正在播放的歌（`PlaybackMonitor.track`）
+     *
+     * 所以状态机只描述 **1+2 这一层**（检测链路本身），
+     * 扫描结果与曲目由各自字段表达。这样：
+     * - 「权限在、监听注册成功、但没有播放器」→ [Ready] + 无 track
+     *   ⇒ **不该**显示"未就绪"
+     * - 「权限在、监听注册失败」→ [Failed]
+     *   ⇒ 该显示真实错误
+     */
+    enum class State {
+        /** 还没请求过初始化。 */
+        NotStarted,
+
+        /** 已提交初始化，正在后台执行。 */
+        Initializing,
+
+        /** 监听器注册成功，检测链路可用。**不代表有歌在放**。 */
+        Ready,
+
+        /** 通知读取权限缺失 —— 链路不可能建立，需要用户去授予。 */
+        PermissionDenied,
+
+        /** 初始化失败（注册抛异常或内部错误）。看 [lastInitError]。 */
+        Failed,
+    }
+
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow(State.NotStarted)
+
+    /**
+     * 链路状态流。UI 直接订阅它，**不要再读 [isLinked]**。
+     *
+     * 用 StateFlow 而不是普通字段：状态变化要能主动推给 Compose，
+     * 而不是让 UI 在某个时机去"读一下看看"（那正是本轮 bug 的成因）。
+     */
+    val state: kotlinx.coroutines.flow.StateFlow<State> = _state.asStateFlow()
+
+    /** 监听器是否注册成功（与 [State.Ready] 等价，但便于按维度查询）。 */
+    @Volatile
+    var listenerRegistered: Boolean = false
+        private set
+
+    /** 最近一次初始化失败的原因（null = 没失败过）。v1.20.1 新增。 */
+    @Volatile
+    var lastInitError: String? = null
+        private set
+
+    /**
+     * 最近一次**监听器注册**失败的原因（v1.20.1 新增）。
+     *
+     * 与 [lastInitError] 的区别：这个只在 `addOnActiveSessionsChangedListener`
+     * 这一段失败时设置，用于回答"到底是权限问题还是注册问题"。
+     *
+     * 修复前 `start()` 的 `catch (_: Throwable)` 连日志都不打 ——
+     * 注册失败与"注册成功但没歌"在外部完全无法区分，是本轮排查困难的直接原因。
+     */
+    @Volatile
+    var lastListenerRegistrationError: String? = null
+        private set
+
+    /** 最近一次成功扫描的时间（`SystemClock.elapsedRealtime()`，0 = 从未）。 */
+    @Volatile
+    var lastSuccessfulScanAt: Long = 0L
+        private set
+
+    /** 最近一次看到的活跃会话数（0 = 当前没有播放器）。 */
+    @Volatile
+    var activeSessionCount: Int = 0
+        private set
+
     /** 最近一次 [best] 的结果，供传输控制复用。 */
     private var current: SessionSnapshot? = null
 
@@ -350,17 +441,78 @@ object MediaSessionWatcher {
         }
     }
 
-    fun start(context: Context) {
+    /**
+     * 建链并注册活跃会话监听。
+     *
+     * ## ⚠️ 必须带 Handler 注册（v1.20.1 P0 修复）
+     *
+     * 修复前这一行是：
+     *
+     * ```kotlin
+     * msm.addOnActiveSessionsChangedListener(listener, component)   // 没有 Handler
+     * ```
+     *
+     * 两个参数的版本在 Handler 为 null 时会**用调用者线程构造默认 Handler**。
+     * v1.19.92 把 [ensureStarted] 改成投到 [initExecutor] 之后，
+     * `start()` 就跑在一条**没有 Looper 的普通后台线程**上 ——
+     * 于是构造默认 Handler 直接抛异常：
+     *
+     * ```
+     * java.lang.RuntimeException: Can't create handler inside thread
+     *   "media-session-watcher-init" that has not called Looper.prepare()
+     * ```
+     *
+     * 而当时这段是 `catch (_: Throwable) { /* 个别 ROM 的实现有 bug，静默忽略 */ }`
+     * —— 异常被完全吞掉，`linked` 从未被置 true，UI 永远显示「播放检测未就绪」。
+     *
+     * v1.19.89 之所以正常：那时 `ensureStarted` 是同步的，`start()` 跑在
+     * **主线程**（有 Looper），默认 Handler 能构造出来。
+     *
+     * ## 现在
+     *
+     * 显式传 [callbackHandler]（已有的 `callbackThread` 的 Looper）。
+     * 这样：
+     * - 注册动作仍在 [initExecutor] 后台线程执行（Binder 不占主线程）
+     * - **回调**由 `callbackThread` 派发（与 MediaController.Callback 同一条线程）
+     * - 不再依赖"调用者线程恰好有 Looper"这个脆弱前提
+     *
+     * 三条线程职责保持分离：
+     *
+     * | 线程 | 职责 |
+     * | --- | --- |
+     * | 主线程 | 仅 UI |
+     * | `initExecutor` | 初始化与全量扫描（Binder） |
+     * | `callbackThread` | 会话变化与播放状态回调 |
+     *
+     * @return true = 链路已就绪；false = 失败（原因见 [lastInitError]）
+     */
+    fun start(context: Context): Boolean {
         val ctx = context.applicationContext
         app = ctx
+
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE)
-                as? android.media.session.MediaSessionManager ?: return
+                as? android.media.session.MediaSessionManager
+        if (msm == null) {
+            lastInitError = "MediaSessionManager unavailable"
+            Log.w(TAG, "start: MediaSessionManager unavailable; cannot establish link")
+            listenerRegistered = false
+            linked = false
+            publishState(State.Failed)
+            return false
+        }
         manager = msm
 
         // 幂等：onListenerConnected 可能因重绑被多次调用。
         // 先移除旧监听，避免重复注册造成监听泄漏与重复回调
-        try { sessionsListener?.let { msm.removeOnActiveSessionsChangedListener(it) } } catch (_: Throwable) {}
+        //
+        // ⚠️ 这里失败不致命（可能是从未注册过），但仍然记录 —— 静默会让
+        // "监听泄漏"这类问题彻底无法排查。
+        sessionsListener?.let { old ->
+            runCatching { msm.removeOnActiveSessionsChangedListener(old) }
+                .onFailure { Log.w(TAG, "start: failed to remove old listener (may never have been registered)", it) }
+        }
         sessionsListener = null
+
         // v1.12.1：与共享容器相关的重置统一进锁
         synchronized(lock) {
             lastKey = null
@@ -370,104 +522,132 @@ object MediaSessionWatcher {
         }
 
         val component = ComponentName(ctx, MediaNotificationListener::class.java)
-        try {
+        return try {
             val listener =
                 // v1.8.2：用轻量版，只做 controller 增删。
                 // 旧版这里调 refresh()，会在每次系统回调（某些 ROM 上很频繁）
                 // 都做一次全量 best() 扫描，与 ticker 重复。
                 android.media.session.MediaSessionManager.OnActiveSessionsChangedListener { refreshSessionsOnly() }
-            msm.addOnActiveSessionsChangedListener(listener, component)
+
+            Log.i(TAG, "listener-register-started thread=${Thread.currentThread().name}")
+            // ⭐ 三参数版本：显式指定回调线程。见本函数 KDoc 的完整推导。
+            msm.addOnActiveSessionsChangedListener(listener, component, callbackHandler)
             sessionsListener = listener
+            listenerRegistered = true
+            lastListenerRegistrationError = null
+            lastInitError = null
+
             // 标记为「链路已就绪」：getActiveSessions 能否工作只取决于通知读取权限是否授予，
             // 不取决于 NotificationListenerService 是否已回调 onListenerConnected。
             linked = true
+            publishState(State.Ready)
+            Log.i(TAG, "listener-register-success")
+
             refresh()
-        } catch (_: SecurityException) {
+            true
+        } catch (e: SecurityException) {
             // 通知监听权限未授予：整个抓取链路不可用，交给 UI 引导用户
+            Log.w(TAG, "listener-register-failed: SecurityException (notification access not granted)", e)
+            listenerRegistered = false
             linked = false
-        } catch (_: Throwable) {
-            // 个别 ROM 的实现有 bug，静默忽略
+            lastListenerRegistrationError = "SecurityException: ${e.message ?: "no permission"}"
+            lastInitError = lastListenerRegistrationError
+            publishState(State.PermissionDenied)
+            false
+        } catch (e: Throwable) {
+            // ⭐ v1.20.1：**不再静默**。
+            //
+            // 修复前这里是 `catch (_: Throwable) { /* 个别 ROM 的实现有 bug */ }`。
+            // 那句话把一个**我们自己的线程 bug**（无 Looper 注册）误判成了
+            // "厂商 ROM 的问题"，因此谁都没往线程方向查。
+            //
+            // 现在记录类型 + 消息 + 堆栈，并把状态置为 Failed 让 UI 能反映真实情况。
+            Log.e(TAG, "listener-register-failed: ${e.javaClass.simpleName}", e)
+            listenerRegistered = false
+            linked = false
+            lastListenerRegistrationError =
+                "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+            lastInitError = lastListenerRegistrationError
+            publishState(State.Failed)
+            false
         }
     }
 
+    /** 发布状态（统一出口，避免各分支各写一份 `_state.value = ...`）。 */
+    private fun publishState(s: State) {
+        _state.value = s
+    }
+
     /**
-     * 只要通知读取权限已授予，就确保抓取链路已建立。
+     * 搭起/刷新媒体会话监听（**不阻塞调用者**）。
      *
-     * 关键修复（用户实测「权限一直开着却检测不到」的根因）：
-     * `MediaSessionManager.getActiveSessions()` 的准入条件是**通知读取权限已授予**，
-     * 并**不要求** NotificationListenerService 已绑定/已回调 onListenerConnected。
-     * 旧实现把 start() 只挂在 onListenerConnected 上，一旦被强杀后系统不再回调该方法，
-     * 整条链路就永久失灵——只能靠用户手动关开权限来触发。
-     * 现在改为：App 启动 / Activity 恢复时主动调用本方法，与服务回调解耦。
-     */
-    /**
-     * 搭起/刷新媒体会话监听（v1.19.92：**不再阻塞调用者**）。
+     * ## 为什么要异步
      *
-     * ## 修复前的问题
+     * 这个方法有多个调用点（`App.onCreate`、`LyricsForegroundService`
+     * 启动与看门狗、`MediaNotificationListener`、`MainActivity`、`HomeScreen`），
+     * 它们全在主线程。而 `start()` / `refresh()` 内部会执行
+     * `MediaSessionManager.getActiveSessions()` 与每个会话的
+     * `new MediaController` + `registerCallback` —— 都是跨进程 Binder。
      *
-     * 这个方法会被 5 个地方调用（`App.onCreate`、`LyricsForegroundService`
-     * 的 onCreate 与看门狗、`MediaNotificationListener`、`MainActivity`、
-     * `HomeScreen` 两处）。它们**全在主线程**。
+     * 在主线程做这些会造成 UI 卡顿；在前台服务启动路径上还会挤压
+     * `startForeground()` 的 5 秒预算。
      *
-     * 而它内部会同步执行：
-     * - `MediaSessionManager.getActiveSessions()` —— 跨进程 Binder
-     * - 每个会话 `new MediaController(...)` + `registerCallback(...)`
+     * 所以在**方法内部**投到 [initExecutor]，一次修好所有入口
+     *（而不是逐个调用点改，容易漏且未来新增入口会再犯）。
      *
-     * Binder 耗时受系统服务与设备状态影响，在主线程做这些会造成 UI 卡顿；
-     * 在前台服务启动路径上还会挤压 `startForeground()` 的 5 秒预算
-     *（任务书十一与 3.3 都点到了这一点）。
+     * ## ⚠️ v1.20.1：异步化曾经引入的回归（已修）
      *
-     * ## 现在
+     * v1.19.92 引入这条异步路径时，`start()` 里的
+     * `addOnActiveSessionsChangedListener(listener, component)` 是**两参数**版本 ——
+     * 它会用**调用者线程**构造默认 Handler，而 `initExecutor` 是一条没有
+     * Looper 的普通线程 → 抛 `Can't create handler inside thread ... that has
+     * not called Looper.prepare()` → 被当时的 `catch (_: Throwable)` 静默吞掉
+     * → `linked` 永远 false → UI 永远显示「播放检测未就绪」。
      *
-     * 把实际工作投到**专用单线程**，调用者立即返回。
+     * 现在 `start()` 用三参数版本显式传 [callbackHandler]，这个前提不再成立。
      *
-     * 为什么不在入口处逐个改成异步：本方法有 5 个调用点，
-     * 逐个改容易漏，而且未来新增入口还会犯同样的错。
-     * 把"不阻塞"放在方法内部，一次修好所有入口 —— 这是更稳的位置。
+     * ## 状态发布
      *
-     * ## 线程安全
-     *
-     * `start()` / `refresh()` 内部已用 `synchronized(lock)` 保护共享状态，
-     * 且 `attach` 是幂等的。用**单线程**而非线程池，避免两次并发
-     * `start()` 竞争（虽然内部有锁，但单线程能保证顺序更直观）。
-     *
-     * ## 需要"立即就绪"的场景
-     *
-     * 用 [ensureStartedBlocking] —— 目前只有测试与诊断需要。
-     * 生产路径不应阻塞 UI 线程等这件事。
+     * 提交瞬间就置 [State.Initializing]，让 UI 能区分"没开始"与"正在做"。
+     * 真正的结果由 `start()` 发布。**调用方不要再读 [isLinked] 判断结果** ——
+     * 那正是本次回归的第二个成因（提交后立刻读，必然读到旧值）。
      */
     fun ensureStarted(context: Context) {
         val app = context.applicationContext
+
+        // 已经是 Ready 就不必再置 Initializing（避免状态倒退闪烁）。
+        if (_state.value != State.Ready) publishState(State.Initializing)
+
         initExecutor.execute {
             runCatching { ensureStartedBlocking(app) }
+                .onFailure { e ->
+                    // ensureStartedBlocking 理论上是安全的（内部已 try），
+                    // 但这里仍然兜底记录 —— 不允许任何路径静默丢异常。
+                    Log.e(TAG, "init-failed: ${e.javaClass.simpleName}", e)
+                    lastInitError = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                    listenerRegistered = false
+                    linked = false
+                    publishState(State.Failed)
+                }
         }
     }
 
     /**
      * 同步版本：调用者线程上完成搭建/刷新。
      *
-     * ⚠️ **不要在主线程调用**。保留它是为了让测试能确定性地等到"链路已就绪"，
-     * 以及给诊断面板用。生产路径请用 [ensureStarted]。
+     * ⚠️ **不要在主线程调用**。保留它给测试与诊断用，
+     * 让测试能确定性地等到"链路已就绪"而不必轮询状态流。
      */
     fun ensureStartedBlocking(context: Context) {
         if (linked) {
-            // 已建立，只需重新扫一次（会话可能在这期间才出现）
+            // 已建立，只需重新扫一次（会话可能在这期间才出现）。
+            // 不把状态改回 Initializing —— 链路本来就是 Ready。
             refresh()
+            publishState(State.Ready)
             return
         }
         start(context)
     }
-
-    /**
-     * 串行执行 init/refresh 的单线程（v1.19.92 新增）。
-     *
-     * 用单线程而不是缓存的线程池：init 与 refresh 都涉及共享状态，
-     * 串行能保证"先建链、后刷新"的顺序，也不会因为并发 start() 打乱。
-     */
-    private val initExecutor: java.util.concurrent.ExecutorService =
-        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "media-session-watcher-init").apply { isDaemon = true }
-        }
 
     /** 抓取链路是否就绪（等价于「权限已授予且监听已注册」）。 */
     val isLinked: Boolean get() = linked
@@ -479,6 +659,9 @@ object MediaSessionWatcher {
         }
         sessionsListener = null
         linked = false
+        // v1.20.1：状态一起重置，否则 stop 后 UI 仍以为 Ready。
+        listenerRegistered = false
+        publishState(State.NotStarted)
         // v1.12.1：**不再 recycle 封面位图**，只清引用，交给 GC。
         //
         // 旧注释说「这是最容易漏的一处」，但recycle 在这里恰恰是错的：
@@ -522,9 +705,19 @@ object MediaSessionWatcher {
             // v1.19.69：保留原因再 early-return。控制流不变（保持现状最安全），
             // 但诊断页能看出是哪个异常导致这次扫描失败。
             lastScanError = t.javaClass.simpleName + ": " + (t.message ?: "")
+            // v1.20.1：扫描失败要留下日志（此前只有字段，没有日志）。
+            Log.w(TAG, "active-session-scan-failed: ${t.javaClass.simpleName}", t)
             return
         }
         lastScanError = null
+        // v1.20.1：记录扫描成功的**时间与数量**。
+        //
+        // 这两个值回答的是"上一次扫描到底成不成、看到几个会话"——
+        // 与"链路是否就绪"、"是否有歌在放"是三件不同的事（任务书 3.3）。
+        // 排查时能区分：注册成功了但每次扫描都 0 个会话（没播放器）
+        // vs 扫描直接抛异常（Binder/权限问题）。
+        lastSuccessfulScanAt = android.os.SystemClock.elapsedRealtime()
+        activeSessionCount = tokens.size
 
         val alive = HashSet<String>()
         // getActiveSessions 返回的是 MediaController（不是 Token），
@@ -607,9 +800,12 @@ object MediaSessionWatcher {
             // v1.19.69：保留原因再 early-return。控制流不变（保持现状最安全），
             // 但诊断页能看出是哪个异常导致这次扫描失败。
             lastScanError = t.javaClass.simpleName + ": " + (t.message ?: "")
+            Log.w(TAG, "active-session-scan-failed (sessionsOnly): ${t.javaClass.simpleName}", t)
             return
         }
         lastScanError = null
+        lastSuccessfulScanAt = android.os.SystemClock.elapsedRealtime()
+        activeSessionCount = tokens.size
 
         val alive = HashSet<String>()
         for (ctrl in tokens) {

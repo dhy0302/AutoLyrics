@@ -29,6 +29,109 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.101 · build179
+
+### 🔧 Playback detection stopped working after the background-init change / 后台初始化改动后播放检测失效
+
+**English**
+
+A regression introduced in v1.19.92, reported by the user installing v1.19.100: the current
+track was never detected, the header said "playback detection not ready", and Retry did
+nothing.
+
+**Root cause.** v1.19.92 moved session-watcher setup off the calling thread onto a dedicated
+background executor, so that `getActiveSessions` and controller registration would stop
+occupying the main thread. That part was right. But `start()` still registered the active
+sessions listener with the two-argument overload:
+
+```kotlin
+msm.addOnActiveSessionsChangedListener(listener, component)
+```
+
+With no handler supplied, that overload builds a default `Handler` on the **calling thread** —
+and the executor thread has no `Looper`. So registration threw, and the surrounding
+`catch (_: Throwable)` — commented as "some vendor ROM has a bug" — swallowed it. `linked`
+was never set, so the UI showed "not ready" forever. v1.19.89 worked only because `start()`
+happened to run on the main thread, where a default Handler can be constructed.
+
+The listener is now registered with an explicit handler: the existing `callbackThread`, the
+same thread that already dispatches `MediaController.Callback`. Setup still runs on the
+background executor, callbacks still do not touch the main thread, and the three threads keep
+their separate jobs.
+
+**Second, independent fault.** `HomeScreen` did this:
+
+```kotlin
+MediaSessionWatcher.ensureStarted(context)   // submits a task
+linked = MediaSessionWatcher.isLinked        // reads the result immediately
+```
+
+Once the call became asynchronous those two lines could only ever read `false`, and nothing
+updated the value afterwards — not when setup succeeded, and not when the user tapped Retry.
+That is why Retry appeared to do nothing. The watcher now publishes a state stream
+(`NotStarted` / `Initializing` / `Ready` / `PermissionDenied` / `Failed`) and the UI subscribes
+to it, so success clears the notice on its own and a single Retry is enough.
+
+**Four things that are not the same thing.** Permission granted, listener registered, last
+scan succeeded, and "a song is playing right now" used to collapse into one boolean. They are
+now separate: a ready chain with no player is `Ready` and shows nothing, while a failed
+registration is a real error. The notice no longer appears merely because nothing is playing.
+
+**No silent failures.** Initialisation and registration failures are logged with type, message
+and stack, and are visible as fields (`lastInitError`, `lastListenerRegistrationError`,
+`lastSuccessfulScanAt`, `activeSessionCount`). The comment that blamed vendor ROMs is gone; it
+was hiding our own threading bug.
+
+The notice no longer uses a 1.5-second timer to fake progress — its text follows the real
+state.
+
+**中文**
+
+这是 v1.19.92 引入的回归，用户装了 v1.19.100 后反馈：当前歌曲始终识别不到，顶部显示
+"播放检测未就绪"，点重试也没反应。
+
+**根因。** v1.19.92 把会话监听的搭建从调用者线程挪到专用后台执行器，目的是让
+`getActiveSessions` 与 controller 注册不再占用主线程。这部分是对的。但 `start()` 里注册
+活跃会话监听用的仍是两参数重载：
+
+```kotlin
+msm.addOnActiveSessionsChangedListener(listener, component)
+```
+
+不传 handler 时，这个重载会在**调用者线程**上构造默认 `Handler` —— 而执行器线程没有
+`Looper`。于是注册抛异常，又被外层那句注释为"个别厂商 ROM 有 bug"的
+`catch (_: Throwable)` 吞掉。`linked` 从未被置位，UI 就一直显示"未就绪"。
+v1.19.89 之所以正常，只是因为那时 `start()` 恰好在主线程跑，默认 Handler 构造得出来。
+
+现在注册时显式传入 handler：用已有的 `callbackThread`，也就是本来就在派发
+`MediaController.Callback` 的那条线程。搭建仍在后台执行器上跑，回调仍不碰主线程，
+三条线程各司其职。
+
+**第二个独立故障。** `HomeScreen` 里是这么写的：
+
+```kotlin
+MediaSessionWatcher.ensureStarted(context)   // 只是提交任务
+linked = MediaSessionWatcher.isLinked        // 立刻读结果
+```
+
+调用变成异步后，这两行只可能读到 `false`，而且之后再没有任何东西更新它 ——
+搭建成功时没有，用户点重试时也没有。这就是"点重试没反应"的原因。
+现在 watcher 发布状态流（`NotStarted` / `Initializing` / `Ready` / `PermissionDenied` /
+`Failed`），UI 订阅它，于是成功会自己让提示消失，一次重试就够了。
+
+**四件不是同一件事的事。** 权限已授予、监听已注册、上次扫描成功、当前真的有歌在放，
+原先全挤在一个布尔量里。现在分开：链路就绪但没有播放器时是 `Ready`、什么都不显示；
+注册失败才是真正的错误。提示不再仅仅因为"没在放歌"就出现。
+
+**不再静默失败。** 初始化与注册失败都会记录类型、消息与堆栈，并可通过字段查看
+（`lastInitError`、`lastListenerRegistrationError`、`lastSuccessfulScanAt`、
+`activeSessionCount`）。那句把问题归咎于厂商 ROM 的注释已经删掉 ——
+它掩盖的是我们自己的线程 bug。
+
+提示也不再靠 1.5 秒定时器伪造进度，文案跟随真实状态。
+
+---
+
 ## v1.19.100 · build178
 
 ### ✨ Appearance is now three categories instead of one long list / 外观页分成三个分类，不再是一张长列表
