@@ -304,51 +304,85 @@ object PlaybackMonitor {
      * 用户实测「切到后台再进来才能拿到」（那会 `metaCache.clear()`）。
      * 这里提供一条轻量的主动重试路径，不必真的切后台。
      */
+    /**
+     * 重新解析封面（v1.19.73 修正：改为走后台入口）。
+     *
+     * ## 修复前的问题
+     *
+     * `invalidateArtworkCache(); update()` —— `update()` 是**同步**的，
+     * 会跑 `best()` → `snapshots()` → `MediaController.metadata`（Binder）。
+     * 而它的调用方是 `AlbumBackdrop` 的 `LaunchedEffect`，
+     * 等于**在组合期于主线程同步做跨进程 IPC**。
+     *
+     * 任务书 4.2 点名要求查这条链路。
+     *
+     * ## 现在
+     *
+     * · 缓存失效是纯内存操作，同步做没问题（必须同步——
+     *   否则接下来的查询可能仍读到旧缓存）
+     * · 真正的查询走 [requestRefresh]，在主线程之外执行，
+     *   并受 [refreshGeneration] 保护
+     *
+     * ⚠️ 语义变化：这个函数现在**不再保证返回时状态已更新**。
+     * 调用方若依赖"调用完就能读到新封面"，需要改成观察
+     * `albumArt` / `albumArtOf` 这两个 StateFlow。
+     * 已确认现有调用方（AlbumBackdrop）是响应式读取，不依赖同步返回。
+     */
     fun refreshArtwork() {
         MediaSessionWatcher.invalidateArtworkCache()
-        update()
+        requestRefresh("artwork")
     }
 
-    fun update(mode: PrecisionMode = SettingsStore.current().precisionMode) {
+    /**
+     * 执行一次完整刷新（v1.19.73 第五轮重写）。
+     *
+     * ## ⚠️ 上一版的"假实现"（必须记下来，避免再犯）
+     *
+     * 第四轮我加了 `refreshGeneration` / `currentRefreshGen` / `isStale(gen)`，
+     * 注释里写「旧查询结果会被丢弃」。实际上：
+     * - `isStale()` **全文件零调用**
+     * - `currentRefreshGen` 写入后**从不读取**
+     * - `applySession()` 里**没有任何代号校验**
+     *
+     * 也就是说「防止旧结果覆盖新状态」**完全没有实现**，注释是假的。
+     *
+     * ## 现在的做法：代号在 update() 自己领
+     *
+     * 关键决定：代号**不**由 `requestRefresh` 分配，而是每次 [update] 调用
+     * 都领一个新的。原因：
+     * - ticker 每秒直接调 `update()`，不经过 requestRefresh
+     * - `MediaSessionWatcher` 的会话变更回调也会调
+     * - 这几个路径**互相之间**同样会竞争
+     *
+     * 如果只在 refresh 层分配代号，ticker 与回调的写入就绕过了保护。
+     * 每次 update 领号，才能覆盖所有并发路径。
+     *
+     * 语义：**最后开始的那次 update 拥有写权限**。先开始但后完成的
+     * （Binder 慢）会被丢弃 —— 这正是我们要的。
+     *
+     * ## 为什么"最后开始"而不是"最后完成"
+     *
+     * 因为"最后开始"的查询读到的是更新的播放器状态。
+     * "最后完成"可能只是因为它的 Binder 慢，不代表数据新。
+     *
+     * ## 为什么不能中断在途 Binder
+     *
+     * `MediaController.metadata` 是同步 IPC，无法取消。所以只能：
+     * 让它跑完 → 结果扔掉。代价是一次无用 IPC，但正确性优先。
+     */
+    internal fun update(mode: PrecisionMode = SettingsStore.current().precisionMode) {
+        val gen = refreshCoordinator.newGeneration()
         val snapshot = MediaSessionWatcher.best()
         if (snapshot != null) {
-            applySession(snapshot, mode)
+            applySession(snapshot, mode, gen)
             return
         }
-        applyFallback()
+        applyFallback(gen)
     }
 
     // ---------------- v1.19.72 第四轮（第四部分）：统一后台刷新入口 ----------------
 
-    /**
-     * 是否存在在途的刷新请求（用于**合并**密集触发）。
-     *
-     * 用 `@Volatile` + 简单标志而不是锁：这里只需要"有没有"这个信息，
-     * 且允许极小概率的重复执行（多跑一次 update 无害，只是多一次 Binder）。
-     * 真正的正确性由 [refreshGeneration] 保证。
-     */
-    @Volatile
-    private var refreshInFlight = false
-
-    /**
-     * 已排队的刷新请求数（合并后只保留一次）。
-     *
-     * 语义：`pendingRefresh` 为 true 时，当前这轮 update 结束后要再跑一轮。
-     * 这样"连续 10 次触发"最终只执行 2 次 update（1 次在跑 + 1 次补跑）。
-     */
-    @Volatile
-    private var pendingRefresh = false
-
-    /**
-     * 刷新代号：防止**旧查询结果覆盖新状态**。
-     *
-     * `update()` → `best()` → `snapshots()` → `MediaController.metadata`
-     * 是跨进程 Binder，可能耗时几十毫秒。若期间又来了新触发，
-     * 先发起的查询可能**后完成**，用旧数据覆盖新数据。
-     *
-     * 每次进入 update 前取一个代号，写回前比对 —— 过期就丢弃。
-     */
-    private val refreshGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private val refreshCoordinator = RefreshCoordinator()
 
     /**
      * 统一的**后台**刷新入口（v1.19.72 新增）。
@@ -376,55 +410,73 @@ object PlaybackMonitor {
      * 2. 先发起的可能后完成 → 旧结果覆盖新状态
      *
      * 所以：
-     * - [refreshInFlight] 为 true 时不再新建任务，只置 [pendingRefresh]
-     * - 当前任务结束时若 pending 为 true，再补跑一轮（保证不丢）
-     * - 每轮取 [refreshGeneration]，写回前校验（保证顺序）
+     * - 用 [RefreshCoordinator.tryBegin] 的**原子 CAS** 抢执行权；
+     *   抢不到则 [RefreshCoordinator.markPending]
+     * - 当前轮结束时若 pending 为 true，再补跑一轮（保证不丢）
+     * - 顺序保证由 [update] 内部领取代号 + [applySession] 校验完成
+     *   （v1.19.73 修正：原先写"每轮取代号"但从未校验，是假实现）
      *
      * @param reason 仅用于诊断日志，不影响逻辑。
      */
     fun requestRefresh(reason: String) {
-        // 已有在途任务：只标记"结束后补跑一轮"，不新建
-        if (refreshInFlight) {
-            pendingRefresh = true
+        // ⭐ v1.19.73：用 coordinator 的**原子 CAS** 抢执行权。
+        //
+        // 修复前是：
+        //     if (refreshInFlight) { pending = true; return }
+        //     refreshInFlight = true
+        // 这不是原子操作 —— 两个线程可以同时通过 if 判断，
+        // 各自启动一轮，等于"合并"完全失效（正是上一版注释声称已解决的事）。
+        if (!refreshCoordinator.tryBegin()) {
+            // 已有一轮在跑：只标记补跑，不新建
+            refreshCoordinator.markPending()
             return
         }
-        refreshInFlight = true
         AppScope.io.launch {
             try {
                 do {
-                    pendingRefresh = false
-                    val gen = refreshGeneration.incrementAndGet()
-                    // update() 内部的写回会用它校验，见 applySession
-                    currentRefreshGen = gen
+                    // 代号由 update() 自己领（见其 KDoc：每次 update 领一个新号，
+                    // 才能覆盖 ticker / 回调等不经 requestRefresh 的路径）。
                     runCatching { update() }
                         .onFailure {
                             lastError = "${it.javaClass.simpleName}: ${it.message}（$reason）"
                         }
-                } while (pendingRefresh)
+                } while (refreshCoordinator.consumePending())
             } finally {
-                refreshInFlight = false
+                // 必须在 finally：否则一次异常就会让 inFlight 永久为 true，
+                // 此后所有 requestRefresh 都只会 markPending、永远不执行。
+                refreshCoordinator.finish()
             }
         }
     }
 
     /**
-     * 当前正在使用的刷新代号（供 [applySession] 校验）。
+     * 判断某次查询是否已经过期（有更新的刷新已经开始）。
      *
-     * `@Volatile`：写入在 IO 线程、读取也在 IO 线程（同一协程），
-     * 但 ticker 那条路径也会调 `update()`，所以需要可见性保证。
-     */
-    @Volatile
-    private var currentRefreshGen: Int = 0
-
-    /**
-     * 判断某次查询是否已经过期（有更新的刷新在进行）。
+     * 由 [applySession] / [applyFallback] 在写回前调用（v1.19.73 起真正接入）。
      *
-     * 供 [applySession] 在写回 StateFlow 前调用。
+     * `!=` 而不是 `<`：
+     * 代号单调递增，只有"等于当前最新值"才是仍有写权限的那一次。
+     * 用 `!=` 即使将来出现回绕也不可能误判为有效。
      */
-    private fun isStale(gen: Int): Boolean = gen != refreshGeneration.get()
+    private fun isStale(gen: Int): Boolean = refreshCoordinator.isStale(gen)
 
 
-    private fun applySession(snapshot: SessionSnapshot, mode: PrecisionMode) {
+    private fun applySession(snapshot: SessionSnapshot, mode: PrecisionMode, gen: Int) {
+        // ⭐ v1.19.73 第五轮（R5-01）：**在真正的写回点校验代号**。
+        //
+        // 任务书 4.1 第 4 条：「在真正写入 StateFlow 或其他共享状态之前检查」。
+        //
+        // 位置选择：放在函数入口（第一条写回之前），而不是每条 `.value = ` 前。
+        // 理由：这个函数内所有写入属于**同一次查询的同一份快照**，
+        // 要么全要要么全不要，不存在"一半是旧的一半是新的"的合理状态。
+        //
+        // 只在入口检查足够吗？需要确认函数内没有挂起点 ——
+        // 它是普通函数（非 suspend），全程无 yield/await，
+        // 所以入口通过后不会在中间被别的 update 插进来。
+        // ⚠️ 若将来把它改成 suspend 或加了任何挂起点，这个假设就破了，
+        //    必须在每个挂起点之后重新校验。
+        if (isStale(gen)) return
+
         // 切歌时重置平滑基准，避免上一首的位置污染下一首
         val trackChanged = snapshot.track.key() != _track.value?.key()
         if (trackChanged) {
@@ -551,7 +603,10 @@ object PlaybackMonitor {
     }
 
     /** 通知兜底：没有 MediaSession 时用「通知发布时间 + 墙钟」估算进度。 */
-    private fun applyFallback() {
+    private fun applyFallback(gen: Int) {
+        // 同样在入口校验（理由见 applySession）
+        if (isStale(gen)) return
+
         val info = fallback
         val since = fallbackSince
         if (info == null || SystemClock.elapsedRealtime() - since > FALLBACK_MAX_AGE_MS) {

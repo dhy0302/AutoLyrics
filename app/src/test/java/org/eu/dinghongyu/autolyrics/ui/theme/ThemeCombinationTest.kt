@@ -9,6 +9,7 @@
 package org.eu.dinghongyu.autolyrics.ui.theme
 
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.util.ThemeResolution
 import org.eu.dinghongyu.autolyrics.data.PlayerThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,23 +51,26 @@ import org.junit.Test
 class ThemeCombinationTest {
 
     /**
-     * 复刻 `MainActivity` 里有效明暗的计算。
+     * 有效明暗计算 —— **直接调生产函数**。
      *
-     * ⚠️ 这是一份**镜像实现**。生产代码里这段逻辑出现在
-     * `MainActivity:152`，为了让整棵树都能读，已通过
-     * [LocalEffectiveDark] 提供。
+     * ## 为什么不再用镜像（v1.19.73 第五轮修正）
      *
-     * 镜像的意义：把"规则"本身钉住。如果将来有人改了 `MainActivity`
-     * 里的 `if (followSystem) systemDark else darkMode` 却忘了同步这里，
-     * 这个测试**不会**发现 —— 这是镜像法的固有局限，已在报告里写明。
+     * 上一版这里是一份复制出来的 `if (followSystem) systemDark else manualDark`，
+     * 注释里我自己也承认"镜像法有固有局限，改了生产不会失败"。
      *
-     * 真正的端到端保证来自 instrumented 测试（读 CompositionLocal 实际值）。
+     * 任务书 9.2 明确禁止这种做法：「禁止测试复制生产逻辑」。
+     * 现在逻辑在 `util/ThemeResolution` 里，`MainActivity` 与这里**都调它**。
+     * 生产改错 → 这些测试必然失败。
      */
     private fun effectiveDark(
         systemDark: Boolean,
         followSystem: Boolean,
         manualDark: Boolean,
-    ): Boolean = if (followSystem) systemDark else manualDark
+    ): Boolean = ThemeResolution.effectiveDark(
+        followSystem = followSystem,
+        systemDark = systemDark,
+        manualDark = manualDark,
+    )
 
     // ---------------- 任务书要求的 8 种组合 ----------------
 
@@ -195,9 +199,12 @@ class ThemeCombinationTest {
      */
     @Test
     fun `oled only applies in effective dark`() {
-        // 该函数复刻修复后的判据：有效深色 AND 用户开了 OLED
+        // 直接调生产函数（不复制判据）
         fun oledActive(systemDark: Boolean, follow: Boolean, manual: Boolean, oled: Boolean) =
-            effectiveDark(systemDark, follow, manual) && oled
+            ThemeResolution.oledActive(
+                effectiveDark = effectiveDark(systemDark, follow, manual),
+                oledBlack = oled,
+            )
 
         // 关键场景：实际深色 + 开了 OLED → 必须生效
         assertTrue(

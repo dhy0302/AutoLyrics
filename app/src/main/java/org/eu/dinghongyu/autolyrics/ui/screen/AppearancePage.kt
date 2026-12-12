@@ -136,7 +136,15 @@ fun AppearancePage(onOpenPage: (SettingsPage) -> Unit) {
                 },
             )
             // OLED 纯黑只在夜间有意义，白天模式下隐藏而不是禁用。
-            if (s.darkModeFollowSystem || effectiveDark) {
+            // v1.19.73：用生产函数判断"是否该显示 OLED 选项"。
+            // 语义 = 实际是深色（OLED 在浅色下毫无意义）。
+            // 修复前这里是 `if (s.darkModeFollowSystem || effectiveDark)` ——
+            // 跟随系统时**无条件显示**，哪怕实际是浅色。
+            if (org.eu.dinghongyu.autolyrics.util.ThemeResolution.oledActive(
+                    effectiveDark = effectiveDark,
+                    oledBlack = true,   // 只为询问是否深色，黑开关本身不影响判定
+                )
+            ) {
                 SettingDivider()
                 SwitchRow(
                     label = tr("OLED 纯黑", "OLED true black", "OLED 純黑"),

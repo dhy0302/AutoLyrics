@@ -100,7 +100,6 @@ import org.eu.dinghongyu.autolyrics.ui.screen.HomeScreen
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsPage
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsScreen
 import org.eu.dinghongyu.autolyrics.ui.screen.SettingsSubPageContent
-import org.eu.dinghongyu.autolyrics.util.AppScope
 import org.eu.dinghongyu.autolyrics.util.Permissions
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
@@ -150,7 +149,14 @@ class MainActivity : ComponentActivity() {
             // v1.19.54：夜间模式跟随系统。darkMode 仍是「手动值」，
             // 跟随系统时用系统深色开关覆盖它——下游所有代码继续读同一个布尔，
             // 不必改动（主题、状态栏、miuix 配色全部自动跟随）。
-            val effectiveDark = if (settings.darkModeFollowSystem) systemDark else settings.darkMode
+            // v1.19.73 第五轮（R5-15）：逻辑抽到 ThemeResolution，测试与生产共用。
+            // 之前这里内联 `if (follow) systemDark else darkMode`，
+            // 而测试只能复制一份同样的 if —— 测的是测试自己。
+            val effectiveDark = org.eu.dinghongyu.autolyrics.util.ThemeResolution.effectiveDark(
+                followSystem = settings.darkModeFollowSystem,
+                systemDark = systemDark,
+                manualDark = settings.darkMode,
+            )
 
             // 系统栏图标要随主题反色：夜间是浅图标压在深底上，白天是深图标压在米白底上。
             // enableEdgeToEdge 可以重复调用，用 LaunchedEffect 跟随设置变化即可。
@@ -257,7 +263,11 @@ class MainActivity : ComponentActivity() {
         //
         // 注意：`retryIfUnresolved()` 留在主线程 —— 它只读内存状态并
         // 派发一个协程，不碰 Binder（见其实现）。
-        AppScope.io.launch { PlaybackMonitor.update() }
+        // v1.19.73 第五轮（R5-07）：改走统一入口。
+        // 原来这里自己 `AppScope.io.launch { update() }` —— 虽然已不在主线程，
+        // 但绕过了 requestRefresh 的合并与代号管理，与通知回调/会话变更
+        // 形成多条互不协调的刷新路径。
+        PlaybackMonitor.requestRefresh("on-resume")
     }
 
     // v1.18.10：onPause / onStop 原本只有一行探针埋点，

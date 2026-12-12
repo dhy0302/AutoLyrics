@@ -29,6 +29,76 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.73 · build151
+
+### Fixes: real generation check for playback refresh, notification-path Binder / 播放刷新的真实代号校验、通知路径 Binder
+
+**English**
+
+No new features. This release fixes a **non-functional implementation** left over from
+the previous round, plus three paths that still performed cross-process work on a
+callback/main thread.
+
+**The generation check is now real.** The previous release added
+`refreshGeneration`, `currentRefreshGen` and `isStale(gen)` and the comments claimed
+that a slow old query could not overwrite newer state. In fact `isStale` was never
+called, `currentRefreshGen` was written but never read, and `applySession` performed no
+check at all — so the protection **did not exist**. It is now enforced at the actual
+write-back point: every `update()` takes a generation, and `applySession` /
+`applyFallback` return early if a newer one has started. The "last one to *start* wins"
+rule is deliberate: the query that started last read the freshest player state; the
+last to *finish* may simply have had a slower Binder.
+
+**Coalescing is now atomic.** `requestRefresh` used
+`if (inFlight) { pending = true; return }` followed by `inFlight = true` — a read-check-write
+that two threads can pass simultaneously, each starting its own run. It now uses an
+atomic compare-and-set, so exactly one caller wins and the rest only leave a "run once
+more" mark.
+
+**Three more main-thread Binder paths closed.** The session-changed callback called
+`PlaybackMonitor.update()` directly (that listener fires repeatedly on some ROMs), and
+`refreshArtwork()` — called from `AlbumBackdrop`'s `LaunchedEffect` — called `update()`
+synchronously during composition. Both now go through the single background entry
+point. `update()` itself is no longer public, so a future caller cannot accidentally
+bypass the scheduler.
+
+**Test quality.** Two tests were rewritten because they asserted on *copies* of the
+production logic rather than the logic itself — which means they would keep passing if
+production broke. The refresh scheduler is now a production class (`RefreshCoordinator`)
+that `PlaybackMonitor` actually uses and tests instantiate directly. Theme resolution
+moved to `ThemeResolution`, used by both `MainActivity` and the tests.
+
+**中文**
+
+本版**不含新功能**。修复上一轮留下的一个**空实现**，以及三处仍在回调/主线程做
+跨进程调用的路径。
+
+**代号校验现在是真的了。** 上一版加了 `refreshGeneration`、`currentRefreshGen` 和
+`isStale(gen)`，注释里声称"慢的旧查询不会覆盖新状态"。实际上
+`isStale` **从未被调用**、`currentRefreshGen` 只写不读、`applySession` 完全没校验
+—— 这个保护**根本不存在**。现在在校验真正的写回点执行：每次 `update()` 领一个代号，
+`applySession` / `applyFallback` 发现已有更新的代号就直接返回。
+规则是「**最后开始的**赢」：最后开始的查询读到的是最新的播放器状态；
+最后**完成**的可能只是它的 Binder 更慢。
+
+**合并现在是原子的。** `requestRefresh` 原来是
+`if (inFlight) { pending = true; return }` 再 `inFlight = true` ——
+读-判-写，两个线程可以同时通过，各自启动一轮。现在用原子 CAS，
+只有一个调用方拿到执行权，其余只留一个"再跑一轮"的标记。
+
+**又关掉三条主线程 Binder 路径。** 会话变更回调直接调了
+`PlaybackMonitor.update()`（该监听器在部分 ROM 上会被频繁回调），
+而 `refreshArtwork()`（由 `AlbumBackdrop` 的 `LaunchedEffect` 调用）
+在组合期**同步**调了 `update()`。两条都改走唯一的后台入口。
+`update()` 本身不再是 public，将来也无法绕开调度器。
+
+**测试质量。** 有两个测试重写了：它们断言的是生产逻辑的**副本**而不是逻辑本身，
+意味着生产坏掉它们照样通过。刷新调度器现在是一个生产类（`RefreshCoordinator`），
+`PlaybackMonitor` 真正持有它、测试直接实例化它。主题解析移到 `ThemeResolution`，
+`MainActivity` 与测试共用同一份。
+
+---
+
 ## v1.19.72 · build150
 
 ### Fixes: theme consistency, floating-window layout, playback monitoring / 主题一致性、悬浮窗布局、播放监控

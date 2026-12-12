@@ -512,7 +512,17 @@ object MediaSessionWatcher {
             }
         }
         removed.forEach { (controller, cb) -> runCatching { controller.unregisterCallback(cb) } }
-        PlaybackMonitor.update()
+        // ⭐ v1.19.73 第五轮（R5-05）：改走后台入口，不在这里同步跑 Binder。
+        //
+        // 这条路径由 `OnActiveSessionsChangedListener` 触发，
+        // 而本文件 522 行的注释自己说了："该监听器在某些 ROM 上会被频繁回调
+        //（播放器每次广播媒体通知都算一次）"。
+        //
+        // 原代码在这里直接 `PlaybackMonitor.update()` —— 而 update() 会
+        // best() → snapshots() → MediaController.metadata，是跨进程 IPC。
+        // 注释里"回调体只有 update()，做的全是 StateFlow 赋值"这个说法是**错的**：
+        // update() 内部有 Binder，不是纯赋值。
+        PlaybackMonitor.requestRefresh("sessions-changed")
     }
 
     /**
