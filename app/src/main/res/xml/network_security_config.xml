@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AutoLyrics 网络安全配置（v1.19.88 新增，P2 安全审计）
+
+  ## 为什么用 networkSecurityConfig 而不是直接
+  ## android:usesCleartextTraffic="false"
+
+  两者效果接近，但这个文件能做**按域名**的显式声明，把"我们确实只用 https"
+  这件事写在代码里，而不是靠一个全局开关加一句注释。
+
+  ## 审计依据（本轮逐个核对了全部网络端点）
+
+  源码中所有真实的 HTTP 请求 URL（`lyric/source/*.kt`、`AppVersion.kt`）：
+
+    https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp
+    https://shu6.y.qq.com/...
+    https://music.163.com/...
+    https://songsearch.kugou.com/song_search_v2
+    https://krcs.kugou.com/search
+    https://lyrics.kugou.com/download
+    https://search.kuwo.cn/r.s
+    https://m.kuwo.cn/newh5/singles/songinfoandlrc
+    https://newlyric.kuwo.cn/newlyric.lrc
+    https://lrclib.net/api/get
+    https://api.github.com/repos/dhy0302/AutoLyrics/releases/latest
+
+  以及各源自带的 `Referer` 头（也都是 https）。
+
+  **全部为 https，没有一处 http 请求。**
+
+  源码里唯一出现 `http://` 的地方是 `util/AppVersion.kt:156`：
+      .removePrefix("http://github.com/")
+  那是**字符串归一化**（清理用户粘贴的仓库地址），不发起任何请求。
+
+  ## 为什么仍然保留 cleartextTrafficPermitted="false" 是安全的
+
+  唯一无法静态排除的风险是"某个源 302 跳到 http"。评估：
+  - 这些接口都是大厂 CDN / 标准 API，没有已知的 http 回退
+  - 若真有，症状是那个源取词失败 —— 会被 `networkFailed` 捕获、
+    不写负缓存（见 `writeCache` 的网络失败分支），下次重试
+  - 相比"默许明文"，这个风险可接受且可观测
+
+  ## 若将来真的需要明文（例如某源只支持 http）
+
+  在下面加 `<domain-config cleartextTrafficPermitted="true">` 并写明原因。
+  **不要**把全局 `base-config` 改回 true。
+-->
+<network-security-config>
+
+    <!-- 默认：禁止明文，只允许系统信任的 CA -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!--
+      显式列出实际使用的域名并同样禁止明文。
+      写出来是为了让"这些是我们依赖的端点"这件事可查 ——
+      将来新增源时，这里能起到清单作用。
+    -->
+    <domain-config cleartextTrafficPermitted="false">
+        <!-- QQ 音乐 -->
+        <domain includeSubdomains="true">y.qq.com</domain>
+        <!-- 网易云音乐 -->
+        <domain includeSubdomains="true">music.163.com</domain>
+        <!-- 酷狗 -->
+        <domain includeSubdomains="true">kugou.com</domain>
+        <!-- 酷我 -->
+        <domain includeSubdomains="true">kuwo.cn</domain>
+        <!-- Lrclib -->
+        <domain includeSubdomains="true">lrclib.net</domain>
+        <!-- 版本检查 -->
+        <domain includeSubdomains="true">api.github.com</domain>
+    </domain-config>
+
+</network-security-config>

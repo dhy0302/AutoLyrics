@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ 备份/设备迁移规则（v1.19.88 新增，P2 安全审计）
+
+  ## 为什么保留 allowBackup="true"
+
+  任务书要求「不要在没有评估用户数据恢复行为的情况下直接关闭备份」。
+  评估结果：
+
+  **需要备份**（用户换机后希望自动带过去）：
+  - `shared_prefs/*.xml` —— 全部设置（46 个字段：字号、主题、缓存有效期、
+    锁定来源、桌面歌词位置……）。丢失它意味着用户要重新配置一遍。
+  - `files/fonts/` —— 用户导入的自定义字体（**用户自己准备的文件**，
+    丢了要重新导入）。
+
+  **不应备份**：
+  - `cache/` —— 歌词与封面缓存。它不是用户数据，是网络结果的副本；
+    备份它只会让换机时多传几百 MB 无意义内容，恢复后还会立刻被 TTL 判过期。
+  - `files/` 下除 fonts 之外的临时产物。
+
+  ⇒ 结论：**保留备份，但精确排除缓存**。这既符合"数据可恢复"的用户预期，
+    又不把缓存当资产。
+
+  ## 注意：这不是完整的备份清单
+
+  `allowBackup` 只影响 Google 云备份与设备间迁移。用户手动导出的设置
+  （若有）走的是另一条路径，不受此文件管。
+-->
+<data-extraction-rules>
+
+    <!-- 云备份（Google Drive） -->
+    <cloud-backup>
+        <!-- 包含：设置与自定义字体 -->
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="fonts/" />
+
+        <!-- 明确排除：缓存（歌词 + 封面），以及 Coil 的中间产物 -->
+        <exclude domain="cache" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+
+    <!--
+      设备到设备迁移（Android 12+ 的 D2D）。
+      同云备份策略：带走设置与字体，不带缓存。
+    -->
+    <device-transfer>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="fonts/" />
+
+        <exclude domain="cache" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+
+</data-extraction-rules>

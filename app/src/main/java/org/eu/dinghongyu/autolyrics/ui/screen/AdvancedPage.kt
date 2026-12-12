@@ -143,8 +143,14 @@ fun AdvancedPage() {
             .collect { (files, megabytes) ->
                 // 首发射 / 未变化 → 不清理（原 drop(1) 的语义，但不再丢事件）
                 if (!tracker.onObserved(files, megabytes)) return@collect
+                // ⭐ v1.19.88（P1）：**这个顺序是有意的，不是随便写的**。
+                //
+                // `requestDiskPrune()` 现在是 suspend 的：它返回时清理**确实已完成**
+                //（修复前它只是 launch 一个任务就返回，紧接着读统计拿到的是清理前的值）。
+                //
+                // 所以下一行 `statsVersion++` 触发的重读，拿到的是清理后的真实磁盘状态。
+                // 两行顺序不能调换 —— 调换就是原来那个 bug。
                 withContext(Dispatchers.IO) { LyricRepository.requestDiskPrune() }
-                // 清理完再取一次统计，让界面立刻反映新占用
                 statsVersion++
             }
     }

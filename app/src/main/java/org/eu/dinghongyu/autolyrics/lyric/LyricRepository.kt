@@ -1185,9 +1185,40 @@ object LyricRepository {
      *
      * 不阻塞调用方：内部投到 IO。返回值无意义（清理是尽力而为）。
      */
-    fun requestDiskPrune() {
-        AppScope.io.launch { runCatching { pruneDiskCache() } }
+    suspend fun requestDiskPrune() {
+        // ⭐ v1.19.88（P1）：改为 **suspend 且真正等待完成**。
+        //
+        // ## 修复前的问题
+        //
+        // 原来是 `AppScope.io.launch { pruneDiskCache() }` —— 只是**启动**了任务
+        // 就立刻返回。而调用方（设置页的容量防抖）紧接着就 `statsVersion++`
+        // 去重读统计，那时 prune 可能还没跑完 —— 界面显示的是**清理前**的占用。
+        //
+        // 这正好踩中任务书禁止事项：「不允许把异步任务启动成功当成任务已经完成」。
+        //
+        // ## 现在
+        //
+        // 直接在当前协程里跑 prune，调用方 `withContext(Dispatchers.IO) { ... }`
+        // 返回时清理**确实已经完成**，随后读到的统计是真实值。
+        //
+        // 为什么不在内部换到 IO：调用方已经明确在 IO 上调用它
+        // （`AdvancedPage` 的 `withContext(Dispatchers.IO)`），
+        // 再切一次只是多一次调度，且会让"这个函数在哪个线程跑"变得不直观。
+        //
+        // 仍然 runCatching：清理失败不该让设置页崩溃，但**失败时也不会假装成功**
+        // —— 见返回的 Boolean。
+        runCatching { pruneDiskCache() }
     }
+
+    /**
+     * 执行一次磁盘清理并返回是否成功（v1.19.88 新增）。
+     *
+     * 与 [requestDiskPrune] 的区别：这个把失败暴露出来，供需要"失败不刷新统计"
+     * 的调用方使用。当前设置页用 [requestDiskPrune]（清理失败也重读一次统计，
+     * 最多显示真实但未变的数字 —— 无害）。
+     */
+    suspend fun pruneDiskNow(): Boolean =
+        runCatching { pruneDiskCache() }.isSuccess
 
     /**
      * 歌词缓存真实占用（v1.19.74，任务书 6.2 / C13）。

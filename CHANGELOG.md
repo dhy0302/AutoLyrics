@@ -29,6 +29,57 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.88 · build166
+
+### Fixes: cache statistics read before eviction finished, plus network and backup policy / 统计在淘汰完成前就被读取，以及网络与备份策略
+
+**English**
+
+No new features.
+
+**The statistics could be read before eviction had run.** `requestDiskPrune()` started a
+coroutine and returned immediately, so the caller's next line (re-reading the usage
+figures) ran against the pre-eviction state — changing a capacity limit showed the old
+numbers. It is now a `suspend` function that completes the eviction before returning, and
+the caller's ordering (prune, then refresh) is what makes the displayed figure correct.
+Starting an async task is not the same as having finished it.
+
+**Cleartext HTTP is now off.** Every network endpoint the app actually calls was checked:
+QQ Music, NetEase, Kugou, Kuwo, Lrclib and the GitHub release check — all HTTPS, including
+the `Referer` headers. The only `http://` string in the source is in `AppVersion.kt`, where
+it normalises a user-pasted repository URL and issues no request. A
+`networkSecurityConfig` now states this explicitly per domain instead of relying on a
+global flag.
+
+**Backup keeps user data and drops cache.** `allowBackup` stays on — settings (all 46
+fields) and imported custom fonts should survive a device change. The rules now exclude
+`cache/`, which is a copy of network results rather than user data, and would otherwise add
+hundreds of megabytes to a transfer only to be judged expired on arrival. Both the Android
+12+ rules and the legacy `fullBackupContent` are provided so behaviour does not change
+across a system upgrade.
+
+**中文**
+
+本版**不含新功能**。
+
+**统计可能在淘汰跑完之前就被读取。** `requestDiskPrune()` 启动一个协程后立刻返回，
+于是调用方的下一行（重读占用）读到的是淘汰**之前**的状态 —— 改容量上限后
+界面显示的还是旧数字。现在它是 `suspend` 函数，返回时淘汰确实已完成；
+调用方"先清理、再刷新"的顺序才让显示的数字正确。**启动异步任务不等于它已经完成。**
+
+**明文 HTTP 已关闭。** 逐个核对了应用真正发起的全部网络端点：
+QQ 音乐、网易云、酷狗、酷我、Lrclib 与 GitHub 版本检查 —— 全部 HTTPS，
+连 `Referer` 头也是。源码里唯一的 `http://` 字符串在 `AppVersion.kt`，
+那是归一化用户粘贴的仓库地址、不发起任何请求。现在用 `networkSecurityConfig`
+按域名显式声明，而不是依赖一个全局开关。
+
+**备份保留用户数据、丢弃缓存。** `allowBackup` 保持开启 —— 设置（46 个字段）
+与用户导入的自定义字体应当跟随换机。规则现在排除 `cache/`：它是网络结果的副本
+而不是用户数据，留着只会让传输多出几百 MB，而且到达时就已经被 TTL 判过期。
+Android 12+ 规则与旧版 `fullBackupContent` 都提供了，避免系统升级前后行为变化。
+
+---
+
 ## v1.19.87 · build165
 
 ### Fixes: the interaction lock never actually rendered / 交互锁其实从未渲染
