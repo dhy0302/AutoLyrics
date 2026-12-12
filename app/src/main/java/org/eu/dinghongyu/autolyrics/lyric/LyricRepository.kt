@@ -1139,7 +1139,7 @@ object LyricRepository {
         // 用 guard 的 writeIfCurrent：校验与写入在同一临界区，
         // 不再有"检查通过 → 清理发生 → 写入落地"的窗口。
         cacheEpoch.writeIfCurrent(epochAtStart) {
-            writeCacheLocked(key, result, epochAtStart)
+            writeCacheLocked(key, result)
         }
     }
 
@@ -1152,7 +1152,6 @@ object LyricRepository {
     private fun writeCacheLocked(
         key: String,
         result: LyricResult,
-        epochAtStart: Int,
     ) {
         // ⭐ v1.19.74（任务书 7.3）：清理期间发起的请求不写盘。
         //
@@ -1286,14 +1285,12 @@ object LyricRepository {
         runCatching { pruneDiskCache() }
     }
 
-    /**
-     * 执行一次磁盘清理并返回是否成功（v1.19.88 新增）。
-     *
-     * 与 [requestDiskPrune] 的区别：这个把失败暴露出来，供需要"失败不刷新统计"
-     * 的调用方使用。当前设置页用 [requestDiskPrune]（清理失败也重读一次统计，
-     * 最多显示真实但未变的数字 —— 无害）。
-     */
-    suspend fun pruneDiskNow(): Boolean =
+    // v1.19.98（第七轮 12.3）：**删除 `pruneDiskNow()`**。
+    //
+    // 它在 v1.19.88 加进来后**从未被任何代码调用**（全库只有定义本身）。
+    // 留着只会诱导后来者以为"有第二个清理入口"，多一条需要维护的路径。
+    // 需要清理请用 `requestDiskPrune()`（suspend，返回时已完成）。
+
         runCatching { pruneDiskCache() }.isSuccess
 
     /**

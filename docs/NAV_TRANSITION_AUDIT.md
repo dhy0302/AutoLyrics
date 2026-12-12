@@ -180,3 +180,76 @@ ShellTarget.None -> Box(Modifier.fillMaxSize())
 **本机限制**：无 JDK / 无 Android SDK / 无模拟器 →
 instrumented 测试**只能在 CI 上执行**。若 CI 的 emulator 环境不足，
 会在报告里明确标 ⛔，不写"通过"。
+---
+
+# 附：最终实现与原计划的差异（v1.19.98 补记）
+
+> 本文件前面写的是**修复前的审计与计划**。实际实现过程中有几处偏离，
+> 记在这里，避免后来者按"计划"去理解"代码"。
+
+## 1. 交互锁的判据：计划 vs 实现
+
+| | |
+| --- | --- |
+| **原计划（本文档前面）** | 用 `AnimatedContent` 内部 transition 的 `isRunning` |
+| **v1.19.84 实际做法** | 拿不到内部 transition，改用 `LaunchedEffect(target)` + `withFrameNanos` 累计 **500ms** |
+| **v1.19.87 实际做法** | 同上（只修了"取值函数对所有 target 返回同一个值"那个 bug） |
+| **v1.19.90 实际做法** | ✅ 改用 `Transition<T>.AnimatedContent(...)` 扩展重载 —— **自己持有 transition**，内容动画与屏蔽判据共享同一条 |
+
+**为什么最终能做到原计划**：`AnimatedContent` 有一个
+`Transition<T>.AnimatedContent(...)` 的**扩展函数重载**（官方文档确认，
+API 1.5.0 起），接受调用方提供的 Transition，并把内部 enter/exit/size
+动画注册到它上面。于是 `transition.isRunning` 就是动画系统的事实状态，
+不再需要猜时长。
+
+**当前限制**：仍保留一条 `animateFloat` 兜底子动画（用同一套 spring 规格）。
+原因见 `ShellTransitionHost` 的 KDoc —— 文档说 enter/exit 会上报，
+但 `isRunning` 是**唯一**的屏蔽判据，一旦失效串页立刻回来
+（v1.19.84 就发生过），所以留一条自己完全掌控的子动画，代价几乎为零。
+
+## 2. `ShellTarget.None` 的背景色：计划 vs 实现
+
+| | |
+| --- | --- |
+| **原计划** | 给 `None` 分支的 Box 加背景色，让转场期间不"透出空洞感" |
+| **最终实现** | **刻意不加背景色** |
+
+**为什么改**：`HomeScreen` 是**常驻底板**（`MainActivity` 里它一直在组合树中，
+只是被覆盖层挡住）。给 `None` 分支上底色会**直接盖住歌词页** ——
+那是引入一个新 bug，不是"补上空洞感"。这个分支的职责只有
+"占位让 AnimatedContent 有 target"。
+
+## 3. 退出动画：`it / 3` → `it`
+
+计划里只提到"可以评估改成 `it`，但那不是修复本身"。实际**改成了 `it`**（全宽滑出），
+理由是它让"屏蔽层撤销那一帧"的旧页已不在可视区。但这**仍是视觉配合**，
+真正的修复是屏蔽层（现在跟随 `isRunning`）。
+
+## 4. 无障碍语义隔离：计划里没有，后来补的（v1.19.90）
+
+原审计只考虑了指针事件。第七轮任务书指出：`performClick()` 走
+`SemanticsActions.OnClick`，**不经过指针命中测试**，所以只有 `pointerInput`
+的屏蔽层拦不住 TalkBack。
+
+现在屏蔽层带 `clearAndSetSemantics {}`。详见 `ShellTransitionHost` 的 KDoc。
+
+## 5. 已经通过测试验证的部分
+
+以下都有对应的 instrumented 测试（`ShellTransitionHostTest`，11 项）：
+
+- 转场期间指针点击被拦
+- 转场期间**语义点击**被拦
+- 转场结束后指针/语义点击都正常
+- 首次组合不出现屏蔽层
+- 快速切换 20 轮不点错
+- 转场中断后仍稳定
+- 点击不回放
+- 反向转场
+- **MIUIX 风格**下同样拦截、结束后同样放开
+
+## 6. 仍未验证的部分（真机）
+
+- 真机 ROM 上的实际动画时长与观感
+- TalkBack 实操（测试用的是 `performClick` 模拟语义动作）
+- 悬浮窗（独立 Window）在转场期间的行为 —— 设计上不受屏蔽层影响，
+  但这只是代码推理，没有设备验证

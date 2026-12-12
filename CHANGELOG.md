@@ -29,6 +29,52 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.98 · build176
+
+### Cleanup: dead code, an unused parameter, and documentation that no longer matched / 死代码、无用参数、与实现脱节的文档
+
+**English**
+
+No behaviour changes.
+
+`pruneDiskNow()` was added in v1.19.88 and never called by anything — it is removed rather
+than left as a second eviction entry point that does not do anything a caller would expect.
+`writeCacheLocked` no longer takes the epoch: the check lives in the caller
+(`CacheEpochGuard.writeIfCurrent`), and passing it down only made the function look as though
+it validated something it did not.
+
+`docs/NAV_TRANSITION_AUDIT.md` described the *plan* — reading `isRunning` off
+`AnimatedContent`'s internal transition — while the shipped code counted frames for several
+releases. A closing section now records where the implementation diverged and why, including
+the `ShellTarget.None` background that was planned but deliberately not applied (it would have
+covered the lyrics page, which is a permanent base layer underneath the overlays), and the
+accessibility gap that the original audit did not consider.
+
+The manifest keeps both `networkSecurityConfig` and `usesCleartextTraffic="false"`, with a
+comment explaining why: the config takes precedence when present, but the flag remains the
+platform-level default and is a second barrier rather than a leftover. Nothing is loosened.
+
+**中文**
+
+无行为变更。
+
+`pruneDiskNow()` 在 v1.19.88 加入，从未被任何代码调用 —— 直接删除，而不是留作"第二个
+淘汰入口"却做不到调用方期待的事。`writeCacheLocked` 不再接收 epoch：
+校验在调用方（`CacheEpochGuard.writeIfCurrent`）已完成，往下传只会让这个函数
+看起来在校验什么、其实没有。
+
+`docs/NAV_TRANSITION_AUDIT.md` 描述的是**计划**（从 `AnimatedContent` 内部
+transition 读 `isRunning`），而实际发布的代码连续几个版本都在数帧。文末新增一节，
+记录实现偏离计划的地方与原因 —— 包括计划过但**刻意未做**的 `ShellTarget.None`
+背景色（它会把歌词页盖住，而歌词页是所有覆盖层下面的常驻底板），
+以及原审计完全没考虑的无障碍缺口。
+
+Manifest 保留 `networkSecurityConfig` 与 `usesCleartextTraffic="false"` 两者，
+并写明理由：配置存在时优先生效，但这个标志仍是平台层默认值，是第二道屏障而非遗留。
+没有放宽任何东西。
+
+---
+
 ## v1.19.97 · build175
 
 ### Fixes: missing TrackInfo import / 缺 TrackInfo import

@@ -28,6 +28,20 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
+    <!--
+      v1.19.98（第七轮 12.4）：`networkSecurityConfig` 与 `usesCleartextTraffic`
+      同时存在，**这是有意的，不是冗余遗留**。
+
+      两者的关系（Android 官方文档）：
+      · 一旦声明了 `networkSecurityConfig` 且其中有 `base-config`，
+        该配置**优先于** `usesCleartextTraffic`；
+      · 但 `usesCleartextTraffic` 仍是 platform 层的默认值 ——
+        若 config 解析失败、或将来有人加了一条允许明文的 domain-config，
+        这个 `false` 是第二道兜底。
+
+      ⇒ 保留两者，两道都是"禁止"，不存在放宽。删任何一个都不会更安全，
+         只会少一层保险。
+    -->
     <application
         android:name=".App"
         android:allowBackup="true"
