@@ -109,13 +109,27 @@ jobs:
       # - **手动/草稿构建**（workflow_dispatch 且未要求发布）：降级为 warning，
       #   并在 job summary 里明确写"本次未校验证书指纹"
       EXPECTED_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
-      # 本次是否属于「正式发布」。
+      # ⭐ v1.19.71（第三阶段 P0-1）：本次产物**是否要进入 GitHub Release**。
       #
-      # 判定：push 到 master 触发（非手动），且手动触发时没有另指定 release_tag。
-      # 正式发布时，签名/证书校验一律不可降级；只有手动草稿构建允许 warning。
+      # ## 为什么换掉原来的 IS_RELEASE_BUILD
       #
-      # 注意 secrets/github.event 不能在 `if:` 里直接用，但可以在 env 里做表达式求值。
-      IS_RELEASE_BUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '1' || '0' }}
+      # 原变量叫「是否正式发布」，但它实际算的是「是不是 push 触发的」，
+      # 然后被用在两个地方，导致语义分裂：
+      #   · 证书指纹校验：非 push → 降级为 warning
+      #   · GitHub Release 步骤：**无条件执行**（根本不看这个变量）
+      # 两者组合的结果是：**手动触发 → 不校验证书 → 照样发布**。
+      # 这正是「仅凭触发事件判断产物能否发布」的错误。
+      #
+      # ## 新语义：是否需要发布，决定校验必须多严
+      #
+      # SHOULD_RELEASE=1 的两种情形：
+      #   · push 到 master        —— 正常发版
+      #   · 手动触发且指定了 release_tag —— 手动发版（也要走完整校验）
+      # 其余情形（手动触发但没要发布）→ 0，此时**不发布**，校验可降级。
+      #
+      # 关键：Release 步骤会加 `if: env.SHOULD_RELEASE == '1'`，
+      # 让「校验强度」与「是否发布」用**同一个变量**驱动，不可能再分裂。
+      SHOULD_RELEASE: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event.inputs.release_tag != '') && '1' || '0' }}
 
     steps:
       - name: 检出代码
@@ -641,10 +655,10 @@ jobs:
 
                   if [ -z "$EXPECTED_CERT_SHA256" ]; then
                     # 缺失时的分档处理。判定依据：
-                    #   IS_RELEASE_BUILD=1  → 本次是正式发布，必须验 → 失败
-                    #   否则                → 降级为 warning + summary 声明
-                    if [ "$IS_RELEASE_BUILD" = "1" ]; then
-                      echo "::error::正式发布缺少 RELEASE_CERT_SHA256 secret，无法校验签名证书。"
+                    #   SHOULD_RELEASE=1 → 要发布，必须验 → 失败
+                    #   否则             → 不发布，降级为 warning + summary 声明
+                    if [ "$SHOULD_RELEASE" = "1" ]; then
+                      echo "::error::本次要发布，但缺少 RELEASE_CERT_SHA256 secret，无法校验签名证书。"
                       echo "::error::修复：仓库 Settings → Secrets and variables → Actions →"
                       echo "::error::新建 RELEASE_CERT_SHA256，值为 apksigner 输出的 SHA-256 指纹"
                       echo "::error::（去掉冒号亦可，本流程会归一化）。"
@@ -795,7 +809,59 @@ jobs:
       # prerelease 设为 false：这些是正式发布的构建。
       # 每次 versionCode 递增都会产生全新 tag，因此不需要靠 pre-release
       # 来区分新旧——历史版本各自独立，Latest 天然落在最新的那个上。
+      # ⭐ v1.19.71（P0-1）：**不发布就不进 Release**。
+      #
+      # 此前这一步没有 if，导致手动 workflow_dispatch 触发的调试构建
+      # 也会创建/更新正式 Release。配合「非 push 时证书校验降级为 warning」，
+      # 形成「不校验却照发」的组合。
+      # 现在发布与否由 SHOULD_RELEASE 唯一决定，与校验强度同源。
+      # v1.19.71（P0-1 配套）：**发布前复核产物清单**。
+      #
+      # 任务书要求「确保最终进入 GitHub Release 的产物经过完整的正式发布校验」。
+      # 上一步（核验 APK）已经逐包检查了包名/版本/签名/指纹，但那是
+      # **对 dist/ 目录做遍历**；这一步反过来核对：
+      #   · 即将上传的文件列表（steps.artifact.outputs.apks）是否非空
+      #   · 每个文件是否存在于 dist/ 且通过过核验（这里用「上一一步成功」间接保证）
+      #   · 文件数量与预期一致（signed=1 时应有 release+debug 两个）
+      #
+      # 这不是重复校验，而是确保**校验对象**与**发布对象**是同一批文件。
+      - name: 复核发布产物清单
+        if: env.SHOULD_RELEASE == '1'
+        run: |
+          set -e
+          FILES="${{ steps.artifact.outputs.apks }}"
+          if [ -z "$FILES" ]; then
+            echo "::error::产物清单为空，拒绝发布"
+            exit 1
+          fi
+
+          COUNT=0
+          MISSING=0
+          for f in $FILES; do
+            COUNT=$((COUNT + 1))
+            if [ ! -f "$f" ]; then
+              echo "::error::清单里的文件不存在：$f"
+              MISSING=1
+            else
+              echo "  待发布：$(basename "$f")  $(stat -c%s "$f") bytes"
+            fi
+          done
+
+          if [ "$MISSING" -ne 0 ]; then
+            echo "::error::产物清单与实际文件不一致，拒绝发布"
+            exit 1
+          fi
+
+          # 数量核对：有签名密钥时应为 release + debug 两个
+          SIGNED="${{ steps.artifact.outputs.signed }}"
+          if [ "$SIGNED" = "1" ] && [ "$COUNT" -lt 2 ]; then
+            echo "::error::已签名构建应产出 2 个 APK（release+debug），实际 $COUNT 个"
+            exit 1
+          fi
+          echo "::notice::产物清单复核通过：$COUNT 个文件"
+
       - name: 创建或更新 GitHub Release
+        if: env.SHOULD_RELEASE == '1'
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -858,6 +924,7 @@ jobs:
       # softprops 在 assets 上传失败时可能只打 warning 而不 fail，
       # 导致 job 显示 success 但 Release 页面空无一物。
       - name: 验证 Release 资产已就位
+        if: env.SHOULD_RELEASE == '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
