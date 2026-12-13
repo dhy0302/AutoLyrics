@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.117 · build195
+
+### 🛠 The test report said "passed" without saying how many ran / 测试报告说「通过」，却没说自己跑了几条
+
+**English**
+
+CI reporting only. No app or build-chain change.
+
+A green instrumentation job counted as proof the platform tests passed. But skipping is not failing:
+if every case is filtered out, or guarded by an assumption, the job still succeeds — and
+"passed" then means "zero cases executed". That is the exact reporting the review forbade.
+
+Both test stages now read their XML results and publish the real counts — total, executed,
+passed, failed, errors, skipped. Instrumentation additionally **fails the build when the executed
+count is zero**, because a report of nothing proves nothing. Unit-test counts never appeared at all
+before: Gradle prints one line naming the task and nothing else, and `BUILD SUCCESSFUL` says nothing
+about how many cases ran.
+
+**中文**
+
+只改 CI 报告。应用与构建链均未改动。
+
+instrumentation 任务变绿，此前就被当成"平台测试通过"的证明。但**跳过不等于失败**：
+如果所有用例都被过滤掉、或被 assumption 挡掉，任务照样成功 ——
+于是"通过"可能意味着"零条被执行"。这正是复审明令禁止的报告方式。
+
+两个测试阶段现在都读自己的 XML 结果，输出真实数字：总计、实际执行、通过、失败、错误、跳过。
+instrumentation 另外在**实际执行数为 0 时直接让构建失败** —— 一份什么都没跑的报告证明不了任何事。
+单元测试的条数此前根本不存在：Gradle 只打印一行任务名，
+而 `BUILD SUCCESSFUL` 对"跑了几条"只字未提。
+
+---
+
 ## v1.19.116 · build194
 
 ### 📋 Two plans, no code / 两份方案，没有代码

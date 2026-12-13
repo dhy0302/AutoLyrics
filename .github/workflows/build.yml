@@ -281,6 +281,49 @@ jobs:
       - name: 运行单元测试（纯逻辑，无网络无设备）
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
+      # v1.20.8（第十轮任务五）：单元测试结果的**真实数字**。
+      #
+      # 任务书 8.1 要求记录"实际执行的测试数量 / 成功 / 失败 / 跳过"。
+      # 而 Gradle 默认只打印 `> Task :app:testDebugUnitTest` ——
+      # 看不到任何数字，"BUILD SUCCESSFUL" 不等于"跑了 N 个测试"。
+      #
+      # 从 test-results XML 汇总（每个类一个文件，属性里有 counts）。
+      - name: 汇总单元测试结果
+        if: always()
+        run: |
+          DIR=app/build/test-results/testDebugUnitTest
+          if [ ! -d "$DIR" ]; then
+            echo "::warning::没有 test-results 目录，单元测试可能未执行"
+            exit 0
+          fi
+          # 用 grep/sed 累加，避免 python 多行破坏 YAML 块
+          T=0; F=0; E=0; S=0
+          for f in "$DIR"/*.xml; do
+            [ -e "$f" ] || continue
+            t=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            fa=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            er=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            sk=$(grep -o 'skipped="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            T=$((T + ${t:-0})); F=$((F + ${fa:-0}))
+            E=$((E + ${er:-0})); S=$((S + ${sk:-0}))
+          done
+          echo "=== 单元测试结果 ==="
+          echo "总计=$T  失败=$F  错误=$E  跳过=$S  通过=$((T - F - E - S))"
+          # 条件跳过的具体用例（Assume.assumeTrue 会让 skipped 增加）
+          if [ "$S" -gt 0 ]; then
+            echo "--- 跳过的用例 ---"
+            grep -l 'skipped' "$DIR"/*.xml 2>/dev/null | while read -r f; do
+              grep -o 'testcase name="[^"]*"[^/]*>[[:space:]]*<skipped' "$f" 2>/dev/null | head -20
+            done
+          fi
+          {
+            echo "### 单元测试"
+            echo ""
+            echo "| 总计 | 通过 | 失败 | 错误 | 跳过 |"
+            echo "| --- | --- | --- | --- | --- |"
+            echo "| $T | $((T - F - E - S)) | $F | $E | $S |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # v1.20.6（第十轮任务一）：候选匹配审计报表。
       #
       # 审计测试把报表写到 build/audit-reports/，因为它们主要是给人看的，
@@ -420,6 +463,26 @@ jobs:
         if: always()
         run: |
           STATUS="${{ steps.androidtest.conclusion }}"
+
+          # v1.20.8（第十轮任务五 8.2）：必须记录**实际执行了多少条**。
+          #
+          # 原来只写"通过 / 失败"。问题在于：若所有用例都被跳过
+          #（Assume / @Ignore / 过滤器），job 依然是 success ——
+          # 于是"通过"可能意味着"零条被执行"。任务书明确禁止这种报告方式。
+          DIR=app/build/outputs/androidTest-results/connected
+          T=0; F=0; E=0; S=0
+          if [ -d "$DIR" ]; then
+            for f in $(find "$DIR" -name "TEST-*.xml" 2>/dev/null); do
+              t=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+              fa=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+              er=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+              sk=$(grep -o 'skipped="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+              T=$((T + ${t:-0})); F=$((F + ${fa:-0}))
+              E=$((E + ${er:-0})); S=$((S + ${sk:-0}))
+            done
+          fi
+          EXEC=$((T - S))
+
           echo "## Instrumentation 测试（Android 模拟器 API 30）" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           if [ "$STATUS" = "success" ]; then
@@ -428,6 +491,21 @@ jobs:
             echo "结果：**失败** —— 平台测试未通过，需查明是产品缺陷还是模拟器环境问题。" >> $GITHUB_STEP_SUMMARY
           else
             echo "结果：**$STATUS**（未正常执行）" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| 总计 | 实际执行 | 通过 | 失败 | 错误 | 跳过 |" >> $GITHUB_STEP_SUMMARY
+          echo "| --- | --- | --- | --- | --- | --- |" >> $GITHUB_STEP_SUMMARY
+          echo "| $T | $EXEC | $((EXEC - F - E)) | $F | $E | $S |" >> $GITHUB_STEP_SUMMARY
+
+          echo "总计=$T 实际执行=$EXEC 通过=$((EXEC - F - E)) 失败=$F 错误=$E 跳过=$S"
+
+          # ⭐ 零执行 = 假绿，必须显式失败。
+          #
+          # 这不是"报告问题"，而是"验证未发生"：一份 0 条的测试报告
+          # 证明不了任何事，把它当通过就是任务书禁止的"把未执行报告为通过"。
+          if [ "$EXEC" -eq 0 ]; then
+            echo "::error::Instrumentation 测试实际执行 0 条 —— 未验证任何行为，不能报告为通过"
+            exit 1
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "注意：模拟器通过 **不等于** 真机通过。MediaProjection 真实授权、" >> $GITHUB_STEP_SUMMARY
