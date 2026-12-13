@@ -114,9 +114,27 @@ class CoverFingerprintTest {
      */
     @Test
     fun differentImagesGiveDifferentFingerprints() {
-        val a = CoverFingerprint.compute(320, 320) { x, y -> if ((x + y) % 2 == 0) 0xFFFFFFFF.toInt() else 0 }
-        val b = CoverFingerprint.compute(320, 320) { x, y -> if ((x / 8 + y / 8) % 2 == 0) 0xFFFFFFFF.toInt() else 0 }
-        assertNotEquals("两种不同图案不应撞指纹", a, b)
+        // ⚠️ 图案必须选得**在采样点上真正不同**。
+        //
+        // 第一版用 (x+y)%2 与 (x/8+y/8)%2 做对比，结果撞了 ——
+        // 不是哈希有问题，而是这两个图案在 36 个采样点上**取值完全一样**
+        // （采样点固定为 45,91,137,182,228,274，两种周期性恰好同奇偶）。
+        // 那次失败是测试设计错误，不是实现缺陷。
+
+        // 左半黑 / 右半白 —— 采样点横跨中线，必然前几列与后几列不同
+        val a = CoverFingerprint.compute(320, 320) { x, _ -> if (x < 160) 0 else 0xFFFFFFFF.toInt() }
+        // 上半黑 / 下半白
+        val b = CoverFingerprint.compute(320, 320) { _, y -> if (y < 160) 0 else 0xFFFFFFFF.toInt() }
+
+        assertNotEquals("左右分界与上下分界不应撞指纹", a, b)
+    }
+
+    /** 同一张图但**整体反色**，也必须区分（这是真实场景：不同专辑的不同封面）。 */
+    @Test
+    fun invertedImageGivesDifferentFingerprint() {
+        val a = CoverFingerprint.compute(320, 320) { x, y -> (x * 3 + y * 5) and 0xFF }
+        val b = CoverFingerprint.compute(320, 320) { x, y -> ((x * 3 + y * 5) and 0xFF) xor 0xFF }
+        assertNotEquals("整体反色必须改变指纹", a, b)
     }
 
     /**

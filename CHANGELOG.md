@@ -29,6 +29,36 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.142 · build220
+
+### Fixes: the test picked two patterns that were identical at the sample points / 测试挑的两个图案在采样点上其实一模一样
+
+**English**
+
+Test fix, no product change.
+
+The "different images produce different fingerprints" case compared a checkerboard against a
+coarser checkerboard. Both turned out to have identical values at all 36 sample points — the sample
+positions are fixed at 45, 91, 137, 182, 228, 274, and those two periodic patterns happen to agree
+at exactly those coordinates. So the assertion failed with the implementation being entirely correct.
+
+The pair is now a left/right split against a top/bottom split, whose values at the sample points do
+differ, plus a separate case for an inverted image. That is a case worth having: two covers from the
+same album often differ only slightly.
+
+**中文**
+
+测试修复，产品行为不变。
+
+"不同图应算出不同指纹"那条拿棋盘格和更粗的棋盘格对比。两者在全部 36 个采样点上取值竟然完全相同
+—— 采样位置固定在 45、91、137、182、228、274，而这两个周期图案恰好在这些坐标上一致。
+于是断言失败，而实现其实完全正确。
+
+现在换成一个左右分界图案对一个上下分界图案（它们在采样点上确实不同），另外单列一条"整体反色"的用例。
+后者值得有：同一张专辑的两首曲子，封面常常只差一点。
+
+---
+
 ## v1.19.141 · build219
 
 ### 🧱 Cover fingerprint and transport bits, now testable / 封面指纹与传输能力位，现在能测了
