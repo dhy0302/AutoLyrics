@@ -29,6 +29,35 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.123 · build201
+
+### Fixes: a gap between lines was reported as zero / 行间停顿被报成了零
+
+**English**
+
+Diagnostics only. The last-word gap now reports three states instead of collapsing two of them.
+
+`last word end − next line start` is positive when the last syllable will be cut off, and negative
+when the line finishes before the next one begins — the size of the pause in between. The first
+version treated both non-positive cases as "no problem, zero", which discards the useful half: a
+one-second pause and a perfect join looked identical in the readout.
+
+Now the number is signed and the panel says which of the three it is — will be cut, exact, or a gap
+of that many milliseconds. Only the positive case is highlighted, since only that one is a defect.
+
+**中文**
+
+仅诊断。末字与下一行的差值现在报三态，而不是把其中两态并成一态。
+
+`末字结束 − 下一行起始` 为正是末字会被截断，为负则是这一行在下一行开始之前就唱完了
+—— 负值的绝对值就是中间那段停顿。第一版把所有非正的情况都当成"没问题，零"，
+丢掉的恰好是有用的那一半：停顿一秒与完美衔接在读数上看起来一模一样。
+
+现在这个数带符号，面板说明它属于三种情况中的哪一种 —— 会被截断、恰好衔接、
+或者停顿了多少毫秒。只有"会被截断"那种标红，因为只有它才是缺陷。
+
+---
+
 ## v1.19.122 · build200
 
 ### Fixes: diagnostic text leaked Chinese into English builds / 诊断文本在英文模式下漏出中文

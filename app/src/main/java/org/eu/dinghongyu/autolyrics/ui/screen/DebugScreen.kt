@@ -574,10 +574,13 @@ private fun KaraokeTimelineDiagnosticsCard() {
         DiagRow(
             label = tr("末字结束 − 下一行起", "last word end − next line", "末字結束 − 下一行起"),
             value = if (s.nextLineTimeMs < 0) "—" else "${s.lastWordOverrunMs}ms",
-            note = if (s.nextLineTimeMs < 0) {
-                tr("无下一行", "no next line", "無下一行")
-            } else {
-                tr("正值 = 会被截断", "positive = will be cut", "正值 = 會被截斷")
+            // 三态说明：诊断里最怕"看到一个数字却不知道方向"，
+            // 负值（行间停顿）与正值（会被截断）是完全不同的结论。
+            note = when {
+                s.nextLineTimeMs < 0 -> tr("无下一行", "no next line", "無下一行")
+                s.lastWordOverrunMs > 0 -> tr("正值 = 会被截断", "positive = will be cut", "正值 = 會被截斷")
+                s.lastWordOverrunMs == 0L -> tr("恰好衔接", "exact", "恰好銜接")
+                else -> tr("负值 = 行间停顿", "negative = gap before next line", "負值 = 行間停頓")
             },
             warn = s.lastWordOverrunMs > 0,
         )

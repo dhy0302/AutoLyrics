@@ -111,10 +111,27 @@ class KaraokeDiagnosticsTest {
         )
     }
 
+    /**
+     * 末字在下一行**之前**结束 → 返回**负值**（不是 0）。
+     *
+     * 负值 = 行间停顿的毫秒数，本身有诊断价值。
+     * 一律压成 0 会让"刚好衔接"与"停顿 1.3 秒"看起来一样。
+     */
     @Test
-    fun lastWordOverrunZeroWhenFits() {
+    fun lastWordOverrunIsNegativeWhenItFits() {
         val s = snap(lastWordEnd = 11_200, nextLine = 12_500)
-        assertEquals("末字在下一行之前结束 → 0", 0L, s.lastWordOverrunMs)
+        assertEquals(
+            "末字比下一行早 1300ms → -1300（负值 = 行间停顿）",
+            -1_300L,
+            s.lastWordOverrunMs,
+        )
+    }
+
+    /** 恰好衔接 → 0。 */
+    @Test
+    fun lastWordOverrunIsZeroWhenExact() {
+        val s = snap(lastWordEnd = 11_300, nextLine = 11_300)
+        assertEquals("恰好衔接 → 0", 0L, s.lastWordOverrunMs)
     }
 
     /** 没有下一行时不报"截断"（末行本来就该一直显示）。 */
