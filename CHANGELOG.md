@@ -29,6 +29,37 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.119 · build197
+
+### 📋 Acceptance report for the first four tasks / 前四项的验收报告
+
+**English**
+
+Documentation only. No code, no build chain.
+
+The report records what was actually executed rather than that CI was green: 350 unit cases with
+346 passing and 4 skipped, and 49 instrumented cases all executed. The four skips are network
+tests guarded by an assumption — correct for CI, but it means those four have never run there, and
+that gap is written down rather than glossed over.
+
+It also notes where the numbers and the claims disagree. The README promises every historical
+build is preserved; there are 138 tags and 100 releases, so 38 older versions have no release page.
+That is recorded for a later decision — backfill or reword — rather than quietly adjusted.
+
+**中文**
+
+仅文档。没有代码，没有构建链改动。
+
+报告记录的是**实际执行了什么**，而不是"CI 绿了"：350 条单元测试、通过 346、跳过 4；
+49 条 instrumented 用例全部执行。四条跳过是受 assumption 保护的网络测试 ——
+对 CI 而言是正确做法，但也意味着那四条从未在 CI 里跑过，这个缺口被写下来而不是略过。
+
+报告也记下了数字与说法不一致的地方。README 承诺"所有历史版本都保留着"；
+实际是 138 个 tag、100 个 release，所以 38 个较老版本没有 Release 页面。
+这一点被记录下来留待后续决定（回填或改措辞），而不是悄悄改掉。
+
+---
+
 ## v1.19.118 · build196
 
 ### Fixes: the count read zero because the filename has a space in it / 因为文件名里有空格，计数读成了 0
