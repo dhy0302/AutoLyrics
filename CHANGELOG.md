@@ -29,6 +29,29 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.109 · build187
+
+### Fixes: a public function exposed an internal type / 公开函数暴露了内部类型
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.108.
+
+`refresh()` gained an optional scanner parameter so tests could inject one. That made a public
+function take an `internal` type, which Kotlin rejects outright. The injection point is a test
+seam and should not sit in the public API, so the public `refresh()` keeps its old signature and
+a separate `internal refreshWith(scanner)` carries the parameter.
+
+**中文**
+
+仅构建修复。行为与 v1.19.108 相同。
+
+`refresh()` 为了测试注入加了个可选 scanner 参数，于是公开函数的签名里出现了 `internal`
+类型 —— Kotlin 直接拒绝。注入点是测试接缝，不该进公开 API，所以公开的 `refresh()`
+保持原签名，另设 `internal refreshWith(scanner)` 承接参数。
+
+---
+
 ## v1.19.108 · build186
 
 ### 🔧 A cancelled initialisation could still register a listener, and a wrong-typed response was recorded as "no lyrics" / 被取消的初始化仍会注册监听；结构异常的响应被记成「没有歌词」

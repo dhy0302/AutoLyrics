@@ -778,7 +778,7 @@ object MediaSessionWatcher {
                 Log.i(TAG, "init-aborted (stage 4): skip refresh, gen=$myGen")
                 return false
             }
-            refresh(scan)
+            refreshWith(scan)
             true
         } catch (e: SecurityException) {
             // 通知监听权限未授予：整个抓取链路不可用，交给 UI 引导用户
@@ -1046,9 +1046,23 @@ object MediaSessionWatcher {
     /**
      * 重新扫描活跃会话，增新注册/注销回调。
      *
-     * @param scanOverride 测试注入的扫描实现；生产传 null（用 `scanner` 或真实实现）
+     * 生产入口。测试请用 [refreshWith] —— 那个接受注入的 scanner。
      */
-    fun refresh(scanOverride: SessionScanner? = null) {
+    fun refresh() = refreshWith(null)
+
+    /**
+     * 带注入的扫描（`internal`，因为参数是 internal 类型）。
+     *
+     * ## 为什么拆成两个函数
+     *
+     * `fun refresh(scanOverride: SessionScanner?)` 会让 **public 函数暴露
+     * internal 类型** —— Kotlin 直接报编译错：
+     * `'public' function exposes its 'internal' parameter type`。
+     *
+     * 两个选择：把 `SessionScanner` 提成 public，或把带参数的重载降为 internal。
+     * 选后者：适配层是**测试接缝**，不该进入公开 API 面。
+     */
+    internal fun refreshWith(scanOverride: SessionScanner?) {
         val ctx = app ?: return
         // 测试注入了 scanner 时不需要真实 manager
         val msm = manager
