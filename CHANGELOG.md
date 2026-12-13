@@ -29,6 +29,31 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.104 · build182
+
+### Fixes: instrumented test method names contained spaces / instrumented 测试方法名带空格
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.103.
+
+The generation test landed in `androidTest`, where methods are dexed — and D8 rejects names
+containing spaces below DEX version 040. Kotlin compiles them, JVM unit tests accept them,
+and the failure only appears in `dexBuilderDebugAndroidTest`. This project has hit the same
+trap twice before; the check is now applied to the whole `androidTest` tree rather than the
+file that happened to fail.
+
+**中文**
+
+仅构建修复。行为与 v1.19.103 相同。
+
+代次测试放在了 `androidTest`，而那里的方法要被 dex —— D8 在 DEX 版本 040 以下拒绝含空格的
+方法名。Kotlin 编译能过、JVM 单测也接受，只在 `dexBuilderDebugAndroidTest` 阶段炸。
+这个坑本项目踩过两次；现在检查范围扩大到整个 `androidTest` 目录，
+而不是只看出错的那个文件。
+
+---
+
 ## v1.19.103 · build181
 
 ### 🔧 A failed lyrics channel was being recorded as "this song has no lyrics" / 一条歌词通道失败被记成了「这首歌没有歌词」

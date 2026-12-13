@@ -37,6 +37,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * ⚠️ 最后一行是**明确缺口**：需要可控的慢 `MediaSessionManager`
  * （项目里没有注入点），本轮未做。**不把本文件当成竞态已被端到端证明。**
  *
+ * ## ⚠️ 方法名不能用反引号带空格
+ *
+ * androidTest 的 class 要被 dex，而 D8 在 DEX < 040 时**拒绝含空格的方法名**
+ *（Kotlin 编译能过、JVM 单测也能过，只在 `dexBuilder*AndroidTest` 阶段炸）。
+ * 这个坑本项目踩过两次，可读的完整表述放在各方法的 KDoc 里。
+ *
  * ## 为什么放在 androidTest 而不是 test
  *
  * `MediaSessionWatcher` 是 `object`，类初始化时会构造 `HandlerThread` 并
@@ -61,7 +67,7 @@ class InitGenerationTest {
      * 并发下丢更新 —— 代次一旦重复，校验就失去意义。
      */
     @Test
-    fun `generation is atomic`() {
+    fun generation_isAtomic() {
         val f = cls.getDeclaredField("initGeneration").apply { isAccessible = true }
         assertEquals(
             "必须是 AtomicInteger（普通 Int 在并发下会丢更新，代次重复则校验失效）",
@@ -79,7 +85,7 @@ class InitGenerationTest {
      * 若这条失败，说明 stop 没有让在途初始化作废 → 竞态修复无效。
      */
     @Test
-    fun `stop advances generation`() {
+    fun stop_advancesGeneration() {
         val before = genOf()
         MediaSessionWatcher.stop()
         val after = genOf()
@@ -93,7 +99,7 @@ class InitGenerationTest {
 
     /** 连续 stop 每次都推进（不能只推一次就失效）。 */
     @Test
-    fun `every stop advances generation`() {
+    fun everyStop_advancesGeneration() {
         val g0 = genOf()
         MediaSessionWatcher.stop()
         val g1 = genOf()
@@ -107,7 +113,7 @@ class InitGenerationTest {
 
     /** 代次单调递增，每次恰好 +1。 */
     @Test
-    fun `generation never decreases`() {
+    fun generation_neverDecreases() {
         var last = genOf()
         repeat(20) {
             MediaSessionWatcher.stop()
@@ -123,7 +129,7 @@ class InitGenerationTest {
      * 这一条与代次配合，共同保证"停止之后 UI 不会再认为已就绪"。
      */
     @Test
-    fun `stop publishes not started state`() {
+    fun stop_publishesNotStartedState() {
         MediaSessionWatcher.stop()
         assertEquals(
             "stop 之后状态必须是 NotStarted",
@@ -134,7 +140,7 @@ class InitGenerationTest {
 
     /** stop 幂等：重复调用不抛、状态一致。 */
     @Test
-    fun `stop is idempotent`() {
+    fun stop_isIdempotent() {
         repeat(3) { MediaSessionWatcher.stop() }
         assertEquals(MediaSessionWatcher.State.NotStarted, MediaSessionWatcher.state.value)
     }
