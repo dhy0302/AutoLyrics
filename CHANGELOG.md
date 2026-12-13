@@ -29,6 +29,28 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.129 · build207
+
+### Fixes: a test that would not compile / 一个编译不过的测试
+
+**English**
+
+Build-only. No product behaviour changes beyond v1.19.128.
+
+The compensation test mixed `Long` and `Double` arithmetic through a nullable local, and Kotlin
+could not resolve the overloads. Rewritten with explicit types on every intermediate value. The
+first frame is also explicitly started from `null` now, so it takes the passthrough path the
+production code takes.
+
+**中文**
+
+仅构建修复。产品行为与 v1.19.128 相同。
+
+补偿测试通过一个可空局部变量混用了 `Long` 与 `Double` 运算，Kotlin 无法解析重载。
+改成每个中间值都显式标注类型。首帧也显式从 `null` 起步了，这样它走的是生产代码同样的直通路径。
+
+---
+
 ## v1.19.128 · build206
 
 ### 🔧 The overlay forgot where you put it, and two switches for the lag / 悬浮窗忘了你放在哪；两个滞后开关

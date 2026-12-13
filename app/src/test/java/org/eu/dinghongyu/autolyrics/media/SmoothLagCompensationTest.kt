@@ -182,19 +182,25 @@ class SmoothLagCompensationTest {
     fun passthroughFramesMustBeExcluded() {
         // 首帧 raw=1000，prev=null → 直通，raw-smoothed=0
         val first = run(stepMs = 50, count = 1)
-        assertEquals("首帧是直通，差值为 0", 0L as Long, (first[0].first - first[0].second) as Long)
+        val firstRaw: Long = first[0].first
+        val firstSm: Long = first[0].second
+        assertEquals("首帧是直通，差值为 0", 0L, firstRaw - firstSm)
 
         // seek：第 20 帧跳到 5000
+        // ⚠️ 必须是 null 起步 —— 否则第一帧不会走"直通"，
+        // 与生产实现（`prev == null -> raw`）不符。
         var prev: Long? = null
         val lags = ArrayList<Long>()
         for (n in 1..25) {
-            val raw = if (n == 20) 5000L else n * 50
-            val direct = prev == null || abs(raw - prev!!) > snap
-            val next = if (direct) raw else prev!! + ((raw - prev!!) * alpha).toLong()
-            if (!direct) lags += raw - next
+            val raw: Long = if (n == 20) 5000L else n.toLong() * 50L
+            val p: Long = prev ?: raw
+            val diff: Long = raw - p
+            val direct: Boolean = (prev == null) || (abs(diff) > snap)
+            val next: Long = if (direct) raw else p + ((diff.toDouble()) * alpha).toLong()
+            if (!direct) lags.add(raw - next)
             prev = next
         }
-        assertTrue("seek 那一帧应被排除（不产生 -4000 这种样本）", lags.all { it < 200 })
+        assertTrue("seek 那一帧应被排除（不产生 -4000 这种样本）", lags.all { it < 200L })
     }
 
     /** 补偿量必须钳在非负（滞后不可能是负的）。 */
