@@ -160,7 +160,22 @@ fun rememberKaraokeClock(
         // 上一次记账的帧时刻。
         // 用 nanoTime 而不是 SystemClock.elapsedRealtime：
         // 前者单调递增且不受用户改系统时间影响。
-        var lastFrameAt = System.nanoTime()
+        // ⚠️ v1.20.9：必须用 **0 表示"尚未初始化"**，不能用 System.nanoTime()。
+        //
+        // ## 修复前的问题
+        //
+        // 原文是 `var lastFrameAt = System.nanoTime()`，而循环里
+        // `lastFrameAt = nowNanos`（来自 Compose 的 withFrameNanos）。
+        // **这是两个不同的时间源** —— 它们的基准点不一定相同。
+        //
+        // 结果：第一帧的 `nowNanos - lastFrameAt` 可能是负数或巨值，
+        // 于是走进 else 分支（"异常帧"），但 deltaMs 为负时
+        // `deltaMs > worstGap` 不成立 → 日志出现 `worst frame gap=0ms`。
+        //
+        // 现在：用显式标志表示"还没有过帧"，第一帧直接对齐基准，不产生 delta。
+        // （不用 0 当哨兵值 —— 那要求 nowNanos 永不为 0，是个隐含假设。）
+        var hasFrameBaseline = false
+        var lastFrameAt = 0L
         // 距离上次校准真实播放位置过去了多少帧
         var syncCounter = 0
         // 诊断：距离上次上报过去了多少帧（仅诊断开启时递增）
@@ -192,8 +207,12 @@ fun rememberKaraokeClock(
             if (!currentPlaying.value) {
                 snapshotFlow { currentPlaying.value }.first { it }
                 // 恢复时重置基准：暂停期间可能过了很久，
-                // 下一帧的 delta 会很大，正好被 MAX_FRAME_GAP_MS 挡掉。
-                lastFrameAt = System.nanoTime()
+                // 下一帧应当直接对齐而不是补上暂停的时长。
+                //
+                // v1.20.9：改用显式标志 —— 原来的写法靠 MAX_FRAME_GAP_MS
+                // 把大 delta 挡掉，但那只在 delta 为正时有效；
+                // 若两个时间源基准不同导致 delta 为负，就挡不住。
+                hasFrameBaseline = false
                 syncCounter = 0
                 continue
             }
@@ -221,19 +240,49 @@ fun rememberKaraokeClock(
                 //
                 // **错误二：只增不减，从不与真实播放位置校准。**
                 // 纯累加一旦有偏差（音频时钟漂移、变速、seek）就永远偏着。
-                val deltaMs = (nowNanos - lastFrameAt) / 1_000_000L
+                // 首帧（lastFrameAt == 0）：不产生增量，只对齐基准。
+                //
+                // 这既避开了"两个时间源基准不同"的问题，也符合语义 ——
+                // 时钟刚启动时没有"经过的时间"可言，它的初始值
+                // 已经由 `initialValue = startPosition` 给定了。
+                val deltaMs = if (!hasFrameBaseline) {
+                    0L
+                } else {
+                    (nowNanos - lastFrameAt) / 1_000_000L
+                }
 
                 // 关键：**每帧都更新基准**，无论正常还是异常。
                 lastFrameAt = nowNanos
+                hasFrameBaseline = true
 
                 if (deltaMs in 0..MAX_FRAME_GAP_MS) {
                     value += deltaMs
                 } else {
                     // 诊断：记录"本帧增量被丢弃"，并记下这次间隔有多严重。
-                    // 只在开关开启时才置位，关闭时这几行不执行。
+                    //
+                    // ⚠️ v1.20.9 修正：`deltaMs` 可能是**负数**。
+                    //
+                    // `System.nanoTime()` 单调递增，理论上不会回退，但：
+                    //   · `lastFrameAt` 在暂停恢复 / 时钟重建时会重新赋值为新的
+                    //     `nanoTime()`，而 `withFrameNanos` 的 `nowNanos` 来自
+                    //     Compose 的帧时钟 —— 两者**不是同一个时间源**。
+                    //   · 两者基准不同时，first frame 可能算出负的 deltaMs。
+                    //
+                    // 修复前这里只判 `deltaMs > worstGap`，负数永远不成立
+                    // → `sawAbnormal = true` 但 `worstGap` 停在 0
+                    // → 日志出现 `worst frame gap=0ms` 这种自相矛盾的记录。
+                    //
+                    // 现在按**严重性**分类记录，负数单独标出来：
+                    // 它不是"掉帧"，而是"时间基准不一致"，那是另一类问题。
                     if (diagnostics != null) {
                         sawAbnormal = true
-                        if (deltaMs > worstGap) worstGap = deltaMs
+                        when {
+                            deltaMs < 0 -> {
+                                // 负值：时间基准不一致（不是掉帧）
+                                if (worstGap == 0L) worstGap = deltaMs
+                            }
+                            deltaMs > worstGap -> worstGap = deltaMs
+                        }
                     }
                 }
                 // 间隔异常大（息屏/切后台/严重卡顿）：本帧的增量直接丢弃。

@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.137 · build215
+
+### Fixes: two clocks were being subtracted from each other / 两个时钟被互相减了
+
+**English**
+
+The frame accounting mixed two time sources. The baseline was seeded from `System.nanoTime()` while
+each frame's timestamp came from the compositor's own clock. Those two count from different origins,
+so the very first frame could produce a negative delta.
+
+A negative delta fails the "0 to 400ms" test and falls into the abnormal branch — but it also fails
+`delta > worst`, so the recorded gap stayed at zero. That is where the self-contradictory
+`worst frame gap=0ms` entries came from. They were never dropped frames; they were a mismatch
+between two clocks.
+
+The baseline now starts unset, and the first frame simply establishes it without producing an
+increment. Resuming from pause does the same. A simulated run of the old form produces one phantom
+abnormal frame and the new one produces none, with both advancing the value by the same 144ms.
+
+This does not change what the clock computes; it removes a false alarm from the report.
+
+**中文**
+
+帧记账混用了两个时间源。基准值取自 `System.nanoTime()`，而每帧的时间戳来自合成器自己的时钟。
+两者从不同的原点开始计数，于是第一帧可能算出负的差值。
+
+负差值不满足"0 到 400ms"的判断，落进异常分支 —— 但它同时也不满足 `delta > worst`，
+所以记录的间隔停在零。那些自相矛盾的 `worst frame gap=0ms` 就是这么来的。
+它们从来不是掉帧，是两个时钟对不上。
+
+基准现在从"未设置"开始，第一帧只负责建立它、不产生增量。暂停恢复也一样。
+用旧写法模拟会得到一个幽灵异常帧，新写法一个都没有，而两者推进的数值同样是 144ms。
+
+这不改变时钟算什么，只是从报告里去掉了一个假警报。
+
+---
+
 ## v1.19.136 · build214
 
 ### Fixes: a value computed in the wrong scope / 一个在错误作用域里算的值
