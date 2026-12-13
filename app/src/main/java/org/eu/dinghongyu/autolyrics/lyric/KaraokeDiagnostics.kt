@@ -437,6 +437,36 @@ class DefaultKaraokeProbe : KaraokeProbe {
     private var worstOverrun: Long = Long.MIN_VALUE
     /** 该行存续期间是否已报过"未超出"的结算（避免重复）。 */
     private var settledFor: Int = Int.MIN_VALUE
+
+    /**
+     * 该行存续期间，**时钟推进到的最远位置**（v1.20.7）。
+     *
+     * ## 为什么它是判断"末字没显示完"的关键
+     *
+     * `LyricText` 的羽化进度是 `pos`（即 `KaraokeClock.value`）的函数：
+     * ```
+     * curProgress = (pos - cur.startMs) / cur.durationMs
+     * ```
+     * 所以"末字羽化走到哪"完全由**行切走那一刻的 clockValue** 决定。
+     *
+     * 若 `clockValue` 在行切走时还没到 `lastWordEndMs`，
+     * 末字就**必然**只显示了一部分 —— 这才是"没显示完"的直接证据，
+     * 而不是 `overrun`（那是源数据层面的）。
+     *
+     * 两者是不同的东西：
+     * - `overrun > 0` → 源数据里末字就跨过下一行了
+     * - `clockValue < lastWordEnd` → **无论源数据如何**，画面都没走到末字
+     */
+    private var maxClockInLine: Long = Long.MIN_VALUE
+
+    /** 该行存续期间最差的末字羽化完成度（0~1，取最小 —— 越小越糟）。 */
+    private var worstLastWordFill: Double = 1.0
+
+    /** 行内 clock-position 差的累计（v1.20.7）。正值 = 时钟超前。 */
+    private var lagSum: Long = 0
+    private var lagCount: Int = 0
+    private var lagMin: Long = Long.MAX_VALUE
+    private var lagMax: Long = Long.MIN_VALUE
     /** 是否已处于"位置老化"状态（用于边沿触发，避免每帧刷屏）。 */
     private var wasStale: Boolean = false
 
@@ -446,6 +476,8 @@ class DefaultKaraokeProbe : KaraokeProbe {
         lastResyncDelta: Long,
         framesSinceResync: Int,
         hadAbnormalFrame: Boolean,
+        worstFrameGapMs: Long,
+        realPosition: Long,
     ) {
         // 到这里说明调用方已判过 enabled，但再守一次 ——
         // 便宜，且防止将来有人绕过时钟直接调本方法。
@@ -509,6 +541,16 @@ class DefaultKaraokeProbe : KaraokeProbe {
                     append(" nextStart=").append(lastLineNextStart)
                     append(" overrun=").append(overrun)
                     append(if (overrun > 0) " (CUT)" else " (ok)")
+                    // ⭐ 这两个是关键：末字羽化实际走到多少
+                    append(" clockMax=").append(if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine)
+                    append(" lastWordFill=")
+                    append("%.0f%%".format(worstLastWordFill * 100))
+                    if (lagCount > 0) {
+                        append(" lagAvg=").append(lagSum / lagCount)
+                        append(" lagRange=[")
+                        append(if (lagMin == Long.MAX_VALUE) 0 else lagMin).append(",")
+                        append(if (lagMax == Long.MIN_VALUE) 0 else lagMax).append("]")
+                    }
                 }
                 KaraokeTimelineRecorder.add(
                     kind = if (overrun > 0) {
@@ -520,6 +562,24 @@ class DefaultKaraokeProbe : KaraokeProbe {
                     detail = detail,
                     value = overrun,
                 )
+                // ⭐ 末字羽化没走完 —— 这是用户报的"没显示完"的直接证据。
+                //
+                // 判据：行切走时末字完成度 < 90%。
+                // 取 90% 而不是 100%：最后 10% 在视觉上已经接近满，
+                // 且取整误差不该报警。
+                if (worstLastWordFill < 0.90 && lastLineLastWordEnd > 0) {
+                    KaraokeTimelineRecorder.add(
+                        kind = KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD,
+                        atMs = lastLineStart,
+                        detail = "line=$lastLineIndex lastWord='$lastLineLastWordText' " +
+                            "fill=${"%.0f".format(worstLastWordFill * 100)}% " +
+                            "clockMax=${if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine} " +
+                            "lastWordEnd=$lastLineLastWordEnd " +
+                            "deficit=${lastLineLastWordEnd - (if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine)}ms",
+                        value = (worstLastWordFill * 100).toLong(),
+                    )
+                }
+
                 // 行声明时长可疑：单独一条，便于统计上游噪音
                 if (lastLineDuration > KaraokeSnapshot.MAX_PLAUSIBLE_LINE_MS) {
                     KaraokeTimelineRecorder.add(
@@ -538,8 +598,31 @@ class DefaultKaraokeProbe : KaraokeProbe {
             lastLineLastWordEnd = last?.endMs ?: -1L
             lastLineLastWordText = last?.text.orEmpty()
             worstOverrun = Long.MIN_VALUE
+            maxClockInLine = valueMs
+            worstLastWordFill = 1.0
+            lagSum = 0
+            lagCount = 0
+            lagMin = Long.MAX_VALUE
+            lagMax = Long.MIN_VALUE
         } else {
-            // 同一行内：只更新"最差超出量"与末字信息（末字可能在解析后补齐）
+            // 同一行内：更新时钟推进的最远位置
+            if (valueMs > maxClockInLine) maxClockInLine = valueMs
+            // clock-position 差：正 = 超前（羽化提前），负 = 滞后
+            if (realPosition > 0) {
+                val lag = valueMs - realPosition
+                lagSum += lag
+                lagCount++
+                if (lag < lagMin) lagMin = lag
+                if (lag > lagMax) lagMax = lag
+            }
+            // 末字羽化完成度 = (clock - lastWordStart) / lastWordDuration
+            if (last != null && last.durationMs > 0) {
+                val fill = ((valueMs - last.startMs).toDouble() / last.durationMs)
+                    .coerceIn(0.0, 1.0)
+                if (fill < worstLastWordFill) worstLastWordFill = fill
+            }
+
+            // 只更新"最差超出量"与末字信息（末字可能在解析后补齐）
             val overrun = if (last?.endMs != null && next?.timeMs != null) {
                 last.endMs - next.timeMs
             } else {
@@ -568,7 +651,9 @@ class DefaultKaraokeProbe : KaraokeProbe {
             KaraokeTimelineRecorder.add(
                 KaraokeTimelineRecorder.Kind.ABNORMAL_FRAME,
                 atMs = pos,
-                detail = "frame gap > MAX_FRAME_GAP_MS; delta discarded",
+                detail = "worst frame gap=${worstFrameGapMs}ms; delta discarded " +
+                    "(severity: <500ms=skip, >2000ms=freeze)",
+                value = worstFrameGapMs,
             )
         }
         // ⚠️ 位置老化是**持续状态**，不是一次性事件。
@@ -690,5 +775,19 @@ interface KaraokeProbe {
         framesSinceResync: Int,
         /** 自上次上报以来是否出现过 `delta > MAX_FRAME_GAP_MS` 的帧（增量被丢弃）。 */
         hadAbnormalFrame: Boolean,
+        /**
+         * 自上次上报以来**最大**的那次帧间隔（毫秒，0 = 没有异常帧）。
+         *
+         * ## 为什么必须记它
+         *
+         * 只知道"发生过异常帧"没法判断严重性：
+         * - 410ms → 偶发跳一帧，80ms 校准立刻补回，可忽略
+         * - 5000ms → 长时间冻结，这段时间的动画**完全没推进**
+         *
+         * 这两者对"逐字慢"的贡献差两个数量级，不能混为一谈。
+         */
+        worstFrameGapMs: Long,
+        /** 最近一次校准读到的真实播放位置；0 = 还没校准过。 */
+        realPosition: Long,
     )
 }

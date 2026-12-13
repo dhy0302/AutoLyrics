@@ -195,4 +195,66 @@ class KaraokeTimelineRecorderTest {
             first !== second,
         )
     }
+
+    // ============ v1.20.7：末字羽化完成度（画面层面） ============
+
+    /**
+     * ⭐⭐ **`INCOMPLETE_WORD` 与 `OVERRUN` 是两件事**。
+     *
+     * - `OVERRUN`：源数据里末字跨过下一行（时间戳层面）
+     * - `INCOMPLETE_WORD`：行切走时时钟没推进到末字结束（**画面层面**）
+     *
+     * 真机数据里出现过 `overrun = 0` 但仍然"末字只亮了一半"的情况 ——
+     * 那只能用后者解释。若把两者混为一谈，就会去改错的地方。
+     */
+    @Test
+    fun incompleteWordIsDistinctFromOverrun() {
+        KaraokeTimelineRecorder.setRecording(true)
+        // 源数据没问题（overrun = 0），但画面只走到 60%
+        KaraokeTimelineRecorder.add(
+            KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD,
+            atMs = 45_291,
+            detail = "line=12 lastWord='哭' fill=60% clockMax=48620 lastWordEnd=48800 deficit=180ms",
+            value = 60,
+        )
+        val list = KaraokeTimelineRecorder.all()
+        assertEquals(1, list.size)
+        assertEquals(
+            "应记为 INCOMPLETE_WORD 而非 OVERRUN",
+            KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD,
+            list[0].kind,
+        )
+        assertTrue("detail 里应有完成度", list[0].detail.contains("fill=60%"))
+    }
+
+    /**
+     * 统计摘要必须**同时**报告"最差超出"与"最差完成度"。
+     *
+     * 只报前者会让"overrun=0 但末字没亮完"的歌看起来完全正常。
+     */
+    @Test
+    fun summaryReportsBothOverrunAndFill() {
+        KaraokeTimelineRecorder.setRecording(true)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.OVERRUN, 1_000, "a", value = 300)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD, 2_000, "b", value = 60)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD, 3_000, "c", value = 42)
+
+        val s = KaraokeTimelineRecorder.summary()
+        assertTrue("应报告最差超出 300", s.contains("worstOverrun=300ms"))
+        assertTrue(
+            "应报告最差完成度 42%（取最小，不是最大）",
+            s.contains("worstLastWordFill=42%"),
+        )
+    }
+
+    /** 没有 INCOMPLETE_WORD 时不显示该字段（而不是显示 100%）。 */
+    @Test
+    fun summaryOmitsFillWhenAllComplete() {
+        KaraokeTimelineRecorder.setRecording(true)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.LINE, 1_000, "a", value = -50)
+        assertFalse(
+            "没有任何不完整记录时不该出现 worstLastWordFill",
+            KaraokeTimelineRecorder.summary().contains("worstLastWordFill"),
+        )
+    }
 }

@@ -29,6 +29,48 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.131 · build209
+
+### 🔬 It now measures whether the wipe actually finished / 现在能测出羽化到底走完没有
+
+**English**
+
+Diagnostics only. The timeline is untouched.
+
+The recorded log has so far described the lyrics data — where the last word ends versus where the
+next line starts. But the thing you actually see is the wipe, and that is drawn from the clock. Two
+different failures look identical on screen: the data may say the last syllable overlaps the next
+line, or the clock may simply never reach the end of it. Until now only the first was measurable.
+
+Each line's settlement now also carries the furthest the clock got, the last word's fill percentage
+at its worst, and the range of the clock-to-position difference across the line. A separate entry is
+written whenever a line is replaced with its last word under 90% filled — that is the "it cut away
+half-lit" case, and it can happen with perfectly clean timestamp data.
+
+Abnormal frames now report how long the gap actually was. "A frame was skipped" covers both a 410ms
+hiccup and a five-second freeze, and those are not remotely the same problem.
+
+Logs can also be saved to a file, since copy-paste is lossy at this length.
+
+**中文**
+
+仅诊断。时间轴未改动。
+
+此前记录的日志描述的是歌词**数据** —— 末字在哪结束、下一行在哪开始。但你看到的其实是羽化，
+而羽化是按时钟画的。两种不同的故障在屏幕上长得一模一样：可能是数据说末字压住了下一行，
+也可能是时钟压根没走到末字结束。此前只能测出第一种。
+
+现在每行的结算还会带上：时钟推进到的最远位置、末字最差时的填充百分比、
+以及整行内"时钟与位置之差"的范围。当一行被替换时末字填充不足 90%，会额外记一条 ——
+那正是"亮了一半就被切走"的情形，而它完全可能发生在时间戳数据毫无问题的歌上。
+
+异常帧现在会报告实际间隔有多长。"跳过了一帧"既可能是 410ms 的抖动，也可能是五秒的冻结，
+这两者完全不是同一个问题。
+
+日志也可以存成文件了 —— 这个长度下复制粘贴会丢字符。
+
+---
+
 ## v1.19.130 · build208
 
 ### 🔬 It records the whole song, so you don't have to catch the moment / 它替你记整首歌，不用守那一瞬间

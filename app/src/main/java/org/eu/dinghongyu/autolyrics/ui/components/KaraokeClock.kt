@@ -165,10 +165,13 @@ fun rememberKaraokeClock(
         var syncCounter = 0
         // 诊断：距离上次上报过去了多少帧（仅诊断开启时递增）
         var diagFrame = 0
-        // 诊断：自上次上报以来是否出现过异常大帧间隔
+        // 诊断：自上次上报以来是否出现过异常大帧间隔，以及**最差那次是多少**
         var sawAbnormal = false
+        var worstGap = 0L
         // 最近一次校准的偏差（real - value）
         var lastResyncDelta = 0L
+        // 诊断：最近一次读到的真实播放位置（用于算 clock-position 差）
+        var realPositionForDiag = 0L
 
         while (true) {
             // ---- 暂停：把整个协程挂起，而不是空转帧回调 ----
@@ -226,9 +229,12 @@ fun rememberKaraokeClock(
                 if (deltaMs in 0..MAX_FRAME_GAP_MS) {
                     value += deltaMs
                 } else {
-                    // 诊断：记录"本帧增量被丢弃"。只在开关开启时才置位，
-                    // 关闭时这行是一个几乎免费的赋值（不影响行为）。
-                    if (diagnostics != null) sawAbnormal = true
+                    // 诊断：记录"本帧增量被丢弃"，并记下这次间隔有多严重。
+                    // 只在开关开启时才置位，关闭时这几行不执行。
+                    if (diagnostics != null) {
+                        sawAbnormal = true
+                        if (deltaMs > worstGap) worstGap = deltaMs
+                    }
                 }
                 // 间隔异常大（息屏/切后台/严重卡顿）：本帧的增量直接丢弃。
                 // 因为基准已经更新，下一帧会从现在重新算，
@@ -251,6 +257,7 @@ fun rememberKaraokeClock(
                 if (syncCounter >= SYNC_EVERY_N_FRAMES) {
                     syncCounter = 0
                     val real = currentPosition.value()
+                    realPositionForDiag = real
                     // 双向比较并设阈值：小于 80ms 肉眼察觉不到，
                     // 大于它明显能看到高亮和歌声对不上。
                     // 必须双向——只判`real > value` 的话，往回 seek 之后
@@ -282,8 +289,11 @@ fun rememberKaraokeClock(
                             lastResyncDelta,
                             syncCounter,
                             sawAbnormal,
+                            worstGap,
+                            realPositionForDiag,
                         )
                         sawAbnormal = false
+                        worstGap = 0L
                     }
                 }
             }

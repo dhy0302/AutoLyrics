@@ -510,6 +510,7 @@ private fun KaraokeTimelineDiagnosticsCard() {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     var copiedLog by remember { mutableStateOf(false) }
+    var savedPath by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier
@@ -842,6 +843,30 @@ private fun KaraokeTimelineDiagnosticsCard() {
             MiniAction(tr("清空记录", "Clear log", "清空記錄"), subtle = true) {
                 org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.clear()
             }
+            // 长日志复制容易丢字符，也能直接存成文件发出来。
+            // 用 app 的外部私有目录 —— 不需要存储权限，
+            // 路径会显示出来（有些文件管理器能直达）。
+            MiniAction(tr("保存为文件", "Save to file", "儲存為檔案"), subtle = true) {
+                val text = org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.export()
+                val dir = java.io.File(context.getExternalFilesDir(null), "karaoke-logs")
+                dir.mkdirs()
+                val name = "karaoke-" + java.text.SimpleDateFormat(
+                    "yyyyMMdd-HHmmss", java.util.Locale.US,
+                ).format(java.util.Date()) + ".txt"
+                val f = java.io.File(dir, name)
+                savedPath = if (runCatching { f.writeText(text) }.isSuccess) {
+                    f.absolutePath
+                } else {
+                    null
+                }
+            }
+        }
+        if (savedPath != null) {
+            Text(
+                tr("已保存：", "Saved: ", "已儲存：") + savedPath,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         Spacer(Modifier.height(4.dp))
         Text(

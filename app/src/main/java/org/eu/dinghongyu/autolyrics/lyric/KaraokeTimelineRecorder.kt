@@ -67,8 +67,20 @@ object KaraokeTimelineRecorder {
         /** 行结算：这一行已经过去。 */
         LINE,
 
-        /** 末字超出下一行起点（正数 = 会/已被截断）。 */
+        /** 末字超出下一行起点（正数 = 会/已被截断）—— 源数据层面。 */
         OVERRUN,
+
+        /**
+         * **末字羽化没走完**（v1.20.7）—— 画面层面。
+         *
+         * 与 [OVERRUN] 的区别：
+         * - OVERRUN：源数据里末字跨过下一行（时间戳问题）
+         * - INCOMPLETE_WORD：行切走时时钟还没推进到末字结束（**动画没走完**）
+         *
+         * 后者才是用户看到"字只亮了一半就切走"的直接原因。
+         * `value` 字段存完成度百分比（0~100，越小越糟）。
+         */
+        INCOMPLETE_WORD,
 
         /** 行声明时长可疑（上游数据噪音）。 */
         BAD_LINE_DUR,
@@ -183,6 +195,8 @@ object KaraokeTimelineRecorder {
         val byKind = list.groupingBy { it.kind }.eachCount()
         val overruns = list.filter { it.kind == Kind.OVERRUN }
         val worst = overruns.maxByOrNull { it.value }
+        val incomplete = list.filter { it.kind == Kind.INCOMPLETE_WORD }
+        val worstFill = incomplete.minByOrNull { it.value }
         // 机器可读输出（与 export 一致用英文）：这段会被直接粘进问题单，
         // 中英混排对读者没有帮助，而固定英文便于跨语言对照。
         return buildString {
@@ -194,6 +208,9 @@ object KaraokeTimelineRecorder {
                 append("; worstOverrun=${worst.value}ms @ ${worst.atMs}ms")
             } else {
                 append("; worstOverrun=none")
+            }
+            if (worstFill != null) {
+                append("; worstLastWordFill=${worstFill.value}% @ ${worstFill.atMs}ms")
             }
         }
     }
