@@ -97,6 +97,8 @@ class OverlayWindow(private val context: Context) {
     fun show(startY: Int) {
         if (showing) return
         params.y = startY
+        // 记下基线，避免 show 之后第一次 moveBy 就误报一次"变化"
+        lastPersistedY = startY
 
         val composeView = ComposeView(context)
         // 必须先绑定生命周期宿主，再 setContent，否则 Compose 拿不到状态保存机制
@@ -188,6 +190,44 @@ class OverlayWindow(private val context: Context) {
         params.x += dx.toInt()
         params.y += dy.toInt()
         clampWithinScreen()
+        // ⭐⭐ v1.20.5（第十一轮 P0）：**拖动时必须记录位置**。
+        //
+        // ## 修复前的问题（真机确认）
+        //
+        // `overlayY` 只在 `hide()` 里存过一次，拖动过程中从不落盘。
+        // 于是"锁定 → 重开 APP → 退出"这条路径上：
+        //
+        // ```
+        // 用户把歌词拖到屏幕中部（只改 params.y）
+        //   → 锁定（只改 flags）
+        //   → 进程被系统杀掉（Android 后台回收）
+        //   → 重开：show(settings.overlayY) 用的是**旧值或默认 120**
+        //   → 窗口出现在上面，不是用户摆的位置
+        // ```
+        //
+        // 用户描述"贴到上面了"正是这个 —— 120px 在竖屏上确实靠上。
+        //
+        // ## 为什么在这里存而不是在拖动结束时
+        //
+        // Compose 的 `detectDragGestures` 会把一次拖动拆成多帧回调，
+        // 这里拿不到"抬起"事件。而每次 moveBy 都写 `SettingsStore`
+        //（走 DataStore 的内存态 + 异步落盘）开销可接受 ——
+        // 它只是改一个 Int 字段并触发一次 flow 发射，
+        // 真正的磁盘写入由 SettingsStore 自己合并。
+        //
+        // 只在 y **真的变化**时才写，避免纯横向拖动也触发一次保存。
+        // ⚠️ 拖动会**每帧**调用 moveBy（Compose 的 drag 回调是逐帧的）。
+        // 若每次都写 SettingsStore，会每帧触发一次全量 combine
+        //（settings 是整对象参与 combine）—— 那是没必要的开销。
+        //
+        // 所以加**距离节流**：累计变化超过 [PERSIST_STEP_PX] 才落盘一次。
+        // 拖动结束时最多差 8px，而位置的用途是"下次从这里开始"，
+        // 8px 的误差肉眼不可辨。
+        val newY = params.y
+        if (kotlin.math.abs(newY - lastPersistedY) >= PERSIST_STEP_PX) {
+            lastPersistedY = newY
+            onYChanged?.invoke(newY)
+        }
         // v1.19.43：必须**无条件**提交布局。
         //
         // v1.19.10 曾把这里的 updateLayout() 换成 clampWithinScreen()，
@@ -201,6 +241,27 @@ class OverlayWindow(private val context: Context) {
     }
 
     fun currentY(): Int = params.y
+
+    /** 上次已持久化的 y（避免每次 moveBy 都重复写设置）。 */
+    private var lastPersistedY: Int = Int.MIN_VALUE
+
+    /**
+     * 落盘的最小位移（px）。
+     *
+     * 拖动是逐帧回调，每帧都写设置会让 `settings`（整对象参与 combine）
+     * 每帧发射一次。8px 在 420dpi 上约 3dp —— 读者感知不到，
+     * 但能把写入频率从 60Hz 降到"每移动 8px 一次"。
+     */
+    private val PERSIST_STEP_PX = 8
+
+    /**
+     * 位置变化回调（v1.20.5）。
+     *
+     * 由 [OverlayController] 注入，负责把 y 写进 `SettingsStore`。
+     * 做成回调而不是让本类直接依赖 SettingsStore：
+     * 窗口只管"我移动了"，持久化是控制器的事。
+     */
+    var onYChanged: ((Int) -> Unit)? = null
 
     /**
      * 锁定：加 FLAG_NOT_TOUCHABLE 让点击直接穿透到下层App。

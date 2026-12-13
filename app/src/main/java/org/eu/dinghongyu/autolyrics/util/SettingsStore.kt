@@ -166,6 +166,41 @@ data class Settings(
     /** 全局歌词偏移（毫秒），正=歌词延后出现 */
     val globalOffsetMs: Long = 0L,
 
+    /**
+     * **A：关闭进度平滑滤波**（v1.20.5）。
+     *
+     * ## 为什么需要这个开关
+     *
+     * 一阶低通（只 PRECISE 档开启）会带来约
+     * `pollMs × (1-α)/α` 的**稳态滞后** —— 50ms 档实测约 93ms。
+     * 真机诊断显示：时钟与播放位置只差 1ms，
+     * 而用户仍感觉逐字"比实际唱得慢" —— 滞后就发生在平滑这一步。
+     *
+     * 关掉它，PRECISE 从"50ms 轮询 + 93ms 平滑"变成"50ms 轮询"，
+     * 反而**快于** STANDARD。代价是失去对播放器上报抖动的过滤。
+     *
+     * 默认关闭（保持现状）—— 这是行为改变，必须由用户主动选择。
+     */
+    val lagFixNoSmoothing: Boolean = false,
+
+    /**
+     * **B：保留平滑但补偿实测滞后**（v1.20.5）。
+     *
+     * 与 [lagFixNoSmoothing] 的区别：这里保留抖动过滤，
+     * 再用**实测**的滞后量做前馈补偿。
+     *
+     * ⚠️ 补偿量**不是常量**：`PlaybackMonitor` 在每次 `smooth` 时
+     * 测量 `raw - smoothed` 并取 EMA，因此每首歌、每次播放
+     * （甚至每次改档位）都是重新测出来的。
+     *
+     * 代价：seek 之后约 350ms 内会轻微超前（前馈假设稳态，
+     * 而跳变后的几帧不是）。
+     *
+     * 两个开关同时开启时 [lagFixNoSmoothing] 优先 ——
+     * 没有平滑就没有滞后需要补偿。
+     */
+    val lagFixCompensate: Boolean = false,
+
     /** 进度刷新精度档位 */
     val precisionMode: PrecisionMode = PrecisionMode.STANDARD,
     /** 拿到逐字歌词时是否做卡拉 OK 式逐字染色（**歌词页**）；关掉则一律整行高亮 */
@@ -720,6 +755,8 @@ object SettingsStore {
                 showTranslation = jo.optBoolean("trans", true),
                 overlayTranslation = jo.optBoolean("overlayTrans", false),
                 globalOffsetMs = jo.optLong("offset", 0L),
+                lagFixNoSmoothing = jo.optBoolean("lagFixNoSmoothing", false),
+                lagFixCompensate = jo.optBoolean("lagFixCompensate", false),
                 precisionMode = mode,
                 wordByWordEnabled = jo.optBoolean("wordByWord", true),
                 fluidBackground = jo.optBoolean("fluid", true),
@@ -834,6 +871,8 @@ object SettingsStore {
         jo.put("trans", s.showTranslation)
         jo.put("overlayTrans", s.overlayTranslation)
         jo.put("offset", s.globalOffsetMs)
+        jo.put("lagFixNoSmoothing", s.lagFixNoSmoothing)
+        jo.put("lagFixCompensate", s.lagFixCompensate)
         jo.put("precision", s.precisionMode.ordinal)
         jo.put("wordByWord", s.wordByWordEnabled)
         jo.put("fluid", s.fluidBackground)

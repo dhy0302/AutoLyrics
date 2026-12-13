@@ -719,6 +719,22 @@ private fun KaraokeTimelineDiagnosticsCard() {
         DiagRow(tr("播放中", "playing", "播放中"), if (s.playing) tr("是", "是", "is") else tr("否", "no", "否"))
         DiagRow(tr("原始位置（平滑前）", "raw position", "原始位置（平滑前）"), "${s.rawPositionMs}ms")
         // ⭐ 这一行是"整体慢"的直接度量：平滑把位置拖后了多少。
+        // 实测补偿量 —— 与"平滑引入的滞后"成对出现：
+        // 前者是瞬时值，后者是 EMA（实际用于补偿的那个数）。
+        DiagRow(
+            tr("实测补偿量（EMA）", "measured compensation (EMA)", "實測補償量（EMA）"),
+            "${s.measuredSmoothLagMs}ms",
+            note = tr(
+                "每首歌每次播放重测，非固定值",
+                "re-measured per track and per play",
+                "每首歌每次播放重測，非固定值",
+            ),
+        )
+        DiagRow(
+            tr("修正开关 A/B", "fix toggles A/B", "修正開關 A/B"),
+            "${if (s.lagFixNoSmoothing) "A✓" else "A✗"} / ${if (s.lagFixCompensate) "B✓" else "B✗"}",
+            note = tr("A=关平滑  B=补偿", "A=no smoothing  B=compensate", "A=關平滑  B=補償"),
+        )
         DiagRow(
             tr("平滑引入的滞后", "smoothing lag", "平滑引入的落後"),
             "${s.smoothingLagMs}ms",
@@ -822,6 +838,8 @@ private fun buildDiagnosticsText(
     appendLine("rawPosition=${s.rawPositionMs}ms smoothingLag=${s.smoothingLagMs}ms (positive = smoothing lag)")
     appendLine("positionAge=${s.positionAgeMs}ms (lower is fresher)")
     appendLine("lineDurationSuspicious=${s.lineDurationSuspicious()}")
+    appendLine("measuredSmoothLagEma=${s.measuredSmoothLagMs}ms (re-measured per track)")
+    appendLine("lagFixNoSmoothing=${s.lagFixNoSmoothing} lagFixCompensate=${s.lagFixCompensate}")
     appendLine("clock-position=${s.clockMinusPositionMs}ms (positive = wipe ahead)")
     appendLine("lastResyncDelta=${s.lastResyncDeltaMs}ms (positive = clock behind)")
     appendLine("framesSinceResync=${s.framesSinceResync}")

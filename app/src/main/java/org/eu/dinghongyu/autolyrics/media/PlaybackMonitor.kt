@@ -13,6 +13,7 @@
 
 package org.eu.dinghongyu.autolyrics.media
 
+import kotlin.math.roundToLong
 import android.graphics.Bitmap
 import android.media.session.PlaybackState
 import android.os.SystemClock
@@ -134,6 +135,27 @@ object PlaybackMonitor {
     private var positionUpdatedAt: Long = 0L
 
     /**
+     * A 开关：关闭平滑滤波（v1.20.5）。
+     *
+     * 由设置页写入、`SettingsStore.settings` 的收集器同步到这里。
+     * 用 `@Volatile` 而不是每轮询读 `SettingsStore.current()`：
+     * 后者要走 DataStore 的内存态查找，而这里是 20Hz 的路径。
+     */
+    @Volatile
+    var lagFixNoSmoothing: Boolean = false
+        internal set
+
+    /**
+     * B 开关：保留平滑但前馈补偿实测滞后（v1.20.5）。
+     *
+     * 与 [lagFixNoSmoothing] 可同时关（回到原行为）；
+     * 同时开时 A 优先 —— 没有平滑就没有滞后需要补。
+     */
+    @Volatile
+    var lagFixCompensate: Boolean = false
+        internal set
+
+    /**
      * 启动轮询；用户在设置里切换精度档位时会自动重建内部循环。
      *
      * ## v1.8.2：整个 ticker 搬到 IO 线程
@@ -231,8 +253,26 @@ object PlaybackMonitor {
             collectorJob = scope.launch {
                 runTickerCollector(myGate)
             }
+            // v1.20.5：补偿开关的同步协程。
+            //
+            // 单独一条而不是塞进 runTickerCollector 的 map：
+            // 那条链用 `map { precisionMode }` + distinctUntilChanged 控制
+            // "改档位重启轮询"，若把开关也塞进去，改开关会**不必要地重启轮询**。
+            // 开关只影响 `smooth()` 的用法，不影响轮询节奏。
+            lagFixJob?.cancel()
+            lagFixJob = scope.launch {
+                SettingsStore.settings
+                    .map { Triple(it.lagFixNoSmoothing, it.lagFixCompensate, it.precisionMode) }
+                    .distinctUntilChanged()
+                    .collect { (noSmooth, comp, _) ->
+                        applyLagFixSettings(noSmooth, comp)
+                    }
+            }
         }
     }
+
+    /** 补偿开关的同步协程（v1.20.5）。 */
+    private var lagFixJob: Job? = null
 
     /**
      * 外层 collector 主体（v1.19.72 抽出，便于加换代检查与说明）。
@@ -546,6 +586,12 @@ object PlaybackMonitor {
         val trackChanged = snapshot.track.key() != _track.value?.key()
         if (trackChanged) {
             smoothedPosition = null
+            // ⭐ v1.20.5：**换歌必须重新测滞后**。
+            //
+            // 用户明确要求「补偿时间每首歌每次播放单独计算」。
+            // 若沿用上一首的 EMA，新歌开头那段补偿量是错的 ——
+            // 而不同播放器/不同曲目的上报特性确实可能不同。
+            resetSmoothLagMeasurement()
             _track.value = snapshot.track
         }
 
@@ -557,7 +603,24 @@ object PlaybackMonitor {
         // 诊断用：先记下平滑前的原始值与本次写入时刻（都是字段赋值，零成本）
         rawPosition = position
         positionUpdatedAt = SystemClock.elapsedRealtime()
-        _positionMs.value = if (mode.smoothing) smooth(position) else position
+
+        // ⭐⭐ v1.20.5（第十一轮）：两个用户可选的补偿开关。
+        //
+        // 背景：PRECISE 档的一阶低通带来约 93ms 稳态滞后（实测公式
+        // pollMs × (1-α)/α）。用户明确要求提供开关，且**补偿量必须每首歌
+        // 每次播放单独实测**，不能写死。
+        //
+        // A：关闭平滑 —— 直接把 raw 交给消费者，无滞后、无过渡期。
+        // B：保留平滑 + 前馈补偿 —— 用实测 EMA 把滞后补回来，
+        //    保留抖动过滤，代价是 seek 后约 350ms 的轻微超前。
+        //
+        // 两者可同时关（回到原行为）。同时开时 A 优先 —— 没有平滑就无需补偿。
+        val effectiveSmoothing = mode.smoothing && !lagFixNoSmoothing
+        _positionMs.value = when {
+            !effectiveSmoothing -> position
+            lagFixCompensate -> smooth(position) + measuredSmoothLagMs()
+            else -> smooth(position)
+        }
         _isPlaying.value = snapshot.state == PlaybackState.STATE_PLAYING
         _capabilities.value = snapshot.capabilities
 
@@ -661,13 +724,75 @@ object PlaybackMonitor {
      */
     private fun smooth(raw: Long): Long {
         val prev = smoothedPosition
-        val next = when {
-            prev == null -> raw
-            kotlin.math.abs(raw - prev) > SMOOTH_SNAP_THRESHOLD_MS -> raw
-            else -> prev + ((raw - prev) * SMOOTH_FACTOR).toLong()
-        }
+        val direct = prev == null || kotlin.math.abs(raw - prev) > SMOOTH_SNAP_THRESHOLD_MS
+        passthrough = direct
+        val next = if (direct) raw else prev!! + ((raw - prev) * SMOOTH_FACTOR).toLong()
         smoothedPosition = next
+
+        // ⭐⭐ v1.20.5（第十一轮）：**实测平滑滞后，而不是写死 93ms**。
+        //
+        // ## 为什么必须实测
+        //
+        // 理论上稳态滞后 = pollMs × (1-α)/α（50ms 档 ≈ 93ms）。但那个公式
+        // 假设：①播放位置匀速推进 ②每次轮询都成功 ③α 恒定。
+        // 真机上这三条都可能不成立 —— 播放器上报不规律、某些轮询被跳过、
+        // 用户改档位时 α 与 pollMs 同时变。
+        //
+        // 用户明确要求「补偿时间每首歌每次播放单独计算，不能写死」。
+        // 而 `raw - prev` 恰好就是**当前这一刻的滞后量**，直接测它即可。
+        //
+        // ## 用什么统计量
+        //
+        // 用 **EMA（指数滑动平均）** 而不是"最后一次值"：
+        // 单次 `raw - prev` 含播放器上报噪声（±数毫秒），
+        // EMA 能把噪声压掉，同时跟踪缓慢变化。
+        //
+        // 系数取 0.05（约 20 次轮询 ≈ 1 秒的窗口）：
+        // 比平滑本身的 0.35 慢得多 —— 补偿量应当**稳**，不该跟着抖动跑。
+        if (!passthrough) {
+            val instantLag = raw - next          // 正值 = 平滑后落后于原始值
+            val prevEma = measuredSmoothLagEma
+            measuredSmoothLagEma = if (prevEma == null) {
+                instantLag.toDouble()
+            } else {
+                prevEma + (instantLag - prevEma) * LAG_EMA_ALPHA
+            }
+        }
         return next
+    }
+
+    /**
+     * 本次 `smooth` 是否走了直通（首帧 / 大跳变）。
+     *
+     * 直通时 `raw - next == 0`，若把它计入 EMA 会把测得的滞后**拉向 0**，
+     * 于是补偿量在每次 seek 之后都被冲淡一次。所以跳过直通帧。
+     */
+    private var passthrough: Boolean = false
+
+    /**
+     * 实测平滑滞后的 EMA（毫秒）。正 = 平滑后落后于原始位置。
+     *
+     * `null` 表示还没测够 —— 此时补偿量按 0 处理（不补偿）。
+     */
+    @Volatile
+    private var measuredSmoothLagEma: Double? = null
+
+    /**
+     * 当前应补偿的毫秒数（诊断与补偿共用同一个值）。
+     *
+     * 取 EMA 的四舍五入，并**限制在合理区间**：
+     * - 负值钳到 0（滞后不可能是负的；若测到负值说明数据异常）
+     * - 上限 [MAX_COMPENSATION_MS]（防止某次异常样本把补偿推爆）
+     */
+    fun measuredSmoothLagMs(): Long {
+        val ema = measuredSmoothLagEma ?: return 0L
+        return ema.roundToLong().coerceIn(0L, MAX_COMPENSATION_MS)
+    }
+
+    /** 换歌 / 改档位时清空测量 —— 新的一段应当重新测，不继承旧值。 */
+    fun resetSmoothLagMeasurement() {
+        measuredSmoothLagEma = null
+        passthrough = false
     }
 
     /** 通知兜底：没有 MediaSession 时用「通知发布时间 + 墙钟」估算进度。 */
@@ -683,6 +808,7 @@ object PlaybackMonitor {
         }
         if (info.key() != _track.value?.key()) {
             smoothedPosition = null
+            resetSmoothLagMeasurement()
             _track.value = info
         }
         _isPlaying.value = true
@@ -709,6 +835,8 @@ object PlaybackMonitor {
         _albumArtUri.value = null
         _albumArtOf.value = null
         _capabilities.value = TransportCapabilities()
+        // v1.20.5：播放停止/清空时一并清测量 —— 下次播放重新测
+        resetSmoothLagMeasurement()
         smoothedPosition = null
     }
 
@@ -725,6 +853,19 @@ object PlaybackMonitor {
      * 与 [positionMs] 的差 = 平滑滤波引入的滞后。
      * 生产代码**不应**读它 —— 动画应当跟随平滑后的值，否则会抖。
      */
+    /**
+     * 同步补偿开关（v1.20.5）。由 `SettingsStore` 的收集器在设置变化时调用。
+     *
+     * 切档位 / 改开关时**清空实测滞后** —— 新的一段配置要重新测，
+     * 继承旧值会让补偿量在切换瞬间偏掉。
+     */
+    internal fun applyLagFixSettings(noSmoothing: Boolean, compensate: Boolean) {
+        val changed = lagFixNoSmoothing != noSmoothing || lagFixCompensate != compensate
+        lagFixNoSmoothing = noSmoothing
+        lagFixCompensate = compensate
+        if (changed) resetSmoothLagMeasurement()
+    }
+
     fun rawPositionSample(): Long = rawPosition
 
     /**
@@ -744,6 +885,22 @@ object PlaybackMonitor {
     fun playOrPause() = MediaSessionWatcher.playOrPause(_isPlaying.value)
 
     private const val SMOOTH_FACTOR = 0.35f
+
+    /**
+     * 实测滞后 EMA 的系数（v1.20.5）。
+     *
+     * 0.05 ≈ 20 次轮询的窗口（50ms 档约 1 秒）。
+     * 比平滑本身的 0.35 慢得多 —— 补偿量要**稳**，不该跟着单次抖动跑。
+     */
+    private const val LAG_EMA_ALPHA = 0.05
+
+    /**
+     * 补偿量上限（毫秒）。
+     *
+     * 理论稳态滞后在 50ms 档约 93ms、200ms 档约 371ms。
+     * 取 500 覆盖全部档位，同时挡住"某次异常样本把补偿推爆"。
+     */
+    private const val MAX_COMPENSATION_MS = 500L
     private const val SMOOTH_SNAP_THRESHOLD_MS = 1500L
     private const val FALLBACK_MAX_AGE_MS = 120_000L
 

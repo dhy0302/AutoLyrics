@@ -29,6 +29,64 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.128 · build206
+
+### 🔧 The overlay forgot where you put it, and two switches for the lag / 悬浮窗忘了你放在哪；两个滞后开关
+
+**English**
+
+Two things. The overlay position was never saved while dragging, and the smoothing lag now has two
+opt-in fixes.
+
+**The overlay reset to the top.** `overlayY` was written to settings in exactly one place — when the
+window was hidden. Dragging only changed the window's live position, in memory. So: drag it to the
+middle, lock it, let Android reclaim the process in the background, reopen — `show()` is called with
+the value from the last time the window was hidden, or with the default of 120px if that never
+happened. 120px is near the top. That is the bug you saw.
+
+Position is now persisted as you drag, throttled to one write per 8px so a drag does not fire the
+settings flow on every frame.
+
+**Two switches for the lag**, under Time precision.
+
+Turning smoothing off removes the lag outright — it is the only one of the two without a transient
+side effect. Compensating keeps the jitter filtering and shifts ahead by a measured amount, at the
+cost of running slightly ahead for about a third of a second after a seek.
+
+**The compensation is measured, not fixed.** Theory says `pollMs × (1-α)/α`, which is 93ms at 50ms
+and 371ms at 200ms — a single constant would be wrong in two of the three modes. The clock measures
+`raw − smoothed` as it runs and averages it, so the amount follows the actual behaviour of that
+track. It is reset on every track change, on pause, and when either switch is touched, so no track
+inherits another's measurement.
+
+Both switches off keeps the previous behaviour exactly. Both on: switching smoothing off wins,
+because with no filter there is nothing to compensate.
+
+**中文**
+
+两件事。拖动时悬浮窗位置从未被保存；平滑滞后现在有两个可选修正。
+
+**悬浮窗跳回上方。** `overlayY` 只在一个地方写入设置 —— 窗口被隐藏时。拖动只改变窗口在内存里的
+实时位置。于是：拖到屏幕中部、锁定、让 Android 在后台回收进程、重新打开 ——
+`show()` 拿到的是上次隐藏时的值，若从未隐藏过则是默认的 120px。而 120px 靠近顶部。
+这就是你看到的问题。
+
+现在拖动过程中就会保存，并按每 8px 节流一次，避免拖动时每帧都触发一遍设置流。
+
+**两个滞后开关**，放在「时间精度」下。
+
+关掉平滑直接消除滞后 —— 两者之中只有它没有过渡期副作用。补偿则保留抖动过滤，按实测的滞后量
+前移，代价是快进/快退之后约三分之一秒内会略微超前。
+
+**补偿量是测出来的，不是固定的。** 理论值是 `pollMs × (1-α)/α`，50ms 档 93ms、
+200ms 档 371ms —— 写死一个常量在三个档位里会错两个。时钟在运行中测量 `raw − smoothed`
+并取平均，所以补偿量跟随那一首歌的实际表现。换歌、暂停、以及拨动任一开关时都会清零重测，
+不会让一首歌继承另一首的测量值。
+
+两个开关都关就是原来的行为。两个都开时「关闭平滑」优先 —— 没有滤波就没有需要补的东西。
+
+---
+
 ## v1.19.127 · build205
 
 ### Fixes: the sanity check could never fire / 那个合理性检查永远不会触发

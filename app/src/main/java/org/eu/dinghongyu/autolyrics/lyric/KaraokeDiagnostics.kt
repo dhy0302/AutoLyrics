@@ -187,6 +187,20 @@ data class KaraokeSnapshot(
      * -1 = 从未更新。
      */
     val positionAgeMs: Long = -1L,
+
+    /**
+     * **实测**的平滑滞后补偿量（毫秒，v1.20.5）。
+     *
+     * 不是常量 —— `PlaybackMonitor` 在每次 `smooth()` 时测 `raw - smoothed`
+     * 并取 EMA，换歌/暂停/改档位时清零重测。
+     *
+     * 它同时是诊断读数与补偿量：两者用同一个值，避免"显示的"和"用的"不是一回事。
+     */
+    val measuredSmoothLagMs: Long = 0L,
+    /** A 开关当前状态。 */
+    val lagFixNoSmoothing: Boolean = false,
+    /** B 开关当前状态。 */
+    val lagFixCompensate: Boolean = false,
     /** 是否正在播放。 */
     val playing: Boolean,
     /**
@@ -456,6 +470,9 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 smoothing = mode.smoothing,
                 rawPositionMs = PlaybackMonitor.rawPositionSample(),
                 positionAgeMs = PlaybackMonitor.positionAgeMs(),
+                measuredSmoothLagMs = PlaybackMonitor.measuredSmoothLagMs(),
+                lagFixNoSmoothing = PlaybackMonitor.lagFixNoSmoothing,
+                lagFixCompensate = PlaybackMonitor.lagFixCompensate,
 
                 lineIndex = idx,
                 lineTimeMs = line?.timeMs ?: -1L,

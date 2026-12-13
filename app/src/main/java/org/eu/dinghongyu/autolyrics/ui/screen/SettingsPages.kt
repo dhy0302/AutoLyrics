@@ -571,6 +571,60 @@ fun EngineSettings() {
         }
         HintText(s.precisionMode.desc)
 
+        // ⭐⭐ v1.20.5（第十一轮）：平滑滞后的两个可选修复。
+        //
+        // ## 为什么需要开关而不是直接改掉
+        //
+        // 真机数据显示：时钟对播放位置的跟踪误差只有 1ms，但用户仍感觉
+        // 逐字"比实际唱得慢"。定位到 PRECISE 档的一阶低通带来约 93ms
+        // 稳态滞后（pollMs × (1-α)/α）。
+        //
+        // 但"关掉平滑"和"补偿滞后"都会改变时间轴行为 ——
+        // 按项目纪律，这种改变必须由用户主动选择，不能静默生效。
+        GroupHeader(tr("逐字同步修正", "Karaoke sync fix", "逐字同步修正"))
+        SettingCard {
+            SwitchRow(
+                label = tr("关闭进度平滑", "Disable position smoothing", "關閉進度平滑"),
+                subtitle = tr(
+                    "去掉约 90ms 的平滑滞后。若逐字看起来偏慢，先试这个。",
+                    "Removes the ~90 ms smoothing lag. Try this first if the wipe runs late.",
+                    "去掉約 90ms 的平滑滯後。若逐字看起來偏慢，先試這個。",
+                ),
+                checked = s.lagFixNoSmoothing,
+            ) { v -> SettingsStore.update { it.copy(lagFixNoSmoothing = v) } }
+
+            SwitchRow(
+                label = tr("补偿平滑滞后", "Compensate smoothing lag", "補償平滑滯後"),
+                subtitle = tr(
+                    "保留抖动过滤，用实测滞后量前移。每首歌每次播放单独测量。",
+                    "Keeps jitter filtering; shifts ahead by the measured lag, re-measured each track and each play.",
+                    "保留抖動過濾，用實測滯後量前移。每首歌每次播放單獨測量。",
+                ),
+                checked = s.lagFixCompensate,
+            ) { v -> SettingsStore.update { it.copy(lagFixCompensate = v) } }
+        }
+        HintText(
+            if (s.lagFixNoSmoothing) {
+                tr(
+                    "已关闭平滑：滞后消失，但播放器上报抖动可能让字轻微闪动。两个都开时以本项为准。",
+                    "Smoothing off: the lag is gone, but jitter may make words flicker slightly. This takes precedence if both are on.",
+                    "已關閉平滑：滯後消失，但播放器上報抖動可能讓字輕微閃動。兩個都開時以本項為準。",
+                )
+            } else if (s.lagFixCompensate) {
+                tr(
+                    "已开启补偿：补偿量由运行时实测（非固定值）。快进/快退后约 0.3 秒内可能略超前。",
+                    "Compensation on: the amount is measured at runtime, not fixed. For about 0.3 s after a seek the wipe may run slightly ahead.",
+                    "已開啟補償：補償量由執行時實測（非固定值）。快進／快退後約 0.3 秒內可能略超前。",
+                )
+            } else {
+                tr(
+                    "两项都关时保持原行为。若不确定，先只开「关闭进度平滑」—— 它没有过渡期副作用。",
+                    "Both off keeps the original behaviour. If unsure, try only \"Disable position smoothing\" — it has no transient side effect.",
+                    "兩項都關時保持原行為。若不確定，先只開「關閉進度平滑」—— 它沒有過渡期副作用。",
+                )
+            },
+        )
+
         GroupHeader(tr("时间校准", "Time calibration", "時間校準"))
         SettingCard {
             SliderRow(

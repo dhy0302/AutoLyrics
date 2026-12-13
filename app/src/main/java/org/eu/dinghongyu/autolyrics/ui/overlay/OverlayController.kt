@@ -168,6 +168,14 @@ object OverlayController {
                 applyOnMain {
                     if (shouldShow && window == null) {
                         window = OverlayWindow(app).also {
+                            // ⭐ v1.20.5：拖动时就把位置存下来。
+                            //
+                            // 修复前只有 `hide()` 分支会保存，于是"拖动 → 锁定 →
+                            // 进程被回收 → 重开"这条路径上位置全丢，窗口回到
+                            // 设置里的旧值（默认 120px，用户看到的就是"贴到上面"）。
+                            it.onYChanged = { y ->
+                                SettingsStore.update { s -> s.copy(overlayY = y) }
+                            }
                             it.show(settings.overlayY)
                             it.setLocked(settings.overlayLocked)
                         }
