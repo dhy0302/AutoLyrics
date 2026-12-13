@@ -358,7 +358,11 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 // 显示一个猜测的格式名比显示"未知"更糟：读者会据此推断
                 // "这条数据是 QRC 所以应该准" —— 而那正是我们要验证的假设。
                 sourceId = st.fromSourceId.orEmpty().ifBlank { st.lyric?.sourceId.orEmpty() },
-                formatName = "unknown（解析后不保留 RawFormat）",
+                formatName = org.eu.dinghongyu.autolyrics.i18n.tr(
+                    "未知（解析后不保留 RawFormat）",
+                    "unknown (RawFormat not kept after parsing)",
+                    "未知（解析後不保留 RawFormat）",
+                ),
                 rawLineStartHint = line?.timeMs ?: -1L,
             ),
             System.nanoTime(),

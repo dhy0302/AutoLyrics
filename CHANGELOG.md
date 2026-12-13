@@ -29,6 +29,30 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.122 · build200
+
+### Fixes: diagnostic text leaked Chinese into English builds / 诊断文本在英文模式下漏出中文
+
+**English**
+
+Follow-up to the diagnostic channel. No behaviour change.
+
+The copied snapshot used Chinese section headers and direction notes. Those are developer-facing
+text, but they still showed up in an English-language build — the checker flagged nine strings.
+The copied block is now plain English throughout, since it is machine-readable output that a reader
+will paste into an issue, and mixing languages there helps nobody. The one genuinely user-visible
+field — the raw-format label — goes through the translation helper like everything else.
+
+**中文**
+
+诊断通道的后续修正。行为不变。
+
+复制出的快照里用了中文的段落标题与方向说明。那是给开发者看的文本，但在英文语言环境下仍然会显示
+中文 —— 检查脚本标出了九处。现在复制块整体改为英文：它是要被粘进问题单的机器可读输出，
+中英混排对谁都没好处。唯一真正面向用户的字段 —— 原始格式标签 —— 照常走翻译函数。
+
+---
+
 ## v1.19.121 · build199
 
 ### 🔬 A diagnostic channel for the karaoke clock / 逐字时钟的诊断通道
