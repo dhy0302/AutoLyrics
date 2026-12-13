@@ -1582,12 +1582,27 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
      * 播放位置推算：播放器只在状态变化/定期广播时上报 position，
      * 播放中需要用「上报时刻到现在的墙钟时间」补上差值。
      */
-    private fun estimatePosition(stateCode: Int, reported: Long, updateTime: Long): Long {
-        if (reported < 0) return 0L
-        if (stateCode != PlaybackState.STATE_PLAYING || updateTime <= 0L) return reported
-        val elapsed = (SystemClock.elapsedRealtime() - updateTime).coerceAtLeast(0L)
-        return reported + elapsed
-    }
+    /**
+     * 位置外推（v1.21.0 第十二轮任务六：改为委托给 [PositionEstimator]）。
+     *
+     * ## 为什么抽出去
+     *
+     * 这段是整条时间轴的起点，却因为依赖 `SystemClock.elapsedRealtime()`
+     * 而**无法单元测试**。抽成纯函数后时间源变成参数，
+     * 边界（暂停 / 无效值 / 时钟回退）可以被完整覆盖。
+     *
+     * ## 这里只负责把 Android 的 state 码翻译成布尔
+     *
+     * `PositionEstimator` 不引用 `PlaybackState.STATE_*` ——
+     * 那是 Android 类型，会把纯函数拖回 JVM 不可测的境地。
+     */
+    private fun estimatePosition(stateCode: Int, reported: Long, updateTime: Long): Long =
+        PositionEstimator.estimate(
+            playing = stateCode == PlaybackState.STATE_PLAYING,
+            reported = reported,
+            updateTime = updateTime,
+            now = SystemClock.elapsedRealtime(),
+        )
 
     private fun hasAction(state: PlaybackState?, action: Long): Boolean =
         state?.actions?.let { it and action != 0L } ?: false

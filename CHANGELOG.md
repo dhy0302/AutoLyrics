@@ -29,6 +29,48 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.138 · build216
+
+### 🧱 Two pieces of logic moved somewhere they can be tested / 两段逻辑搬到了能被测试的地方
+
+**English**
+
+Refactor only. Behaviour is unchanged, and one test proves it.
+
+The position extrapolation decides where playback actually is, and every downstream layer — the wipe,
+the line switch, the progress bar — is built on that number. A 300ms error there would look exactly
+like a broken parser and would affect every lyric source at once. It had never been tested, because it
+read the system clock directly and could not run outside Android.
+
+The clock is a parameter now, so the boundaries are covered: paused must not extrapolate, a missing
+update time must not either, a negative reported position becomes zero, and a clock that appears to
+run backwards does not move the position backwards. One test replays 240 input combinations against
+the old implementation to show the values are identical.
+
+The lyric-quality checks decide what gets written to the 30-day cache. Getting one wrong is not a
+one-off: a placeholder stored as real lyrics shows "no lyrics" for a month, and a network failure
+stored as "this song has none" blocks retries for three days. Users cannot recover from either by
+themselves, because nothing suggests the cache is at fault. Those are pure functions now, with the
+three categories kept apart — placeholder, text-only fallback, and usable lyrics.
+
+**中文**
+
+仅重构。行为未变，而且有一个测试证明这一点。
+
+位置外推决定播放实际到了哪里，而下游每一层 —— 羽化、行切换、进度条 —— 都建立在这个数字上。
+那里差 300 毫秒，看起来会和解析器坏掉一模一样，而且会同时影响所有歌词源。
+它此前从未被测试过，因为它直接读系统时钟，在 Android 之外跑不起来。
+
+现在时钟是参数，边界都覆盖了：暂停不得外推、缺少上报时刻不得外推、上报位置为负归零、
+时钟看起来倒退时位置不倒退。有一个测试把 240 组输入对着旧实现回放，证明取值完全相同。
+
+歌词质量判定决定什么会被写进 30 天缓存。判错一次不是一次性的：占位歌词被当成真歌词存下，
+这首歌就会显示一个月"暂无歌词"；网络失败被当成"确实没有"，就会阻断重试三天。
+两种情况用户都无法自行恢复，因为没有任何迹象指向缓存。这些现在是纯函数，
+三类被分得很清楚 —— 占位、纯文本降级、可用歌词。
+
+---
+
 ## v1.19.137 · build215
 
 ### Fixes: two clocks were being subtracted from each other / 两个时钟被互相减了

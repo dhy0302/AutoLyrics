@@ -128,8 +128,8 @@ object LyricRepository {
     /** 候选池准入底线（= [SCORE_LADDER] 最后一项）。 */
     val minAcceptScore: Double get() = MIN_ACCEPT_SCORE
 
-    /** 少于该行数视为无效歌词（多为「纯音乐，请欣赏」占位）。 */
-    private const val MIN_VALID_LINES = 2
+    // v1.21.0：MIN_VALID_LINES 已随 isPlaceholder 移到 LyricQuality。
+    // 保留这条注释是为了让后来者知道行数阈值去了哪，而不是以为被删掉了。
 
     /** 单个源最多尝试的候选数（按匹配度降序），兼顾命中率与请求量。 */
     private val MAX_CANDIDATES_PER_SOURCE: Int get() = CandidateMatcher.MAX_CANDIDATES_PER_SOURCE
@@ -1092,18 +1092,13 @@ object LyricRepository {
      *
      * **纯文本不属于占位**——它有内容，只是不能滚动。所以这里对纯文本返回 false。
      */
-    private fun isPlaceholder(lyric: Lyric): Boolean {
-        // 有纯文本 ⇒ 有内容 ⇒ 不是占位（但不等于"命中"，见 isPlainTextFallback）
-        if (!lyric.plainText.isNullOrBlank()) return false
-        if (lyric.lines.isEmpty()) return true
-        if (lyric.lines.size < MIN_VALID_LINES) {
-            val txt = lyric.lines.firstOrNull()?.text.orEmpty()
-            // 这是内容识别标记（歌词正文里就写「暂无歌词」），不是界面文案
-            return txt.contains("暂无歌词") || txt.contains("纯音乐") ||  // I18N_DATA
-                txt.contains("instrumental")
-        }
-        return false
-    }
+    /**
+     * v1.21.0（第十二轮任务六）：实现已移到 [LyricQuality.isPlaceholder]。
+     *
+     * 抽出的理由：这组判据决定"是否写 30 天缓存"，判错一次会让某首歌
+     * 连续 30 天显示"暂无歌词"，且很难回溯。抽成纯函数后可逐条测边界。
+     */
+    private fun isPlaceholder(lyric: Lyric): Boolean = LyricQuality.isPlaceholder(lyric)
 
     /**
      * **纯文本降级**：有文本内容但没有时间轴。
@@ -1274,11 +1269,9 @@ object LyricRepository {
         if (lines.isNotEmpty()) this
         else LyricParser.parse(raw.main, raw.translation, sourceId)
 
-    internal fun shouldCacheToTimelineSlot(result: LyricResult): Boolean {
-        if (result.networkFailed) return false
-        val lyric = result.lyric ?: return true   // 空结果 → 负缓存
-        return !isPlainTextFallback(lyric)
-    }
+    /** v1.21.0：实现已移到 [LyricQuality.shouldCacheToTimelineSlot]。 */
+    internal fun shouldCacheToTimelineSlot(result: LyricResult): Boolean =
+        LyricQuality.shouldCacheToTimelineSlot(result)
 
     private fun pruneDiskCache() = diskCache.prune()
 
