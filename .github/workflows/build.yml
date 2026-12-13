@@ -281,6 +281,33 @@ jobs:
       - name: 运行单元测试（纯逻辑，无网络无设备）
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
+      # v1.20.6（第十轮任务一）：候选匹配审计报表。
+      #
+      # 审计测试把报表写到 build/audit-reports/，因为它们主要是给人看的，
+      # 不是断言。CI 默认不显示 println，所以两件事都要做：
+      # · 打进日志（方便直接在页面上看）
+      # · 上传 artifact（方便下载完整版）
+      - name: 输出候选匹配审计报表
+        if: always()
+        run: |
+          F=app/build/audit-reports/candidate-matcher-audit.txt
+          if [ -f "$F" ]; then
+            echo "=== 候选匹配审计报表 ==="
+            cat "$F"
+            echo "=== 报表结束 ==="
+          else
+            echo "::warning::未找到审计报表（CandidateMatcherAuditTest 是否执行？）"
+          fi
+
+      - name: 上传候选匹配审计报表
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: candidate-matcher-audit
+          path: app/build/audit-reports/
+          retention-days: 30
+          if-no-files-found: warn
+
       # v1.19.72：单测失败时把完整错误打印出来。
       # Gradle 默认只显示 "InvalidTestClassError"，不带 JUnit 收集的具体问题
       # （哪个方法、什么原因），排查只能靠猜，代价是一轮 CI。

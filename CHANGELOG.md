@@ -29,6 +29,29 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.114 · build192
+
+### 🔬 The audit report now reaches CI / 审计报表现在能看到了
+
+**English**
+
+Test and CI plumbing only. No production change.
+
+The previous build wrote the matching audit to standard output, which CI does not show by default —
+so the numbers existed but nobody could read them. The report is now also written to
+`build/audit-reports/` and surfaced two ways: printed into the log, and uploaded as an artifact.
+It runs on every build, including failing ones, so a red run still leaves the audit behind.
+
+**中文**
+
+只改测试与 CI 管道。生产代码无改动。
+
+上一版把匹配审计打到标准输出，而 CI 默认不显示 println —— 数字存在，但没人看得到。
+现在报表同时写入 `build/audit-reports/`，并以两种方式呈现：打进日志、上传 artifact。
+每次构建都跑，失败的构建也跑，所以红的那一轮同样会把审计结果留下来。
+
+---
+
 ## v1.19.113 · build191
 
 ### 🔬 An audit harness for candidate matching, and no change to it / 候选匹配的量化审计工具，以及零改动

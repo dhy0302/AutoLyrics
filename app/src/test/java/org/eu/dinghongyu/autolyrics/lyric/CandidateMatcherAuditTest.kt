@@ -254,7 +254,18 @@ class CandidateMatcherAuditTest {
         }
         lines.appendLine("=".repeat(150))
 
-        println(lines.toString())
+        val report = lines.toString()
+        // 1) 打到 stdout（本地 --info 时可见）
+        println(report)
+        // 2) 同时落盘 —— CI 默认不显示 println，靠 artifact 取报表。
+        //
+        //    路径放在 build/ 下（Gradle 自己会清理，不会进 git）。
+        //    写失败不应让测试失败：报表是诊断产物，不是测试目标。
+        runCatching {
+            val dir = java.io.File("build/audit-reports")
+            dir.mkdirs()
+            java.io.File(dir, "candidate-matcher-audit.txt").writeText(report, Charsets.UTF_8)
+        }
     }
 
     /**
