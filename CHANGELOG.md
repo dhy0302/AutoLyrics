@@ -29,6 +29,53 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.134 · build212
+
+### 📋 Four tracks of real data: what they show and what they do not / 四首歌的真实数据：说明了什么，没说明什么
+
+**English**
+
+Documentation only.
+
+Across four tracks and 28 settled lines, three were overrun — and all three came from the same
+song, at 291, 295 and 300 milliseconds. The other three tracks produced none. So the problem is
+real but not systemic: it belongs to particular lines in particular songs.
+
+What causes those three: the last syllable genuinely runs about 0.3s past the start of the next
+line. The overlap is in the upstream data, not introduced by parsing — the line's declared end and
+the last word's end agree to within 0–9ms in every track sampled, so nothing was lost on the way in.
+
+The clock is behaving. Every resync beyond the 80ms threshold measured 81–100ms, meaning it was
+corrected the moment it drifted past the threshold and never got further. One −541ms appears at
+0.28s into a track and never again — a start-up transient.
+
+Two gaps of ten and seventeen seconds, which look alarming as negative numbers, are instrumental
+breaks; nothing is missing there.
+
+What this data cannot say: whether the wipe actually failed to finish on those three lines. Data
+overlap and an unfinished animation look identical on screen and only the second is what you see.
+That measurement exists in the current build and needs one more capture.
+
+**中文**
+
+仅文档。
+
+四首歌、28 个结算行，其中三行发生超出 —— 且三行全部来自同一首歌，值分别是 291、295、300 毫秒。
+其余三首一次都没有。所以这个问题是真实的，但不是系统性的：它属于特定歌曲里的特定行。
+
+那三行的成因：末字确实拖过下一行起点约 0.3 秒。重叠在**上游数据**里，不是解析引入的 ——
+所有采样过的歌里，行声明结束与末字结束都吻合到 0~9 毫秒，说明数据进来时什么都没丢。
+
+时钟的表现是正常的。所有超过 80ms 阈值的重同步实测都在 81~100ms —— 说明它一漂过阈值就被纠正，
+从未漂得更远。有一次 −541ms 出现在歌曲第 0.28 秒，之后再没出现，那是启动瞬态。
+
+两处十秒和十七秒的空档，作为负数看着吓人，其实是间奏，那里没有缺失。
+
+这份数据**回答不了**的：那三行上羽化到底有没有走完。数据重叠与动画没走完在屏幕上看起来一样，
+而你看到的是后者。那个测量在当前版本里已经有了，还需要再采一次。
+
+---
+
 ## v1.19.133 · build211
 
 ### Fixes: a test passed an Int where a Long was needed / 一个测试把 Int 传给了 Long 参数
