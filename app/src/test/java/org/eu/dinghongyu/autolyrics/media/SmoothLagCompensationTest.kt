@@ -218,4 +218,51 @@ class SmoothLagCompensationTest {
     private fun assertTrue(msg: String, condition: Boolean) {
         org.junit.Assert.assertTrue(msg, condition)
     }
+
+    // ============ v1.21.1：防"测试与生产常量脱节" ============
+
+    /**
+     * ⭐⭐⭐ **本文件里的常量必须与生产实现一致**。
+     *
+     * ## 为什么需要这条
+     *
+     * 本文件是**模拟**生产算法，而不是调用它 —— 因为
+     * `PlaybackMonitor.smooth()` 是 private 且依赖 `SystemClock`，
+     * JVM 里跑不起来。
+     *
+     * 模拟的代价是：有人改了 `SMOOTH_FACTOR`，这里的公式仍按旧值算，
+     * **测试照样全绿**，但它验证的已经不是生产行为了。
+     *
+     * 这条**直接引用**生产常量做对照（不是反射 —— `const` 会被内联，
+     * 反射读字段不可靠）。一旦有人改了常量而没同步这里，它立刻红。
+     *
+     * 它防不住"两边都改但改错了"，但能防住最常见的那种：只改生产、忘了测试。
+     */
+    @Test
+    fun constantsMatchProduction() {
+        assertEquals(
+            "测试里的 alpha 必须等于生产的 SMOOTH_FACTOR",
+            0.35,
+            PlaybackMonitor.SMOOTH_FACTOR.toDouble(),
+            1e-6,
+        )
+        assertEquals(
+            "测试里的 snap 必须等于生产的 SMOOTH_SNAP_THRESHOLD_MS",
+            1_500.0,
+            PlaybackMonitor.SMOOTH_SNAP_THRESHOLD_MS.toDouble(),
+            1e-6,
+        )
+        assertEquals(
+            "EMA 系数必须等于生产的 LAG_EMA_ALPHA",
+            0.05,
+            PlaybackMonitor.LAG_EMA_ALPHA,
+            1e-6,
+        )
+        assertEquals(
+            "补偿上限必须等于生产的 MAX_COMPENSATION_MS",
+            500.0,
+            PlaybackMonitor.MAX_COMPENSATION_MS.toDouble(),
+            1e-6,
+        )
+    }
 }

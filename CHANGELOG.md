@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.144 · build222
+
+### 🧪 A test that could silently stop testing the right thing / 一个可能悄悄失去意义的测试
+
+**English**
+
+The lag-compensation test simulates the production algorithm rather than calling it — `smooth()` is
+private and reads the system clock, so it cannot run outside Android. Simulation has a cost: change
+`SMOOTH_FACTOR` in the implementation and the test keeps computing with the old value and stays
+green, while no longer verifying the code that ships.
+
+Those four constants are `internal` now instead of `private`, and the test references them directly.
+Reflection would not have worked — `const` values are inlined at the call site, so the field can be
+absent when read reflectively. A compile-time reference fails the build if the constant is renamed,
+and fails the test if its value changes.
+
+It cannot catch someone changing both sides and getting the pairing wrong. It does catch the common
+case: production changed, test forgotten.
+
+**中文**
+
+滞后补偿测试是**模拟**生产算法，而不是调用它 —— `smooth()` 是 private 且读系统时钟，
+在 Android 之外跑不起来。模拟有代价：把实现里的 `SMOOTH_FACTOR` 改掉，
+测试仍按旧值计算、仍然是绿的，但它验证的已经不再是将要发布的代码。
+
+那四个常量现在是 `internal` 而不是 `private`，测试直接引用它们。
+用反射不行 —— `const` 会在调用点内联，反射读字段时可能根本不存在。
+编译期的引用在常量被改名时构建失败，在值变化时测试失败。
+
+它挡不住"两边都改了、但配对改错了"。它能挡住常见的那种：生产改了，测试忘了。
+
+---
+
 ## v1.19.143 · build221
 
 ### Fixes: the diagnostic switch did not prevent the work / 那个开关没有真的省下开销

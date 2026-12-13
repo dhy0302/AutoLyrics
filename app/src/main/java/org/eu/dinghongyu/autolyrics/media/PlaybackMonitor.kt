@@ -884,7 +884,15 @@ object PlaybackMonitor {
     fun skipToNext() = MediaSessionWatcher.skipToNext()
     fun playOrPause() = MediaSessionWatcher.playOrPause(_isPlaying.value)
 
-    private const val SMOOTH_FACTOR = 0.35f
+    /**
+     * 一阶低通系数（α）。
+     *
+     * ⚠️ v1.21.1：从 `private` 改为 `internal` ——
+     * `SmoothLagCompensationTest` 是**模拟**本算法（本函数 private 且依赖
+     * SystemClock，JVM 跑不起来），需要引用真实常量来防止"改了生产忘了测试"。
+     * 用编译期引用而不是反射：`const` 会被内联，反射读字段不可靠。
+     */
+    internal const val SMOOTH_FACTOR = 0.35f
 
     /**
      * 实测滞后 EMA 的系数（v1.20.5）。
@@ -892,7 +900,7 @@ object PlaybackMonitor {
      * 0.05 ≈ 20 次轮询的窗口（50ms 档约 1 秒）。
      * 比平滑本身的 0.35 慢得多 —— 补偿量要**稳**，不该跟着单次抖动跑。
      */
-    private const val LAG_EMA_ALPHA = 0.05
+    internal const val LAG_EMA_ALPHA = 0.05
 
     /**
      * 补偿量上限（毫秒）。
@@ -900,8 +908,8 @@ object PlaybackMonitor {
      * 理论稳态滞后在 50ms 档约 93ms、200ms 档约 371ms。
      * 取 500 覆盖全部档位，同时挡住"某次异常样本把补偿推爆"。
      */
-    private const val MAX_COMPENSATION_MS = 500L
-    private const val SMOOTH_SNAP_THRESHOLD_MS = 1500L
+    internal const val MAX_COMPENSATION_MS = 500L
+    internal const val SMOOTH_SNAP_THRESHOLD_MS = 1500L
     private const val FALLBACK_MAX_AGE_MS = 120_000L
 
     /**
