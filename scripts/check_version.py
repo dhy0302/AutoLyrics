@@ -18,6 +18,21 @@ Release 正文抽错段落后又要手工修。这类错误 CI 不会报，
 4. CHANGELOG 段落非空（防止只有标题没有内容就发版）
 
 退出码：0 = 全部通过；1 = 有不一致（CI 里应阻断发布）。
+
+两种模式：
+
+1. **默认**（本地/CI 的"提交前"检查）：只校验文档之间是否自洽。
+   此时产物还没构建，无法知道真实体积，第 6 项只能比对"两份文档写的同一个数"。
+
+2. **`--verify-sizes <release_bytes> <debug_bytes>`**（CI 构建完成后调用）：
+   把文档里的体积数字**与实际 APK 字节数**比对。
+   这一步才是"文档是否等于现实"，默认模式做不到。
+
+   CI 里这样调：
+   ```
+   python scripts/check_version.py \
+       --verify-sizes "$(stat -c%s dist/*release.apk)" "$(stat -c%s dist/*debug.apk)"
+   ```
 """
 import os
 import re
@@ -32,6 +47,17 @@ APP = ROOT
 
 errors = []
 notes = []
+
+# v1.20.4：--verify-sizes <release_bytes> <debug_bytes>
+# 有值时，第 6 项从"两份文档互相一致"升级为"与实际产物一致"。
+_VERIFY_SIZES = None
+if '--verify-sizes' in sys.argv:
+    _i = sys.argv.index('--verify-sizes')
+    try:
+        _VERIFY_SIZES = (int(sys.argv[_i + 1]), int(sys.argv[_i + 2]))
+    except (IndexError, ValueError):
+        print('用法：check_version.py --verify-sizes <release_bytes> <debug_bytes>')
+        sys.exit(2)
 
 
 def read(rel):
@@ -171,8 +197,52 @@ if en_sizes and zh_sizes:
             f'README 体积数字中英不一致：EN={en_sizes[0]}/{en_sizes[1]} MB，'
             f'ZH={zh_sizes[0]}/{zh_sizes[1]} MB'
         )
+    elif _VERIFY_SIZES is None:
+        # 没有真实产物时只能做到这一步 —— 但**必须把话说清楚**，
+        # 否则读到 "✓" 的人会以为数字已经核实过。
+        print(f'README 体积数字: {en_sizes[0]}/{en_sizes[1]} MB ✓（仅中英一致，未核对实际产物）')
     else:
-        print(f'README 体积数字: {en_sizes[0]}/{en_sizes[1]} MB ✓')
+        # ⭐ v1.20.4：与**真实 APK 字节数**比对。
+        #
+        # ## 为什么这一步必须存在
+        #
+        # 修复前只校验「两份手写文档写的同一个数」。两份都写错的概率很高
+        #（同一次手改同步到两处），而校验器给绿灯 —— 那是"验证两个错误是否一致"。
+        #
+        # 实证：v1.19.106 之前 README 写 2.2/18.1 MB，实际 2.28/18.34，
+        # 偏差约 10%，`check_version.py` 一直是绿的。
+        #
+        # ## 容差 0.15 MB
+        #
+        # 文档写的是"约 x.x MB"（一位小数），而字节数换算会有小数。
+        # 0.15 足够吸收"四舍五入到一位小数"的误差（最大 0.05）
+        # 加上 APK 每次构建的极小波动，又能抓住 10% 这种量级错误。
+        real_release, real_debug = _VERIFY_SIZES
+        tol_mb = 0.15
+        for label, (doc_r, doc_d), real_r, real_d in (
+            ('README', en_sizes, real_release, real_debug),
+            ('README_ZH', zh_sizes, real_release, real_debug),
+        ):
+            doc_release = float(doc_r)
+            doc_debug = float(doc_d)
+            real_release_mb = real_r / (1024 * 1024)
+            real_debug_mb = real_d / (1024 * 1024)
+
+            if abs(doc_release - real_release_mb) > tol_mb:
+                errors.append(
+                    f'{label} 的 release 体积写的是 {doc_release} MB，'
+                    f'实际 {real_release_mb:.2f} MB（差 {abs(doc_release - real_release_mb):.2f} MB）'
+                )
+            if abs(doc_debug - real_debug_mb) > tol_mb:
+                errors.append(
+                    f'{label} 的 debug 体积写的是 {doc_debug} MB，'
+                    f'实际 {real_debug_mb:.2f} MB（差 {abs(doc_debug - real_debug_mb):.2f} MB）'
+                )
+        if not any('体积写的是' in e for e in errors):
+            print(
+                f'README 体积与实际产物一致: '
+                f'{real_release_mb:.2f}/{real_debug_mb:.2f} MB ✓'
+            )
 else:
     notes.append('README 体积数字提取失败（EN 或 ZH 格式变化？）')
 
@@ -319,6 +389,59 @@ for doc in ('README.md', 'README_ZH.md'):
         )
     else:
         print(f'{doc} compileSdk/targetSdk: {dc}/{dt} ✓')
+
+# ---------- 8. 版本号单调递增（v1.20.4 加入）----------
+#
+# 【为什么需要这一段】
+# 版本号是**手改一行**：`versionCode = 184`。而 check_version.py 此前
+# 只校验"三处一致"，**不校验是否比上次大**。
+#
+# 后果：重复 184 时脚本照样给绿灯，直到 GitHub 上出现
+# "同 tag 挂多个不同 SHA 的 APK"——那时用户无法判断该装哪个。
+#
+# 历史实证：v1.19.69 / v1.19.68 / v1.19.67 / v1.19.57 都曾一版多个包。
+#
+# 【怎么比】
+# 优先用 git：若 HEAD 与 HEAD~1 的 versionCode 都在，要求严格递增。
+# 没有 git（如源码压缩包）时跳过并**明确提示**，不静默放行。
+
+def _git_version_codes():
+    """返回 (当前, 上一提交) 的 versionCode；拿不到返回 (None, None)。"""
+    import subprocess
+    try:
+        cur = subprocess.run(
+            ['git', 'show', 'HEAD:app/build.gradle.kts'],
+            capture_output=True, text=True, timeout=10,
+        )
+        prev = subprocess.run(
+            ['git', 'show', 'HEAD~1:app/build.gradle.kts'],
+            capture_output=True, text=True, timeout=10,
+        )
+        if cur.returncode != 0 or prev.returncode != 0:
+            return None, None
+        c = _first(r'versionCode\s*=\s*(\d+)', cur.stdout)
+        p = _first(r'versionCode\s*=\s*(\d+)', prev.stdout)
+        return (int(c) if c else None, int(p) if p else None)
+    except Exception:
+        return None, None
+
+_cur_vc, _prev_vc = _git_version_codes()
+if _cur_vc is None or _prev_vc is None:
+    notes.append('无法用 git 比较 versionCode（非 git 环境或首次提交），跳过单调性检查')
+elif _cur_vc < _prev_vc:
+    errors.append(
+        f'versionCode 回退：{_prev_vc} → {_cur_vc}。'
+        f'已发布的构建号不能重复使用（同 tag 会挂多个不同 SHA 的 APK）'
+    )
+elif _cur_vc == _prev_vc:
+    # 允许「只改文档」的提交保持同号，但**必须**在 CHANGE 里说明；
+    # 这里只提示不失败，真正的硬闸门在 Release 步骤（检查 tag 是否已存在）。
+    notes.append(
+        f'versionCode 未变（{_cur_vc}）。若本次提交含生产代码改动，'
+        f'请确认 Release 步骤不会复用已有 tag'
+    )
+else:
+    print(f'versionCode 单调递增: {_prev_vc} → {_cur_vc} ✓')
 
 # ---------- 输出 ----------
 print()

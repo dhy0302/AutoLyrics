@@ -626,6 +626,39 @@ jobs:
           echo "::notice::tag = $TAG"
           echo "::notice::传给 Release 的 files = $COLLECTED"
 
+      # ⭐ v1.20.4：**用真实产物核对 README 里的体积数字**。
+      #
+      # ## 为什么需要单独的这一步
+      #
+      # 第 258 行那次 `check_version.py` 跑在**构建之前** —— 那时 dist/ 还不存在，
+      # 所以它只能比对"README 与 README_ZH 写的同一个数"。两份都写错时照样绿灯。
+      #
+      # 实证：README 长期写 2.2/18.1 MB，实际 2.28/18.34，偏差约 10%，
+      # 而校验器一直是绿的（它验证的是"两个错误是否一致"）。
+      #
+      # ## 只对正式发布阻断
+      #
+      # 诊断构建设计上不出 Release，体积数字也不影响它的用途，
+      # 所以沿用 SHOULD_RELEASE 判据（与 CHANGELOG 闸门保持一致）。
+      - name: 核对 README 体积与实际产物
+        if: env.SHOULD_RELEASE == '1'
+        run: |
+          set -e
+          REL=$(find dist -name "*-release.apk" | head -1)
+          DBG=$(find dist -name "*-debug.apk" | head -1)
+
+          if [ -z "$REL" ] || [ -z "$DBG" ]; then
+            echo "::error::dist/ 里缺少 release 或 debug APK，无法核对体积"
+            ls -l dist/ || true
+            exit 1
+          fi
+
+          REL_BYTES=$(stat -c%s "$REL")
+          DBG_BYTES=$(stat -c%s "$DBG")
+          echo "实际产物：release=${REL_BYTES}B  debug=${DBG_BYTES}B"
+
+          python3 scripts/check_version.py --verify-sizes "$REL_BYTES" "$DBG_BYTES"
+
       # v1.19.68 加入；v1.19.69（第二阶段 P0-4）加固。
       #
       # 【为什么加固】
@@ -838,7 +871,28 @@ jobs:
           fi
 
           if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then
-            echo "::warning::CHANGELOG.md 里没有 \`## v${VERSION} · build${BUILD_NO}\` 段落，本次 Release 将不显示更新日志。请在 CHANGELOG.md 顶部补一条。"
+            # ⭐ v1.20.4：**正式发布时改为硬失败**。
+            #
+            # ## 为什么以前是 warning
+            #
+            # 注释里写过理由：「CHANGELOG 漏写是文档问题」。但 README 自己写着
+            # 漏写的后果是 Release 页面显示「本次发布未记录改动」——
+            # 也就是**用户唯一会读的那份说明是空的**。
+            #
+            # 同一个 workflow 里，模拟器起不来是 exit 1、版本不一致是 exit 1。
+            # 把"用户拿不到更新说明"判得比"CI 环境异常"更轻，标准不统一。
+            #
+            # ## 为什么只在正式发布时失败
+            #
+            # `workflow_dispatch` 的诊断构建（不带 release_tag）不该被它阻断 ——
+            # 那种构建本来就不出 Release。所以判据是 SHOULD_RELEASE。
+            if [ "$SHOULD_RELEASE" = "1" ]; then
+              echo "::error::CHANGELOG.md 里没有 \`## v${VERSION} · build${BUILD_NO}\` 段落。"
+              echo "::error::正式发布必须有非空更新日志（Release 页面是用户唯一会读的说明）。"
+              echo "::error::请在 CHANGELOG.md 顶部补一条后重试；若是诊断构建，请用 workflow_dispatch 且不填 release_tag。"
+              exit 1
+            fi
+            echo "::warning::CHANGELOG.md 缺少当前版本段落（诊断构建，不阻断）。"
             NOTES="_本次发布未在 CHANGELOG.md 中记录改动。_"
           fi
 
@@ -921,6 +975,51 @@ jobs:
             exit 1
           fi
           echo "::notice::产物清单复核通过：$COUNT 个文件"
+
+      # ⭐ v1.20.4：**同一个 tag 不允许指向不同提交**。
+      #
+      # ## 为什么需要这一步
+      #
+      # tag 是 `v{versionName}-build{versionCode}`。而 versionCode 是**手改一行**，
+      # 忘记改就会复用同一个 tag —— softprops/action-gh-release 会**就地更新**
+      # 已有 Release，于是同一个 Release 页面挂上不同源码构建的 APK。
+      #
+      # 历史实证：v1.19.69 同页 3 个不同 SHA、v1.19.68/67/57 各 2 个。
+      # 用户下载时无法判断该装哪个，"所有历史版本可回退"的承诺也失去意义。
+      #
+      # ## 判据
+      #
+      # 若该 tag 已存在，且它指向的 commit **不是**当前 HEAD →
+      # 说明有人忘了升 versionCode → 拒绝发布。
+      #
+      # 若指向的就是当前 HEAD（重跑同一次提交），允许覆盖 ——
+      # 那是"重试构建"，不是"两个不同的源码塞进一个版本号"。
+      - name: 检查 tag 是否已被其他提交占用
+        if: env.SHOULD_RELEASE == '1'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${{ github.event.inputs.release_tag || steps.artifact.outputs.tag }}"
+          echo "待发布 tag：$TAG"
+
+          # 用 git 本地 tag 判断（比 API 快且无速率限制）。
+          # CI 里 checkout 默认 fetch-depth 可能为 1，需要显式取 tag。
+          git fetch --tags --force --quiet 2>/dev/null || true
+
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null 2>&1; then
+            EXISTING_SHA=$(git rev-list -n 1 "refs/tags/$TAG")
+            HEAD_SHA=$(git rev-parse HEAD)
+            if [ "$EXISTING_SHA" != "$HEAD_SHA" ]; then
+              echo "::error::tag $TAG 已指向 ${EXISTING_SHA:0:7}，但当前 HEAD 是 ${HEAD_SHA:0:7}"
+              echo "::error::同一个版本号被用于两批不同的源码。请升 versionCode / versionName 后重试。"
+              echo "（历史教训：v1.19.69 同一个 Release 页面挂了 3 个不同 SHA 的 APK，用户无法判断该装哪个）"
+              exit 1
+            fi
+            echo "::notice::tag $TAG 已存在且指向当前提交（重试构建），允许覆盖"
+          else
+            echo "tag $TAG 尚不存在，将新建"
+          fi
 
       - name: 创建或更新 GitHub Release
         if: env.SHOULD_RELEASE == '1'

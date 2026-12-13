@@ -29,6 +29,69 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.107 · build185
+
+### 🛠 The version checker could pass while the numbers it checked were wrong / 校验器给绿灯，而它校验的数字是错的
+
+**English**
+
+No user-visible changes. Four CI safeguards, each closing a gap that had already produced a
+real mistake.
+
+**The README sizes are now checked against the APK, not against each other.** The old check
+compared the number in `README.md` with the number in `README_ZH.md`. Both are edited by hand
+in the same sitting, so both being wrong is the *likely* case, not the unlikely one — and the
+checker reported success. This is how 2.2 / 18.1 MB survived for many releases while the files
+were 2.28 / 18.34. The script now takes the built APKs' byte counts (`--verify-sizes`) and
+compares them with the documented figures, allowing 0.15 MB for rounding. Without that argument
+it still runs and still checks consistency, but it now says so explicitly instead of printing a
+bare tick.
+
+**Version codes must increase.** The build number is one hand-edited line, and nothing verified
+it moved. Reusing it meant a second, different source tree was published under the same tag —
+v1.19.69 ended up with three APKs of different commits on one release page. The checker now
+compares against `HEAD~1` and fails on a decrease.
+
+**A tag may not point at a different commit.** Before creating a release, the workflow now
+resolves the tag and refuses if it already exists and points somewhere other than `HEAD`. A tag
+pointing at the current commit is still allowed — that is a rebuild, not a mixed-version release.
+
+**A release without a changelog no longer ships.** Missing changelog used to be a warning, on
+the grounds that it is "just documentation". But the release page is the only description most
+users ever read. Manual diagnostic builds still do not fail — the gate keys off the same
+`SHOULD_RELEASE` flag that decides whether a release happens at all.
+
+Also added: `docs/README.md`, an index of the 26 audit reports with the version each one
+belongs to and whether its conclusions still hold — several do not, and the index says which.
+
+**中文**
+
+无可感知的用户变化。四项 CI 加固，每一项都在补一个**已经造成过真实错误**的缺口。
+
+**README 的体积现在与实际 APK 比对，而不是两份文档互相比对。** 旧检查比较的是
+`README.md` 与 `README_ZH.md` 里的数字。两份是同一次手工编辑的产物，所以"都写错"
+才是**大概率**事件而不是小概率 —— 而校验器照样报成功。2.2 / 18.1 MB 就是这样
+存活了许多个版本，而实际文件是 2.28 / 18.34。脚本现在接收构建出的 APK 字节数
+（`--verify-sizes`）与文档数字比对，允许 0.15 MB 的四舍五入误差。不带该参数时
+仍然运行、仍然校验一致性，但会**明确说明**只做到了哪一步，而不是打一个光秃秃的勾。
+
+**构建号必须递增。** 这个数字是手改的一行，此前没有任何东西验证它动过。
+复用同一个号意味着第二份不同的源码被发到同一个 tag 下 —— v1.19.69 的 Release
+页面就挂了三个来自不同提交的 APK。现在与 `HEAD~1` 比较，回退即失败。
+
+**一个 tag 不允许指向另一个提交。** 创建 Release 前，workflow 会解析该 tag，
+若它已存在且指向的不是 `HEAD` 就拒绝。指向当前提交的 tag 仍然允许 —— 那是重新构建，
+不是把两个版本混进一个号。
+
+**没有更新日志的正式发布不再放行。** 此前缺少 CHANGELOG 段落只是 warning，
+理由是"那只是文档问题"。但 Release 页面是绝大多数用户唯一会读的说明。
+手动诊断构建仍然不阻断 —— 这道闸门与"是否发布"共用同一个 `SHOULD_RELEASE` 判断。
+
+另新增 `docs/README.md`：26 份审计报告的索引，标注各自对应的版本以及结论是否仍然成立
+—— 其中有几份已经不成立了，索引里写明了是哪几份。
+
+---
+
 ## v1.19.106 · build184
 
 ### 🔧 Turning haptics off reported "permission revoked", and a half-parsed lyric could hide the whole line / 关闭触感却提示「授权失效」，残缺的逐字会盖掉整行
