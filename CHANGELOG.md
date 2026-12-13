@@ -29,6 +29,64 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.120 · build198
+
+### 🔬 An audit of the karaoke timeline, and no changes to it / 逐字时间轴的审计，以及零改动
+
+**English**
+
+Documentation only. Nothing in the parser, the clock, the animation or the line-switch logic was
+touched.
+
+The first of the two reported problems has a confirmed cause and it is one line. Choosing the
+current line is a binary search over each line's start time — it never looks at when the last word
+of the previous line ends. So whenever a line's final syllable runs past the start of the next one,
+which is exactly what a held note does, the line is replaced mid-animation. The gap is not small: a
+500ms overlap measured on a constructed sample.
+
+It is worse than "the animation stops early": a line change also changes the clock's reset key, so
+the old line's progress is not frozen at half — the whole composition is discarded.
+
+The second problem has three candidate causes and no decision yet. YRC carries only per-word
+durations and derives start times by accumulating, so any rounding is carried forward and grows —
+which matches "accurate at the start of a line, drifting by the end". QRC decides whether its
+timestamps are relative or absolute by comparing which one fits the line length better, a guess
+that a zero-length line can break. And the PRECISE mode enables a first-order smoothing filter whose
+steady-state lag works out to about 93ms, meaning PRECISE can lag *more* than STANDARD, which has no
+filter. That last one is arithmetic, not measurement.
+
+Two suspects are ruled out. The clock cannot drift: it advances incrementally and is pulled back to
+the real position every 16 frames. And the character-length weighting cannot accumulate, since those
+weights are computed once and never change.
+
+None of the three candidates can be settled from source alone. The next step is a diagnostic channel
+that reports what the clock actually holds — it currently lives inside a composable and cannot be
+read from the debug screen at all.
+
+**中文**
+
+仅文档。解析器、时钟、动画与行切换逻辑一行未改。
+
+两个问题中的第一个已有确定结论，而且只涉及一行代码。选当前行是对各行的起始时间做二分查找
+—— 从不看上一行最后一个字何时结束。所以只要一行的末字唱过下一行的起点（长音正是如此），
+这一行就会在动画中途被替换。缺口不小：用构造样本量到 500ms 的重叠。
+
+而且它比"动画提前停住"更糟：换行同时会改变时钟的重置键，于是旧行的进度不是冻结在半路 ——
+整个组合被丢弃重建。
+
+第二个问题有三个候选成因，尚无定论。YRC 只带每字的时长，靠累加推导起始时间，任何取整误差
+都会被带到后面并逐渐放大 —— 这与"行首准确、行尾偏移"相符。QRC 判断时间戳是相对还是绝对，
+靠的是哪一种更贴合行长，而零长度行能让这个猜测失效。PRECISE 模式启用了低通平滑，其稳态滞后
+算下来约 93ms，意味着 PRECISE 可能比不做滤波的 STANDARD **更滞后**。最后这条是算术推导，不是实测。
+
+两个嫌疑被排除。时钟不会漂移：它增量推进，且每 16 帧被拉回真实位置。字符长度权重也不会累积，
+因为它们只计算一次、之后不再变化。
+
+这三个候选都无法仅凭源码定论。下一步是建立一条诊断通道，报告时钟实际持有的值 ——
+它目前在 composable 内部，调试页根本读不到。
+
+---
+
 ## v1.19.119 · build197
 
 ### 📋 Acceptance report for the first four tasks / 前四项的验收报告
