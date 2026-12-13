@@ -29,6 +29,29 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.110 · build188
+
+### Fixes: a leftover reference in the parser stats test / 解析器统计测试里有一处残留引用
+
+**English**
+
+Build-only fix. No behaviour change beyond v1.19.109.
+
+When the stats test was switched from reading a shared field to destructuring the value returned
+by `parseWithStats`, one call site kept the old `parse()` call while the assertions referenced the
+destructured name. It compiled as far as Kotlin's parser was concerned and failed at the binding
+stage. The call now uses `parseWithStats` like the rest.
+
+**中文**
+
+仅构建修复。行为与 v1.19.109 相同。
+
+把统计测试从"读共享字段"改为"解构 `parseWithStats` 的返回值"时，有一处调用点仍写着
+旧的 `parse()`，而断言却引用了解构出来的名字。语法上看着正常，绑定阶段报未定义引用。
+那一处现在也改用 `parseWithStats`。
+
+---
+
 ## v1.19.109 · build187
 
 ### Fixes: a public function exposed an internal type / 公开函数暴露了内部类型

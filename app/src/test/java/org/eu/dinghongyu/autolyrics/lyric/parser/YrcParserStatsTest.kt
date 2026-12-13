@@ -125,9 +125,7 @@ class YrcParserStatsTest {
             [al:专辑]
         """.trimIndent()
 
-        YrcParser.parse(raw, null, "netease")
-
-        val stats = stats0
+        val (_, stats) = YrcParser.parseWithStats(raw, null, "netease")
         assertEquals("只有 1 行是候选", 1, stats.candidateLines)
         assertEquals("那 1 行成功", 1, stats.parsedLines)
         assertEquals("元信息不该算失败", 0, stats.failedLines)
