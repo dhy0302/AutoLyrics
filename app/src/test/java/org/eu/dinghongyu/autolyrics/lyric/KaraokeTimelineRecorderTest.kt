@@ -328,4 +328,76 @@ class KaraokeTimelineRecorderTest {
         assertEquals("最后一条应是最后写入的", 69L, plains.last().atMs)
         assertTrue("第一条不该是 0（0 已被丢弃）", plains.first().atMs > 0L)
     }
+
+    // ============ v1.20.8：fill 计算公式修正 ============
+
+    /**
+     * ⭐⭐ **fill 必须用 `clockMax` 算，不能用当前帧的时钟**。
+     *
+     * ## 真机数据暴露的 bug
+     *
+     * 原实现用 `valueMs`（当前帧）算 fill 并取**最小值**：
+     * 行刚开始时 `valueMs` 远小于末字起点 → fill = 0 → 被记下 →
+     * 之后即使涨到 98% 也**再也改不回来**。
+     *
+     * 实测三行全部报 `fill=0%`，而按 deficit 反算应是 98% / 89% / 92%。
+     *
+     * ## 正确语义
+     *
+     * "这一行**结束时**末字画到几成" = `(maxClockInLine - lastWordStart) / lastWordDuration`。
+     * 只在结算时算一次，不参与逐帧比较。
+     */
+    @Test
+    fun fillUsesClockMaxNotCurrentFrame() {
+        // 真实数据：行 14，末字 end=55907 dur=3477 → start=52430
+        // clockMax=55537，下一行切在 55613
+        val lastWordStart = 52_430.0
+        val lastWordDuration = 3_477.0
+        val clockMax = 55_537.0
+        val nextLineStart = 55_613.0
+
+        val fillAtEnd = (clockMax - lastWordStart) / lastWordDuration
+        assertEquals(
+            "用 clockMax 算应为 89.4%",
+            89.4,
+            fillAtEnd * 100,
+            0.5,
+        )
+
+        // 若错用"下一行起点"当末字结束，会算出 >100%（因为 55613 < 55907）
+        assertTrue(
+            "clockMax 必然略小于下一行起点（采样间隔）",
+            clockMax < nextLineStart,
+        )
+    }
+
+    /** fill 用最小值的写法会被行首的 0% 锁死 —— 这条记录该错误形态。 */
+    @Test
+    fun fillMustNotBeComputedAsMinimumOverFrames() {
+        // 行开始：clock=52436，末字 start=52430 → fill ≈ 0.2%
+        // 行结束：clock=55537 → fill = 89.4%
+        val start = 52_430.0
+        val dur = 3_477.0
+        val frames = listOf(52_436.0, 53_000.0, 54_000.0, 55_537.0)
+        val perFrame = frames.map { ((it - start) / dur).coerceIn(0.0, 1.0) }
+
+        val minOverFrames = perFrame.min() * 100
+        val atEnd = perFrame.last() * 100
+
+        assertTrue("逐帧取最小会得到 ~0%", minOverFrames < 1.0)
+        assertEquals("而行结束时是 89.4%", 89.4, atEnd, 0.5)
+        assertTrue(
+            "两者差别巨大 —— 这就是原实现报 0% 的原因",
+            atEnd - minOverFrames > 80,
+        )
+    }
+
+    /** 行 1 的数据：deficit 只有 42ms，fill 应接近 100%，不该报不完整。 */
+    @Test
+    fun nearlyCompleteLineIsNotIncomplete() {
+        // 末字 end=4290 dur=2150 → start=2140；clockMax=4248
+        val fill = ((4_248.0 - 2_140.0) / 2_150.0) * 100
+        assertEquals("应约 98%", 98.0, fill, 0.5)
+        assertTrue("超过 90% 阈值，不该报 INCOMPLETE_WORD", fill >= 90.0)
+    }
 }

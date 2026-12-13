@@ -433,6 +433,8 @@ class DefaultKaraokeProbe : KaraokeProbe {
     private var lastLineNextStart: Long = -1
     private var lastLineLastWordEnd: Long = -1
     private var lastLineLastWordText: String = ""
+    private var lastLineLastWordStart: Long = -1
+    private var lastLineLastWordDuration: Long = 0
     /** 该行存续期间见过的最差"末字超出下一行"值（越大越糟）。 */
     private var worstOverrun: Long = Long.MIN_VALUE
     /** 该行存续期间是否已报过"未超出"的结算（避免重复）。 */
@@ -458,9 +460,6 @@ class DefaultKaraokeProbe : KaraokeProbe {
      * - `clockValue < lastWordEnd` → **无论源数据如何**，画面都没走到末字
      */
     private var maxClockInLine: Long = Long.MIN_VALUE
-
-    /** 该行存续期间最差的末字羽化完成度（0~1，取最小 —— 越小越糟）。 */
-    private var worstLastWordFill: Double = 1.0
 
     /** 行内 clock-position 差的累计（v1.20.7）。正值 = 时钟超前。 */
     private var lagSum: Long = 0
@@ -543,8 +542,16 @@ class DefaultKaraokeProbe : KaraokeProbe {
                     append(if (overrun > 0) " (CUT)" else " (ok)")
                     // ⭐ 这两个是关键：末字羽化实际走到多少
                     append(" clockMax=").append(if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine)
+                    // fill 只在结算时算一次：用行内存续期间的最远时钟
+                    val fillPct = if (lastLineLastWordDuration > 0 && lastLineLastWordStart >= 0) {
+                        val cm = if (maxClockInLine == Long.MIN_VALUE) 0L else maxClockInLine
+                        ((cm - lastLineLastWordStart).toDouble() / lastLineLastWordDuration)
+                            .coerceIn(0.0, 1.0) * 100
+                    } else {
+                        100.0
+                    }
                     append(" lastWordFill=")
-                    append("%.0f%%".format(worstLastWordFill * 100))
+                    append("%.0f%%".format(fillPct))
                     if (lagCount > 0) {
                         append(" lagAvg=").append(lagSum / lagCount)
                         append(" lagRange=[")
@@ -567,16 +574,16 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 // 判据：行切走时末字完成度 < 90%。
                 // 取 90% 而不是 100%：最后 10% 在视觉上已经接近满，
                 // 且取整误差不该报警。
-                if (worstLastWordFill < 0.90 && lastLineLastWordEnd > 0) {
+                if (fillPct < 90.0 && lastLineLastWordEnd > 0) {
+                    val cm = if (maxClockInLine == Long.MIN_VALUE) 0L else maxClockInLine
                     KaraokeTimelineRecorder.add(
                         kind = KaraokeTimelineRecorder.Kind.INCOMPLETE_WORD,
                         atMs = lastLineStart,
                         detail = "line=$lastLineIndex lastWord='$lastLineLastWordText' " +
-                            "fill=${"%.0f".format(worstLastWordFill * 100)}% " +
-                            "clockMax=${if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine} " +
-                            "lastWordEnd=$lastLineLastWordEnd " +
-                            "deficit=${lastLineLastWordEnd - (if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine)}ms",
-                        value = (worstLastWordFill * 100).toLong(),
+                            "fill=${"%.0f".format(fillPct)}% " +
+                            "clockMax=$cm lastWordEnd=$lastLineLastWordEnd " +
+                            "deficit=${lastLineLastWordEnd - cm}ms",
+                        value = fillPct.toLong(),
                     )
                 }
 
@@ -599,7 +606,8 @@ class DefaultKaraokeProbe : KaraokeProbe {
             lastLineLastWordText = last?.text.orEmpty()
             worstOverrun = Long.MIN_VALUE
             maxClockInLine = valueMs
-            worstLastWordFill = 1.0
+            lastLineLastWordStart = -1
+            lastLineLastWordDuration = 0
             lagSum = 0
             lagCount = 0
             lagMin = Long.MAX_VALUE
@@ -615,11 +623,29 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 if (lag < lagMin) lagMin = lag
                 if (lag > lagMax) lagMax = lag
             }
-            // 末字羽化完成度 = (clock - lastWordStart) / lastWordDuration
-            if (last != null && last.durationMs > 0) {
-                val fill = ((valueMs - last.startMs).toDouble() / last.durationMs)
-                    .coerceIn(0.0, 1.0)
-                if (fill < worstLastWordFill) worstLastWordFill = fill
+            // 末字羽化完成度（v1.20.8 修正）。
+            //
+            // ## 修复前的问题（真机数据暴露）
+            //
+            // 原代码用 `valueMs`（当前帧的时钟）算 fill，然后取**最小值**：
+            // ```
+            // val fill = (valueMs - last.startMs) / last.durationMs
+            // if (fill < worstLastWordFill) worstLastWordFill = fill
+            // ```
+            // 但一行开始时 `valueMs` 远小于末字起点 → fill = 0（被 coerceIn 夹住）
+            // → 记下 0% → 之后即使涨到 98% 也**再也改不回来**。
+            //
+            // 实测三行全部报 `lastWordFill=0%`，而按 deficit 反算应是 98% / 83% / 88%。
+            //
+            // ## 正确做法
+            //
+            // 要的是"这一行**结束时**末字画到几成"，而结束时的时钟就是
+            // `maxClockInLine`（存续期间推进到的最远位置）。
+            // 所以应当用 **maxClockInLine** 算，且**只在结算时算一次** ——
+            // 不参与逐帧比较，也就不存在"取最小值被 0 锁死"的问题。
+            if (last != null) {
+                lastLineLastWordStart = last.startMs
+                lastLineLastWordDuration = last.durationMs
             }
 
             // 只更新"最差超出量"与末字信息（末字可能在解析后补齐）

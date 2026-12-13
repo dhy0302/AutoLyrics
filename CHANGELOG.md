@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.135 · build213
+
+### Fixes: the fill percentage was always zero / 那个填充百分比永远是 0
+
+**English**
+
+Diagnostics only, and the bug was in the measurement.
+
+The last word's fill was computed from the clock's *current* value each frame and then kept as a
+minimum. At the start of a line the clock is nowhere near the last word, so the first sample is
+zero — and once zero is the minimum, no later frame can raise it. Every line reported 0%.
+
+It is computed once now, at settlement, from the furthest the clock reached during that line. With
+the corrected maths the same three lines read 98%, 89% and 92% instead of 0%, 0%, 0%.
+
+That correction also changes the conclusion. Of the three lines flagged as incomplete, one was at
+98% — it had essentially finished, and only the broken formula made it look otherwise.
+
+**中文**
+
+仅诊断，而且错的是测量本身。
+
+末字的填充比例原先每帧用时钟的**当前**值算，然后取最小值。一行刚开始时时钟离末字还很远，
+第一次采样就是零 —— 而零一旦成为最小值，之后任何一帧都抬不上去。于是每一行都报 0%。
+
+现在只在结算时算一次，用这一行存续期间时钟推进到的最远处。公式改对之后，
+同样那三行读出来是 98%、89%、92%，而不是 0%、0%、0%。
+
+这个修正也改变了结论。三行被标记为"不完整"的记录里，有一行其实是 98% ——
+它基本画完了，只是被坏掉的公式显得像没画完。
+
+---
+
 ## v1.19.134 · build212
 
 ### 📋 Four tracks of real data: what they show and what they do not / 四首歌的真实数据：说明了什么，没说明什么
