@@ -29,6 +29,56 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.116 · build194
+
+### 📋 Two plans, no code / 两份方案，没有代码
+
+**English**
+
+Documentation only. Nothing in the app or the build chain changed.
+
+The candidate-matching audit is written up with the numbers from the production scorer: of 35
+samples, seven that should have been rejected were accepted, and none that should have been
+accepted were missed. Two causes account for all seven. An empty artist on both sides scores a
+perfect 1.00 — it wins on the strictest rung — because `similarity("", "")=1.0` treats missing
+information as agreement. And a full title score alone (0.55) plus a matched duration (0.20)
+already clears the 0.70 threshold, so an artist score of zero cannot stop a cover version.
+
+A third defect turned up that the earlier audit missed: the duration score is **not monotonic**.
+A gap of 10 seconds scores 0.55, a gap of 11 seconds scores 0.82, because the small gaps use fixed
+steps while everything beyond falls onto a gentle linear ramp. Being more different scores better.
+
+Three candidate fixes are compared, with the note that the "reject if artist < 0.5" rule proposed
+earlier cannot work — when both artists are empty the similarity is 1.0, not 0, so the floor never
+triggers.
+
+The version-code plan compares deriving the build number from `GITHUB_RUN_NUMBER`, from the highest
+git tag, and simply treating a missing bump as an error. The recommendation is to start with the
+third (three lines, fails before the build rather than after) and treat tag-derived numbering as a
+later step, since it requires changing the monotonicity check's data source at the same time.
+
+**中文**
+
+仅文档。应用与构建链均未改动。
+
+候选匹配审计已连同生产评分器的实测数字写成报告：35 条样本中，应拒绝却被接受的 7 条，
+应接受而被漏掉的 0 条。七个误判全部由两个原因造成。双方歌手为空时得分恰好 1.00 ——
+它在最严的那一档就命中 —— 因为 `similarity("", "")=1.0` 把"信息缺失"当成了"证据相符"。
+而标题满分（0.55）加时长相符（0.20）本身就已越过 0.70 的准入门槛，所以歌手分为零
+拦不住翻唱。
+
+还发现一处此前的审计没有提到的缺陷：时长得分**不单调**。差 10 秒得 0.55，差 11 秒得 0.82，
+因为小差距走固定台阶，而更大的一切都落到一条平缓的线性段上。差得越多，分越高。
+
+比较了三个候选修法，并指出此前建议的"歌手 < 0.5 直接拒绝"无法生效 ——
+双方歌手都为空时相似度是 1.0 而不是 0，那条下限永远不会触发。
+
+版本号方案比较了三种来源：`GITHUB_RUN_NUMBER`、git tag 最大值、以及"忘记升号本身就是错误"。
+建议先做第三种（三行，在构建**之前**就失败而不是之后），把 tag 派生留到后续 ——
+因为它必须同时改动单调性检查的数据源。
+
+---
+
 ## v1.19.115 · build193
 
 ### 🔧 The overlay could sink under the gesture bar again / 悬浮窗又能沉到手势条底下了
