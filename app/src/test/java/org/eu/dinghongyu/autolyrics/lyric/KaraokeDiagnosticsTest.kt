@@ -415,15 +415,29 @@ class KaraokeDiagnosticsTest {
      */
     @Test
     fun suspiciousLineDurationIsDetected() {
-        val s = snap(
-            position = 204_658,
-            lineTime = 199_275,
-            lineDur = 231_836,
-        )
+        // 真实数据：酷狗末行 lineDur = 231836ms（3.9 分钟）
+        val s = snap(position = 204_658, lineTime = 199_275, lineDur = 231_836)
         assertTrue(
-            "行声明结束 431111ms 远超位置 204658+600000，应判可疑",
+            "单行 231.8 秒 —— 一行不可能唱近四分钟，必须判可疑",
             s.lineDurationSuspicious(),
         )
+    }
+
+    /**
+     * ⭐ **判据不能依赖当前播放位置**。
+     *
+     * 第一版写成 `lineEnd > position + 10 分钟`，结果是**永不触发** ——
+     * 因为 10 分钟余量比坏值本身（3.9 分钟）还大。
+     * 而且同一个坏行会在播放到某处时"突然变得可疑"，这没有道理。
+     *
+     * 现在只看时长本身：无论播放到哪里，231 秒的行都是可疑的。
+     */
+    @Test
+    fun suspiciousLineDurationIndependentOfPosition() {
+        val early = snap(position = 0, lineTime = 0, lineDur = 231_836)
+        val late = snap(position = 900_000, lineTime = 0, lineDur = 231_836)
+        assertTrue("播放到 0ms 时也可疑", early.lineDurationSuspicious())
+        assertTrue("播放到 15 分钟时同样可疑", late.lineDurationSuspicious())
     }
 
     /** 正常行不该被误判为可疑。 */
@@ -434,6 +448,31 @@ class KaraokeDiagnosticsTest {
             "行声明结束 126433，位置 124140 —— 正常范围",
             s.lineDurationSuspicious(),
         )
+    }
+
+    /**
+     * ⭐ **真实数据回归**：四次采样里的正常行都不能被误判。
+     *
+     * 若阈值设得太小（例如 10 秒），酷狗那行 9014ms 的就会被误标。
+     */
+    @Test
+    fun realDataNormalLinesAreNotFlagged() {
+        val cases = listOf(
+            "QQ 22 行" to 2_818L,
+            "酷狗 39 行(PRECISE)" to 9_014L,
+            "QQ 30 行" to 6_672L,
+            "酷狗 34 行" to 9_014L,
+        )
+        cases.forEach { (name, dur) ->
+            assertFalse("$name（$dur ms）不该被判可疑", snap(lineDur = dur).lineDurationSuspicious())
+        }
+    }
+
+    /** 边界：恰好 60 秒不算可疑（`>` 而非 `>=`）。 */
+    @Test
+    fun sixtySecondBoundaryIsNotSuspicious() {
+        assertFalse(snap(lineDur = 60_000).lineDurationSuspicious())
+        assertTrue(snap(lineDur = 60_001).lineDurationSuspicious())
     }
 
     /** 未声明时长（0）不算可疑 —— 那是"没说"，不是"说错了"。 */

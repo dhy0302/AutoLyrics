@@ -29,6 +29,40 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.127 · build205
+
+### Fixes: the sanity check could never fire / 那个合理性检查永远不会触发
+
+**English**
+
+Diagnostics only.
+
+The line-duration sanity check compared the line's declared end against the current playback
+position plus ten minutes. The bad value it was written for is under four minutes, so the check
+never fired — and worse, it made "is this data wrong" depend on where the song happens to be
+playing, so the same broken line would become suspicious four minutes in and not before.
+
+It now looks at the duration alone: a single line lasting over a minute is not a real line. Sixty
+seconds is generous — the longest line in the captured data was nine.
+
+Five real lines from the four captures are regression cases now, so tightening the threshold later
+cannot quietly start flagging normal lyrics.
+
+**中文**
+
+仅诊断。
+
+行时长合理性检查原本是把「行声明结束」与「当前播放位置 + 十分钟」比较。它要抓的那个坏值不到四分钟，
+所以永远不触发；更糟的是，它让「这份数据是不是错的」取决于歌曲正好播到了哪里 ——
+同一行坏数据会在播到四分钟时突然变得可疑，之前则不会。
+
+现在只看时长本身：一行超过一分钟就不是一行。六十秒已经相当宽松 ——
+采集到的数据里最长的一行是九秒。
+
+四次采样里的五行真实歌词现在是回归用例，这样将来收紧阈值不会悄悄开始误标正常歌词。
+
+---
+
 ## v1.19.126 · build204
 
 ### 📋 Four hypotheses eliminated, and one of my conclusions retracted / 排除了四个假设，并撤回我的一个结论

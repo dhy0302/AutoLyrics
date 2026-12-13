@@ -343,17 +343,25 @@ data class KaraokeSnapshot(
      *
      * ## 真实数据发现
      *
-     * 酷狗末行实测 `lineStart=199275ms`、`lineDur=231836ms` →
-     * 行声明结束 431111ms（7 分 11 秒），而整首歌只有 3~4 分钟。
-     *
+     * 酷狗末行实测 `lineStart=199275ms`、`lineDur=231836ms`（3.9 分钟）。
      * 那是**上游数据噪音**（酷狗对末行填了无效时长），不是我们的解析错误。
-     * 但诊断里若照原样显示，读者会以为"字累计超出声明 22 万毫秒"是真实现象。
+     * 但诊断里若照原样显示，读者会以为"字累计超出声明 221397ms"是真实现象。
      *
-     * 判据：行声明结束 > 位置 + 10 分钟 —— 保守阈值，
-     * 正常歌曲不可能有单行跨 10 分钟的余量。
+     * ## 判据为什么是"时长本身"而不是"超出当前播放位置"
+     *
+     * 第一版写成 `lineEnd > position + 10 分钟`，结果是**永远不触发** ——
+     * 因为 10 分钟的余量比那个坏值（3.9 分钟）还大。
+     * 而且它依赖当前播放位置：同一个坏行在播放到 4 分钟时才"变得可疑"，
+     * 这没有道理 —— 数据坏就是坏的，与播到哪儿无关。
+     *
+     * 改成直接看时长：[MAX_PLAUSIBLE_LINE_MS] = 60 秒。
+     *
+     * 为什么是 60 秒：歌词一行就是一口气唱完的一句，
+     * 极端拖音也就 20~30 秒（实测真实数据里最长单行 9 秒）。
+     * 单行声明超过一分钟，只可能是填错了。
      */
     fun lineDurationSuspicious(): Boolean =
-        lineDurationMs > 0 && lineTimeMs + lineDurationMs > positionMs + 600_000L
+        lineDurationMs > MAX_PLAUSIBLE_LINE_MS
 
     /** 年龄超过它就标为"已过期"（秒级，够宽松；正常采样约 100ms 一次）。 */
     fun isStale(nowNanos: Long): Boolean = ageMs(nowNanos) > STALE_AFTER_MS
@@ -361,6 +369,14 @@ data class KaraokeSnapshot(
     companion object {
         /** 超过 3 秒没有新采样即视为过期 —— 正常 60Hz 下每 6 帧采一次（约 100ms）。 */
         const val STALE_AFTER_MS = 3_000L
+
+        /**
+         * 单行歌词的**最大可信时长**（60 秒）。
+         *
+         * 一行就是一口气唱完的一句，极端拖音也就 20~30 秒
+         *（实测真实数据里最长单行 9 秒）。超过一分钟只可能是数据填错。
+         */
+        const val MAX_PLAUSIBLE_LINE_MS = 60_000L
     }
 }
 /**
