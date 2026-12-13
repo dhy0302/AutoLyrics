@@ -369,7 +369,16 @@ jobs:
       # "There were failing tests" 而不知道是哪个断言。
       - name: 上传 Instrumentation 报告
         if: always()
-        uses: actions/upload-artifact@v4
+        # v1.20.6（2026-12-13）：v4 → v6。
+        #
+        # v4 跑在 Node.js 20 上，而 GitHub 已弃用 Node 20 —— 每次运行都会打印
+        # "Node.js 20 已被弃用…强制在 Node.js 24 运行"。仓库里另外三处
+        # upload-artifact 早已是 v6，只有这一处漏改。
+        #
+        # v6 的变更只有一条：`runs.using: node24`（并要求 runner ≥ 2.327.1）。
+        # `name` / `path` / `if-nofiles-found` / `retention-days` 全部不变 ——
+        # 与另外三处的写法完全一致，所以这次改动没有行为差异。
+        uses: actions/upload-artifact@v6
         with:
           name: androidtest-report
           path: |

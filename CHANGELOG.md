@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.112 · build190
+
+### 🛠 One artifact upload still ran on the deprecated Node 20 / 有一处产物上传仍在已弃用的 Node 20 上
+
+**English**
+
+No behaviour change.
+
+Every run printed "Node.js 20 has been deprecated … forced to run on Node.js 24". The cause was a
+single leftover: `actions/upload-artifact@v4` in the instrumentation-report step. The other three
+uses of the same action were already on v6 — this one was missed when they were updated.
+
+v6 differs from v4 in one respect: it declares `runs.using: node24` and requires runner 2.327.1 or
+newer. The `name`, `path`, `if-no-files-found` and `retention-days` inputs are unchanged, and the
+step's configuration already matched the other three, so the upgrade carries no behavioural risk.
+
+The remaining actions were checked as well — `checkout`, `setup-java`, `cache`,
+`android-emulator-runner` and `action-gh-release` all declare `node24` already. This was the only
+one left.
+
+**中文**
+
+无行为变化。
+
+每次运行都打印「Node.js 20 已被弃用……强制在 Node.js 24 运行」。原因只有一处残留：
+instrumentation 报告那一步用的还是 `actions/upload-artifact@v4`。同一个 action 的另外三处
+早已是 v6 —— 当初更新时漏了这一处。
+
+v6 相对 v4 只有一处不同：声明 `runs.using: node24` 并要求 runner ≥ 2.327.1。
+`name`、`path`、`if-no-files-found`、`retention-days` 四个输入都没有变，
+而这一步的配置本来就和另外三处一致，所以升级没有行为风险。
+
+其余 action 也一并核对过 —— `checkout`、`setup-java`、`cache`、
+`android-emulator-runner`、`action-gh-release` 都已声明 `node24`。只剩这一处。
+
+---
+
 ## v1.19.111 · build189
 
 ### Fixes: stop() left a listener registered / stop() 会留下一个已注册的监听
