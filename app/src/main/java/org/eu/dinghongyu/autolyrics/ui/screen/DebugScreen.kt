@@ -509,6 +509,7 @@ private fun KaraokeTimelineDiagnosticsCard() {
 
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    var copiedLog by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -778,6 +779,76 @@ private fun KaraokeTimelineDiagnosticsCard() {
                 copied = true
             }
         }
+
+        // ================================================================
+        // 整首歌记录（v1.20.6）
+        // ================================================================
+        //
+        // 为什么需要它：末字被截断只发生在一瞬间，用户不可能刚好点到
+        // 上面的"复制快照"。所以改成**边播边记**，事后一次性导出。
+        //
+        // 一行只记一条（约 2~5 秒一次），加上低频的异常事件 ——
+        // 4 分钟的歌大约 60~100 条，整份可以直接粘贴。
+        Spacer(Modifier.height(14.dp))
+        Text(
+            tr("整首歌记录", "Whole-track log", "整首歌記錄"),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            tr(
+                "边播放边记录每一行的结算结果（含末字超出量）与异常事件。播完再复制，不用守着一瞬间。",
+                "Records every line's outcome (including last-word overrun) plus abnormal events while playing. Copy afterwards — no need to catch the moment.",
+                "邊播放邊記錄每一行的結算結果（含末字超出量）與異常事件。播完再複製，不用守著一瞬間。",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+
+        val recOn by org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.recording.collectAsState()
+        val recCount by org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.count.collectAsState()
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("记录中（$recCount 条）", "Recording ($recCount)", "記錄中（$recCount 條）"),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Switch(
+                checked = recOn,
+                onCheckedChange = { org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.setRecording(it) },
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiniAction(
+                text = if (copiedLog) {
+                    tr("已复制", "Copied", "已複製")
+                } else {
+                    tr("复制全部记录", "Copy full log", "複製全部記錄")
+                },
+            ) {
+                val text = org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.export()
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("karaoke-log", text))
+                copiedLog = true
+            }
+            MiniAction(tr("清空记录", "Clear log", "清空記錄"), subtle = true) {
+                org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.clear()
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            org.eu.dinghongyu.autolyrics.lyric.KaraokeTimelineRecorder.summary(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

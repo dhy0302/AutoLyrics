@@ -29,6 +29,47 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.130 · build208
+
+### 🔬 It records the whole song, so you don't have to catch the moment / 它替你记整首歌，不用守那一瞬间
+
+**English**
+
+Diagnostics only. Nothing in the timeline changed.
+
+Asking you to hit "copy" at the instant a line cuts off was never going to work — the cut is
+visible only as the line leaving, and by the time it registers, it is gone. The recording is
+inverted now: it runs while you listen, and you copy afterwards.
+
+It logs one entry per line as that line ends — index, start, declared duration, last word, its end,
+where the next line starts, and the overrun. Plus abnormal events as they happen: clock jumps,
+discarded frames, and a position value going stale (once when it starts, not every frame).
+
+Per-frame logging would be about 14,000 rows for a four-minute song, almost all of them saying
+"fine". Sixty to a hundred rows can be pasted straight into a report and actually read. The list is
+capped, dropping the oldest — when you are ten minutes in, the interesting part is the last few
+minutes, not the opening.
+
+Every line gets settled with the **worst** overrun seen during its life, not the value at the
+instant it was replaced, because by then the data belongs to the next line.
+
+**中文**
+
+仅诊断。时间轴未改动。
+
+让你在行被切掉的那一瞬间点"复制"本来就不可行 —— 那个切换只在"行消失"时才可见，
+等你反应过来，它已经过去了。现在反过来：你听的时候它自己记，事后你再复制。
+
+每行结束时记一条 —— 下标、起点、声明时长、末字、末字结束、下一行起点、超出量。
+另外异常事件随时记：时钟跳变、被丢弃的帧、位置值变陈旧（进入状态时记一次，不是每帧）。
+
+逐帧记的话四分钟就是一万四千行，其中几乎全是"正常"。六十到一百行可以直接粘进报告并被人读完。
+列表有上限，超出丢最旧的 —— 播到十分钟时，有价值的是最近几分钟，不是开头。
+
+每一行用**存续期间见过的最差**超出量结算，而不是被替换那一刻的值 —— 因为那时数据已经属于下一行了。
+
+---
+
 ## v1.19.129 · build207
 
 ### Fixes: a test that would not compile / 一个编译不过的测试

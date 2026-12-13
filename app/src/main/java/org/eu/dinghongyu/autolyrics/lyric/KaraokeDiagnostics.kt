@@ -415,6 +415,31 @@ data class KaraokeSnapshot(
  */
 class DefaultKaraokeProbe : KaraokeProbe {
 
+    /**
+     * 上一行的结算基线（v1.20.6）。
+     *
+     * ## 为什么必须记住上一行
+     *
+     * 要判断"末字是否被截断"，最可靠的证据不是某一帧的瞬时值，
+     * 而是**这一行被换掉的那一刻**：末字唱到哪了。但换行之后
+     * 就再也拿不到上一行的数据了 —— 所以必须在它离场前结算。
+     *
+     * 这里的做法：每次 publish 时，若行下标变了，就把**上一行**的
+     * 最差记录结算出去。这样整首歌播完，每一行都有一条结算记录。
+     */
+    private var lastLineIndex: Int = Int.MIN_VALUE
+    private var lastLineStart: Long = 0
+    private var lastLineDuration: Long = 0
+    private var lastLineNextStart: Long = -1
+    private var lastLineLastWordEnd: Long = -1
+    private var lastLineLastWordText: String = ""
+    /** 该行存续期间见过的最差"末字超出下一行"值（越大越糟）。 */
+    private var worstOverrun: Long = Long.MIN_VALUE
+    /** 该行存续期间是否已报过"未超出"的结算（避免重复）。 */
+    private var settledFor: Int = Int.MIN_VALUE
+    /** 是否已处于"位置老化"状态（用于边沿触发，避免每帧刷屏）。 */
+    private var wasStale: Boolean = false
+
     override fun publish(
         valueMs: Long,
         justResynced: Boolean,
@@ -428,6 +453,12 @@ class DefaultKaraokeProbe : KaraokeProbe {
 
         val mode = org.eu.dinghongyu.autolyrics.util.SettingsStore.current().precisionMode
         val st = LyricEngine.state.value
+
+        // 换歌 → 清空历史记录（v1.20.6）。
+        //
+        // 放在这里而不是 PlaybackMonitor：后者不该依赖诊断模块，
+        // 而本类本来就要读 `LyricEngine.state`，顺手拿到 track 是零成本。
+        st.track?.let { KaraokeTimelineRecorder.onTrackChanged(it.key()) }
         val lines = st.lyric?.lines.orEmpty()
         val idx = LyricEngine.index.value
         val line = lines.getOrNull(idx)
@@ -452,6 +483,111 @@ class DefaultKaraokeProbe : KaraokeProbe {
             }
         }
         val cur = words.getOrNull(curIdx)
+
+        // ============================================================
+        // 行结算（v1.20.6）：把**上一行**在离场前结掉
+        // ============================================================
+        //
+        // 时序说明：本函数在每 6 帧被调用一次，而行的切换由 LyricEngine
+        // 的另一条流驱动。所以这里看到的是"已经切到新行"的时刻，
+        // 此时 lastLine* 里存的是上一行的数据 —— 正好可以结算。
+        //
+        // 关键点：**用上一行存续期间见过的最差值**，而不是切换瞬间的值。
+        // 因为"末字超出"在行内是静态的（字时间不变），
+        // 取最差一次就够；而取瞬时值可能刚好在切换后为负（新行数据）。
+        if (idx != lastLineIndex) {
+            if (lastLineIndex != Int.MIN_VALUE && settledFor != lastLineIndex) {
+                settledFor = lastLineIndex
+                val overrun = if (worstOverrun == Long.MIN_VALUE) 0L else worstOverrun
+                val lineEnd = lastLineStart + lastLineDuration
+                val detail = buildString {
+                    append("line=").append(lastLineIndex)
+                    append(" start=").append(lastLineStart)
+                    append(" dur=").append(lastLineDuration)
+                    append(" lastWord='").append(lastLineLastWordText).append("'")
+                    append(" lastWordEnd=").append(lastLineLastWordEnd)
+                    append(" nextStart=").append(lastLineNextStart)
+                    append(" overrun=").append(overrun)
+                    append(if (overrun > 0) " (CUT)" else " (ok)")
+                }
+                KaraokeTimelineRecorder.add(
+                    kind = if (overrun > 0) {
+                        KaraokeTimelineRecorder.Kind.OVERRUN
+                    } else {
+                        KaraokeTimelineRecorder.Kind.LINE
+                    },
+                    atMs = lastLineStart,
+                    detail = detail,
+                    value = overrun,
+                )
+                // 行声明时长可疑：单独一条，便于统计上游噪音
+                if (lastLineDuration > KaraokeSnapshot.MAX_PLAUSIBLE_LINE_MS) {
+                    KaraokeTimelineRecorder.add(
+                        kind = KaraokeTimelineRecorder.Kind.BAD_LINE_DUR,
+                        atMs = lastLineStart,
+                        detail = "line=$lastLineIndex dur=$lastLineDuration (>${KaraokeSnapshot.MAX_PLAUSIBLE_LINE_MS}ms)",
+                        value = lastLineDuration,
+                    )
+                }
+            }
+            // 换行：重置基线为新行
+            lastLineIndex = idx
+            lastLineStart = line?.timeMs ?: 0L
+            lastLineDuration = line?.durationMs ?: 0L
+            lastLineNextStart = next?.timeMs ?: -1L
+            lastLineLastWordEnd = last?.endMs ?: -1L
+            lastLineLastWordText = last?.text.orEmpty()
+            worstOverrun = Long.MIN_VALUE
+        } else {
+            // 同一行内：只更新"最差超出量"与末字信息（末字可能在解析后补齐）
+            val overrun = if (last?.endMs != null && next?.timeMs != null) {
+                last.endMs - next.timeMs
+            } else {
+                Long.MIN_VALUE
+            }
+            if (overrun != Long.MIN_VALUE && overrun > worstOverrun) {
+                worstOverrun = overrun
+            }
+            if (last != null) {
+                lastLineLastWordEnd = last.endMs
+                lastLineLastWordText = last.text
+            }
+            lastLineDuration = line?.durationMs ?: lastLineDuration
+        }
+
+        // 异常事件（低频，逐条记）
+        if (justResynced) {
+            KaraokeTimelineRecorder.add(
+                KaraokeTimelineRecorder.Kind.CLOCK_JUMP,
+                atMs = pos,
+                detail = "resync delta=$lastResyncDelta (positive = clock was behind)",
+                value = lastResyncDelta,
+            )
+        }
+        if (hadAbnormalFrame) {
+            KaraokeTimelineRecorder.add(
+                KaraokeTimelineRecorder.Kind.ABNORMAL_FRAME,
+                atMs = pos,
+                detail = "frame gap > MAX_FRAME_GAP_MS; delta discarded",
+            )
+        }
+        // ⚠️ 位置老化是**持续状态**，不是一次性事件。
+        //
+        // 若不加去重，它会在每 6 帧被记录一次 —— 一分钟就是 150 条，
+        // 把整份日志淹掉。这里只在"进入老化状态"的**那一刻**记一条，
+        // 恢复正常后重置标志。
+        val stale = PlaybackMonitor.positionAgeMs() > mode.pollMs * 3 / 2
+        if (stale && !wasStale) {
+            wasStale = true
+            KaraokeTimelineRecorder.add(
+                KaraokeTimelineRecorder.Kind.STALE_POSITION,
+                atMs = pos,
+                detail = "positionAge=${PlaybackMonitor.positionAgeMs()}ms pollMs=${mode.pollMs}",
+                value = PlaybackMonitor.positionAgeMs(),
+            )
+        } else if (!stale) {
+            wasStale = false
+        }
 
         KaraokeDiagnostics.publish(
             KaraokeSnapshot(
