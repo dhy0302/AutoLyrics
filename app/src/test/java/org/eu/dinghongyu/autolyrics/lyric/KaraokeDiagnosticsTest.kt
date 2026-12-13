@@ -1,0 +1,254 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.lyric
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 诊断快照的**差值语义与过期判定**（v1.20.1，第十一轮第二阶段）。
+ *
+ * ## 为什么这些必须测
+ *
+ * 诊断通道存在的唯一理由，是让人**看懂**时间轴哪里错了。
+ * 而"看错"有两种典型方式：
+ *
+ * 1. **符号读反**：`clock - position = -93ms` 到底是超前还是滞后？
+ *    如果差值定义含糊，读者会得出与实际相反的结论。
+ * 2. **把过期数据当实时**：时钟只在「当前行有逐字」时推进。
+ *    切到没有逐字的行后快照停住 —— 此时若把旧值当实时，
+ *    会看到"时钟卡住不动"这种**根本不存在的** bug。
+ *
+ * 所以本文件把两件事钉死：每个差值的**方向含义**，与**过期判定**。
+ *
+ * ## 不测什么
+ *
+ * 不测 `publish` 的并发行为（它只是 `StateFlow.value =`），
+ * 也不测时钟内部（那是 KaraokeClock 的职责）。本文件只测纯数据语义。
+ */
+class KaraokeDiagnosticsTest {
+
+    private fun snap(
+        clock: Long = 10_000,
+        position: Long = 10_000,
+        lastWordEnd: Long = -1,
+        nextLine: Long = -1,
+        lineTime: Long = 0,
+        lineDur: Long = 0,
+        sampledAt: Long = 1_000_000_000L,
+    ) = KaraokeSnapshot(
+        sampledAtNanos = sampledAt,
+        clockValueMs = clock,
+        clockRunning = true,
+        lastResyncDeltaMs = 0,
+        framesSinceResync = 0,
+        hadAbnormalFrame = false,
+        hadResyncJump = false,
+        positionMs = position,
+        playing = true,
+        precisionMode = "STANDARD",
+        pollMs = 100,
+        smoothing = false,
+        lineIndex = 0,
+        lineTimeMs = lineTime,
+        lineDurationMs = lineDur,
+        nextLineTimeMs = nextLine,
+        lastWordEndMs = lastWordEnd,
+        currentWordIndex = 0,
+        currentWordText = "字",
+        currentWordStartMs = 0,
+        currentWordDurationMs = 100,
+        currentWordProgress = 0.5f,
+        lastWordText = "字",
+        lastWordStartMs = 0,
+        lastWordDurationMs = 100,
+        lastWordDone = false,
+        sourceId = "qq",
+        formatName = "QRC",
+        rawLineStartHint = 0,
+    )
+
+    // ---------------- 差值方向（最容易被读反的地方）----------------
+
+    /**
+     * ⭐ `clockMinusPositionMs` 的符号约定：**正值 = 时钟超前 = 羽化提前**。
+     *
+     * 若实现写成 `position - clock`，这条会红 —— 那正是要防的：
+     * 读者会把"滞后 93ms"读成"超前 93ms"，然后朝错误方向修。
+     */
+    @Test
+    fun clockAheadIsPositive() {
+        val s = snap(clock = 10_100, position = 10_000)
+        assertEquals("时钟超前 100ms 应为 +100", 100L, s.clockMinusPositionMs)
+    }
+
+    @Test
+    fun clockBehindIsNegative() {
+        val s = snap(clock = 9_907, position = 10_000)
+        assertEquals("时钟滞后 93ms 应为 -93", -93L, s.clockMinusPositionMs)
+    }
+
+    /**
+     * ⭐⭐ `lastWordOverrunMs` 是**问题 A 的直接度量**：
+     * 正值 = 末字还没唱完下一行就开始了 = 会被截断，数值就是被截的毫秒。
+     */
+    @Test
+    fun lastWordOverrunPositiveMeansTruncation() {
+        val s = snap(lastWordEnd = 11_800, nextLine = 11_300)
+        assertEquals(
+            "末字 11800、下一行 11300 → 超出 500ms（这 500ms 会被截掉）",
+            500L,
+            s.lastWordOverrunMs,
+        )
+    }
+
+    @Test
+    fun lastWordOverrunZeroWhenFits() {
+        val s = snap(lastWordEnd = 11_200, nextLine = 12_500)
+        assertEquals("末字在下一行之前结束 → 0", 0L, s.lastWordOverrunMs)
+    }
+
+    /** 没有下一行时不报"截断"（末行本来就该一直显示）。 */
+    @Test
+    fun noNextLineMeansNoOverrun() {
+        val s = snap(lastWordEnd = 11_800, nextLine = -1)
+        assertEquals("无下一行 → 0", 0L, s.lastWordOverrunMs)
+    }
+
+    /** 没有逐字时不报"截断"。 */
+    @Test
+    fun noWordsMeansNoOverrun() {
+        val s = snap(lastWordEnd = -1, nextLine = 11_300)
+        assertEquals("无逐字 → 0", 0L, s.lastWordOverrunMs)
+    }
+
+    /**
+     * `lastWordOverLineMs`：末字超出**行声明结束**的量。
+     * 正值提示上游数据或解析不一致（字累计比行头声明更长）。
+     */
+    @Test
+    fun lastWordOverLineDetectsHeaderMismatch() {
+        // 行起 10000 + 声明 1500 = 11500，末字到 11800
+        val s = snap(lineTime = 10_000, lineDur = 1_500, lastWordEnd = 11_800)
+        assertEquals("字累计比行声明长 300ms", 300L, s.lastWordOverLineMs)
+    }
+
+    /** 行未声明时长时无从比较，返回 0 而不是瞎算。 */
+    @Test
+    fun noLineDurationMeansNoComparison() {
+        val s = snap(lineTime = 10_000, lineDur = 0, lastWordEnd = 11_800)
+        assertEquals("行未声明时长 → 0", 0L, s.lastWordOverLineMs)
+    }
+
+    // ---------------- 过期判定（防止把停住的旧值当实时）----------------
+
+    /**
+     * ⭐⭐ 数据年龄必须能算出来，且超时能被识别。
+     *
+     * 场景：用户从有逐字的行切到整行歌词 → 时钟不再推进 → 快照停住。
+     * 若界面不标"过期"，用户会以为"时钟坏了"。
+     */
+    @Test
+    fun ageAndStaleness() {
+        val sampled = 1_000_000_000L
+        val s = snap(sampledAt = sampled)
+
+        // 100ms 后：不算过期
+        val now1 = sampled + 100L * 1_000_000
+        assertEquals("100ms 后年龄应为 100", 100L, s.ageMs(now1))
+        assertFalse("100ms 还新鲜", s.isStale(now1))
+
+        // 5 秒后：必须判过期
+        val now2 = sampled + 5_000L * 1_000_000
+        assertTrue("5s 后必须判过期", s.isStale(now2))
+
+        // 恰好等于阈值：不判过期（`>` 而非 `>=`）
+        val now3 = sampled + KaraokeSnapshot.STALE_AFTER_MS * 1_000_000
+        assertFalse("恰好等于阈值不算过期", s.isStale(now3))
+    }
+
+    /** `sampledAtNanos <= 0`（未采样）必须报"极老"，不能报 0。 */
+    @Test
+    fun unsampledReportsMaxAge() {
+        val s = snap(sampledAt = 0L)
+        assertEquals(
+            "未采样时年龄应为 MAX_VALUE（绝不显示成 0ms）",
+            Long.MAX_VALUE,
+            s.ageMs(System.nanoTime()),
+        )
+    }
+
+    // ---------------- 开关与清空 ----------------
+
+    /**
+     * ⭐ 关闭时**必须清空快照**。
+     *
+     * 否则 DebugScreen 会继续显示上一次的数据，而时钟已经不再上报 ——
+     * 那是一条"看起来实时、实际冻结"的假数据。
+     */
+    @Test
+    fun disablingClearsSnapshot() {
+        KaraokeDiagnostics.resetForTest()
+        KaraokeDiagnostics.setEnabled(true)
+        KaraokeDiagnostics.publish(snap(), System.nanoTime())
+        assertTrue("开启并上报后应有快照", KaraokeDiagnostics.snapshot.value != null)
+
+        KaraokeDiagnostics.setEnabled(false)
+        assertNull(
+            "关闭后必须清空 —— 否则界面会把冻结的旧值当实时",
+            KaraokeDiagnostics.snapshot.value,
+        )
+
+        KaraokeDiagnostics.resetForTest()
+    }
+
+    /** 关闭状态下 `publish` 必须是 no-op（防止调用方忘判 enabled）。 */
+    @Test
+    fun publishIsNoOpWhenDisabled() {
+        KaraokeDiagnostics.resetForTest()
+        assertFalse(KaraokeDiagnostics.enabled.value)
+
+        KaraokeDiagnostics.publish(snap(), System.nanoTime())
+        assertNull("关闭时 publish 不应留下任何数据", KaraokeDiagnostics.snapshot.value)
+
+        KaraokeDiagnostics.resetForTest()
+    }
+
+    /** 开启后上报，快照里的 `sampledAtNanos` 应被 publish 覆盖为真实采样时刻。 */
+    @Test
+    fun publishStampsSampleTime() {
+        KaraokeDiagnostics.resetForTest()
+        KaraokeDiagnostics.setEnabled(true)
+
+        val stamp = System.nanoTime()
+        KaraokeDiagnostics.publish(snap(sampledAt = 0L), stamp)
+
+        val got = KaraokeDiagnostics.snapshot.value
+        assertTrue("应写入快照", got != null)
+        assertEquals(
+            "publish 必须用调用时刻覆盖 sampledAtNanos（否则年龄计算全错）",
+            stamp,
+            got!!.sampledAtNanos,
+        )
+
+        KaraokeDiagnostics.resetForTest()
+    }
+
+    /** 上报频率常量必须 > 0，否则发布点永远不触发。 */
+    @Test
+    fun publishIntervalIsPositive() {
+        assertTrue(
+            "PUBLISH_EVERY_N_FRAMES 必须 > 0",
+            KaraokeDiagnostics.PUBLISH_EVERY_N_FRAMES > 0,
+        )
+    }
+}

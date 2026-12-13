@@ -1249,6 +1249,10 @@ val baseColor = if (isActive) highlightColor else dimColor
 val lineHeight = (lineFontSize.value * 1.30f).sp
 val karaoke = wordByWord && isActive && line.words.isNotEmpty()
 
+// v1.20.1：诊断开关。订阅一个 Boolean 的开销可忽略，
+// 且它只在用户手动切换时变化（不像播放位置那样高频）。
+val diagEnabled by org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics.enabled.collectAsState()
+
 // v1.8.3：逐字动画的独立时钟。
 //
 // 只有当前行会启动它（active 条件），暂停时协程整体挂起、不空转帧回调。
@@ -1269,6 +1273,15 @@ val smoothPosition by rememberKaraokeClock(
     // 但换歌确实要把进度归零 —— 用 timeMs 当"这首歌的这一行"的标识即可，
     // 它只在真的换到另一行时才变。
     resetKey = line.timeMs,
+    // v1.20.1（第十一轮第二阶段）：诊断上报。
+    //
+    // 只在用户于 DebugScreen 打开开关时才传非 null ——
+    // 关闭时时钟内那个 `diagnostics != null` 判断直接短路，
+    // **不构造快照、不读 StateFlow、不分配对象**。
+    //
+    // probe 用 remember 固定实例：若每次重组新建，
+    // publish 回调里持有的引用会不断变化（虽然不影响正确性，但没必要）。
+    diagnostics = if (diagEnabled) remember { org.eu.dinghongyu.autolyrics.lyric.DefaultKaraokeProbe() } else null,
 )
 
 Column(

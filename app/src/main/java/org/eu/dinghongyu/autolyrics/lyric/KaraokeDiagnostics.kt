@@ -1,0 +1,402 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.lyric
+
+import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * 逐字时间轴诊断通道（v1.20.1，第十一轮第二阶段）。
+ *
+ * ## 为什么需要这个文件
+ *
+ * 逐字歌词有两个长期问题：末字被提前切走、羽化进度与演唱不同步。
+ * 前者已在第一阶段由源码证实（`indexAt` 只按行起始时间切换），
+ * 后者有**三个候选根因**（YRC 累加、QRC 启发式、PRECISE 平滑滞后），
+ * 仅凭读代码**无法**区分。
+ *
+ * 区分它们需要一件事：在真机播放时，看到 `KaraokeClock` 内部**真实的**值与
+ * 播放位置、行边界、末字结束时间之间的差值。
+ *
+ * ## 为什么不能"在 DebugScreen 里再算一遍"
+ *
+ * `KaraokeClock` 的值来自 `produceState` 内部的增量累加 + 周期校准，
+ * 它的行为**取决于帧时序**。在 DebugScreen 里用"当前播放位置"重新推一个值，
+ * 得到的是**另一次计算**，不是那个正在驱动动画的数 ——
+ * 两者的差值恰好就是我们要测量的对象。重算等于把被测量换成了测量方法本身。
+ *
+ * 所以本通道的设计原则是：**只接收时钟内部主动上报的真实值，绝不自行推算。**
+ *
+ * ## 开销控制（关键约束）
+ *
+ * | 状态 | 行为 |
+ * | --- | --- |
+ * | 关闭（默认） | `rememberKaraokeClock` 内**零额外调用**；本对象无订阅者 |
+ * | 开启 | 时钟每 [PUBLISH_EVERY_N_FRAMES] 帧上报一次 |
+ *
+ * 关闭时之所以能做到"零额外调用"，是因为发布点被包在
+ * `if (KaraokeDiagnostics.enabled.value)` 里 —— 一个 `StateFlow` 读值，
+ * 开销可忽略，且**不会**每帧构造快照对象。
+ *
+ * ## 为什么用 StateFlow 而不是 State
+ *
+ * `DebugScreen` 与歌词页是两个不同的 Composable、不同的 Window
+ *（悬浮窗更是独立 Window）。用 `StateFlow` 让 DebugScreen 单独 collect，
+ * 不会把高频值塞进歌词页的 Composition 造成逐帧重组。
+ *
+ * ⚠️ 但 `StateFlow` 本身仍会推送给订阅者 —— 所以发布频率被限流到
+ * 每 [PUBLISH_EVERY_N_FRAMES] 帧（60Hz 下约 [PUBLISH_EVERY_N_FRAMES] 次/秒），
+ * 且**只有 DebugScreen 打开时才有人订阅**。
+ */
+object KaraokeDiagnostics {
+
+    /**
+     * 是否开启。
+     *
+     * 用户可在 DebugScreen 里切换。默认关闭 ——
+     * 正式用户永远不会进这条路径。
+     */
+    private val _enabled = MutableStateFlow(false)
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    /**
+     * 每多少帧上报一次。
+     *
+     * 取 6：60Hz 下约 10 次/秒，120Hz 下约 20 次/秒。
+     * 再密没有信息增量（人要读的是数字，不是波形），
+     * 再疏则可能错过一次行切换 —— 而"行切换瞬间"恰恰是最关键的采样点。
+     */
+    const val PUBLISH_EVERY_N_FRAMES = 6
+
+    private val _snapshot = MutableStateFlow<KaraokeSnapshot?>(null)
+    val snapshot: StateFlow<KaraokeSnapshot?> = _snapshot.asStateFlow()
+
+    /** 切换开关。关闭时清空快照 —— 避免 DebugScreen 继续显示过期数据。 */
+    fun setEnabled(on: Boolean) {
+        _enabled.value = on
+        if (!on) _snapshot.value = null
+    }
+
+    /**
+     * 上报一次快照。**只能由 [org.eu.dinghongyu.autolyrics.ui.components.rememberKaraokeClock]
+     * 内部调用** —— 别处调用会让快照与真实时钟脱钩。
+     *
+     * @param atNanos 采样时刻（`System.nanoTime()`）。展示端据此算数据年龄。
+     */
+    fun publish(snapshot: KaraokeSnapshot, atNanos: Long) {
+        // 双重守卫：即便调用方忘了判断 enabled，这里也不会推。
+        if (!_enabled.value) return
+        _snapshot.value = snapshot.copy(sampledAtNanos = atNanos)
+    }
+
+    /** 供测试重置（仅测试可见）。 */
+    internal fun resetForTest() {
+        _enabled.value = false
+        _snapshot.value = null
+    }
+}
+
+/**
+ * 一次诊断采样（v1.20.1）。
+ *
+ * ## 字段分组与含义
+ *
+ * 全部时间单位是**毫秒**，全部基于**歌曲起点**。唯一的例外是
+ * [sampledAtNanos]（`nanoTime`，用于算年龄）。
+ *
+ * ## 差值的符号约定（重要）
+ *
+ * 每个 `xxxDelta` 字段都用 `A - B` 命名，注释写清"正值代表什么"。
+ * 只给一个裸毫秒数字而没有方向说明，是最容易读错的形态 ——
+ * 审阅者无法判断"+93ms"是超前还是滞后。
+ */
+data class KaraokeSnapshot(
+    /** 采样时刻（`System.nanoTime()`）。展示端用 `now - sampledAtNanos` 算年龄。 */
+    val sampledAtNanos: Long = 0L,
+
+    // ---------------- 时钟层 ----------------
+
+    /**
+     * `KaraokeClock` **内部的真实值**。
+     *
+     * 这是本通道存在的理由：它来自 `produceState` 的 `value` 本体，
+     * 不是任何形式的重新推算。
+     */
+    val clockValueMs: Long,
+    /** 时钟是否在推进（false = 暂停挂起中，值已冻结）。 */
+    val clockRunning: Boolean,
+    /** 最近一次校准时的偏差（`real - value`）。正值 = 时钟**落后**。 */
+    val lastResyncDeltaMs: Long,
+    /** 距上次校准过去多少帧。 */
+    val framesSinceResync: Int,
+    /** 本次采样前是否出现过大帧间隔（`delta > MAX_FRAME_GAP_MS`，增量被丢弃）。 */
+    val hadAbnormalFrame: Boolean,
+    /** 本次采样前是否发生过硬校准跳变（`|real-value| > 阈值` 时 `value = real`）。 */
+    val hadResyncJump: Boolean,
+
+    // ---------------- 播放层 ----------------
+
+    /** 用于校准的播放位置（`LyricEngine.lyricPositionSample()` 同源）。 */
+    val positionMs: Long,
+    /** 是否正在播放。 */
+    val playing: Boolean,
+    /**
+     * 精度模式名（POWER_SAVING / STANDARD / PRECISE）。
+     *
+     * 任务书要求"不能把 PRECISE 与 STANDARD 的差异全归因于轮询频率" ——
+     * 所以同时记录 [pollMs] 与 [smoothing]，让读者自己判断差异来自哪个变量。
+     */
+    val precisionMode: String,
+    /** 该模式的轮询间隔（毫秒）。 */
+    val pollMs: Long,
+    /**
+     * 该模式是否启用一阶低通平滑。
+     *
+     * ⚠️ 只有 PRECISE 为 true。平滑会带来约 `pollMs × 0.65 / 0.35` 的稳态滞后
+     *（50ms 档约 93ms）—— 这是"PRECISE 反而更滞后"的算术来源。
+     */
+    val smoothing: Boolean,
+
+    // ---------------- 行级 ----------------
+
+    /** 当前行下标（`LyricEngine.index`）。-1 = 还没到第一行。 */
+    val lineIndex: Int,
+    /** 当前行起始时间。 */
+    val lineTimeMs: Long,
+    /** 当前行声明的时长（0 = 未声明）。 */
+    val lineDurationMs: Long,
+    /** 下一行起始时间；-1 = 没有下一行。 */
+    val nextLineTimeMs: Long,
+    /** 当前行最后一个字的结束时间；-1 = 无逐字。 */
+    val lastWordEndMs: Long,
+
+    // ---------------- 字级 ----------------
+
+    /** 当前正在羽化的字下标（在 `words` 里）。-1 = 不在任何字上。 */
+    val currentWordIndex: Int,
+    /** 当前字文本（可能为空串）。 */
+    val currentWordText: String,
+    /** 当前字起始时间。 */
+    val currentWordStartMs: Long,
+    /** 当前字时长。 */
+    val currentWordDurationMs: Long,
+    /** 当前字进度 0f~1f。 */
+    val currentWordProgress: Float,
+    /** 末字文本。 */
+    val lastWordText: String,
+    /** 末字开始时间。 */
+    val lastWordStartMs: Long,
+    /** 末字时长。 */
+    val lastWordDurationMs: Long,
+    /** 末字是否已唱完（`position >= lastWordEndMs`）。 */
+    val lastWordDone: Boolean,
+
+    // ---------------- 来源 ----------------
+
+    /** 歌词源 id（qq / kugou / ...）。 */
+    val sourceId: String,
+    /** 原始格式（QRC / KRC / YRC / LRC）。 */
+    val formatName: String,
+    /** 当前行字级数据的原始起点（若解析器有记录）。 */
+    val rawLineStartHint: Long,
+) {
+    /**
+     * 时钟超前量：`clock - position`。
+     *
+     * **正值 = 时钟走得比播放位置快（羽化提前）**；
+     * 负值 = 羽化滞后。这是判断"整体提前/滞后"的核心指标。
+     */
+    val clockMinusPositionMs: Long get() = clockValueMs - positionMs
+
+    /**
+     * 末字超出下一行的量：`lastWordEnd - nextLineTime`。
+     *
+     * **正值 = 末字还没唱完下一行就开始了 ⇒ 必然被截断**，
+     * 数值就是被截掉的毫秒数。这是问题 A 的直接度量。
+     *
+     * -1（无下一行/无逐字）时返回 0。
+     */
+    val lastWordOverrunMs: Long get() = when {
+        lastWordEndMs < 0 || nextLineTimeMs < 0 -> 0L
+        else -> lastWordEndMs - nextLineTimeMs
+    }
+
+    /**
+     * 末字超出**行声明结束**的量：`lastWordEnd - (lineTime + lineDuration)`。
+     *
+     * **正值 = 上游数据里字累计比行声明更长** ⇒ 提示解析或源数据不一致。
+     * `lineDuration <= 0` 时返回 0（未声明，无从比较）。
+     */
+    val lastWordOverLineMs: Long get() = when {
+        lastWordEndMs < 0 || lineDurationMs <= 0 -> 0L
+        else -> lastWordEndMs - (lineTimeMs + lineDurationMs)
+    }
+
+    /**
+     * 数据年龄（毫秒）。展示端必须显示它 ——
+     *
+     * 时钟只在当前行 active 时推进；若刚切到没有逐字的行，
+     * 快照会**停住**。此时若把旧值当实时看，会得出完全错误的结论。
+     */
+    fun ageMs(nowNanos: Long): Long =
+        if (sampledAtNanos <= 0L) Long.MAX_VALUE
+        else (nowNanos - sampledAtNanos) / 1_000_000L
+
+    /** 年龄超过它就标为"已过期"（秒级，够宽松；正常采样约 100ms 一次）。 */
+    fun isStale(nowNanos: Long): Boolean = ageMs(nowNanos) > STALE_AFTER_MS
+
+    companion object {
+        /** 超过 3 秒没有新采样即视为过期 —— 正常 60Hz 下每 6 帧采一次（约 100ms）。 */
+        const val STALE_AFTER_MS = 3_000L
+    }
+}
+/**
+ * 把时钟上报的少量值补全成完整快照（v1.20.1）。
+ *
+ * ## 为什么由它补全，而不是让时钟自己填所有字段
+ *
+ * 时钟只知道 `value` / 校准信息。行下标、末字时间、歌词来源这些
+ * 它**不持有**（也不该持有 —— 那是 LyricEngine 与解析器的职责）。
+ *
+ * 若让时钟去读那些，等于把"时钟"和"歌词模型"耦合起来，
+ * 而当前架构里它们是分开的（时钟只收 `active` / `positionMs` / `resetKey`）。
+ *
+ * 所以：时钟通过 [KaraokeProbe] 交出自己的值，本类负责从
+ * [org.eu.dinghongyu.autolyrics.lyric.LyricEngine] 与当前歌词补齐上下文。
+ *
+ * ## 代价
+ *
+ * 每 [KaraokeDiagnostics.PUBLISH_EVERY_N_FRAMES] 帧读一次
+ * `LyricEngine` 的 StateFlow 与歌词行 —— 都是内存读，无 Binder。
+ * 且**只在诊断开启时**发生。
+ */
+class DefaultKaraokeProbe : KaraokeProbe {
+
+    override fun publish(
+        valueMs: Long,
+        justResynced: Boolean,
+        lastResyncDelta: Long,
+        framesSinceResync: Int,
+        hadAbnormalFrame: Boolean,
+    ) {
+        // 到这里说明调用方已判过 enabled，但再守一次 ——
+        // 便宜，且防止将来有人绕过时钟直接调本方法。
+        if (!KaraokeDiagnostics.enabled.value) return
+
+        val mode = org.eu.dinghongyu.autolyrics.util.SettingsStore.current().precisionMode
+        val st = LyricEngine.state.value
+        val lines = st.lyric?.lines.orEmpty()
+        val idx = LyricEngine.index.value
+        val line = lines.getOrNull(idx)
+        val next = lines.getOrNull(idx + 1)
+
+        val words = line?.words.orEmpty()
+        val pos = LyricEngine.lyricPositionSample()
+        val last = words.lastOrNull()
+
+        // 当前字：用与 LyricText 相同的判据（最后一个 start <= 位置的字），
+        // 但只用于**展示**，不参与任何生产计算。
+        var curIdx = -1
+        var curProgress = 0f
+        if (words.isNotEmpty()) {
+            for (i in words.indices) {
+                if (pos >= words[i].startMs) curIdx = i
+            }
+            if (curIdx >= 0) {
+                val cw = words[curIdx]
+                curProgress = ((pos - cw.startMs).toFloat() / cw.durationMs.coerceAtLeast(1L))
+                    .coerceIn(0f, 1f)
+            }
+        }
+        val cur = words.getOrNull(curIdx)
+
+        KaraokeDiagnostics.publish(
+            KaraokeSnapshot(
+                clockValueMs = valueMs,
+                clockRunning = PlaybackMonitor.isPlaying.value,
+                lastResyncDeltaMs = lastResyncDelta,
+                framesSinceResync = framesSinceResync,
+                hadAbnormalFrame = hadAbnormalFrame,
+                hadResyncJump = justResynced,
+
+                positionMs = pos,
+                playing = PlaybackMonitor.isPlaying.value,
+                // 精度模式直接从设置读 —— 它就是 PlaybackMonitor 轮询时用的那个值
+                precisionMode = mode.name,
+                pollMs = mode.pollMs,
+                smoothing = mode.smoothing,
+
+                lineIndex = idx,
+                lineTimeMs = line?.timeMs ?: -1L,
+                lineDurationMs = line?.durationMs ?: 0L,
+                nextLineTimeMs = next?.timeMs ?: -1L,
+                lastWordEndMs = last?.endMs ?: -1L,
+
+                currentWordIndex = curIdx,
+                currentWordText = cur?.text.orEmpty(),
+                currentWordStartMs = cur?.startMs ?: -1L,
+                currentWordDurationMs = cur?.durationMs ?: 0L,
+                currentWordProgress = curProgress,
+                lastWordText = last?.text.orEmpty(),
+                lastWordStartMs = last?.startMs ?: -1L,
+                lastWordDurationMs = last?.durationMs ?: 0L,
+                lastWordDone = last != null && pos >= last.endMs,
+
+                // ⚠️ `LyricEngine.State` **没有** format 字段 ——
+                // 原始格式（QRC/KRC/YRC）在 `RawLyric.format`，
+                // 而它不会流到这里（解析后只剩 Lyric）。
+                //
+                // 所以 formatName 只能显示"不知道"，并**明确标出来**。
+                // 显示一个猜测的格式名比显示"未知"更糟：读者会据此推断
+                // "这条数据是 QRC 所以应该准" —— 而那正是我们要验证的假设。
+                sourceId = st.fromSourceId.orEmpty().ifBlank { st.lyric?.sourceId.orEmpty() },
+                formatName = "unknown（解析后不保留 RawFormat）",
+                rawLineStartHint = line?.timeMs ?: -1L,
+            ),
+            System.nanoTime(),
+        )
+    }
+}
+
+/**
+ * 时钟向诊断通道上报的接口（v1.20.1）。
+ *
+ * ## 为什么要抽接口而不是让时钟直接调 [KaraokeDiagnostics]
+ *
+ * 时钟（`KaraokeClock.kt`）只需要"把值交出去"，不需要知道
+ * 对方是全局单例、还是悬浮窗专用实例。抽成接口后：
+ *
+ * - 时钟对诊断的依赖是**一个函数**，不是整个单例
+ * - 测试可以传一个记录调用的 fake，**不需要**改全局状态
+ * - 将来若要做"主界面与悬浮窗分别采样"，换个实现即可
+ *
+ * ## 实现约束（写在这里，因为实现方必须遵守）
+ *
+ * 1. **不得**在 [publish] 里做重计算（它每帧可能被调用）
+ * 2. **不得**在 [publish] 里回调时钟（会形成环）
+ * 3. 必须自己保证"关闭时不推送"
+ */
+interface KaraokeProbe {
+    /**
+     * @param valueMs 时钟**内部真实值**（`produceState` 的 `value`）
+     * @param justResynced 本次采样前是否发生了硬校准跳变
+     * @param lastResyncDelta 最近一次校准的 `real - value`（正值 = 时钟落后）
+     * @param framesSinceResync 距上次校准过了多少帧
+     */
+    fun publish(
+        valueMs: Long,
+        justResynced: Boolean,
+        lastResyncDelta: Long,
+        framesSinceResync: Int,
+        /** 自上次上报以来是否出现过 `delta > MAX_FRAME_GAP_MS` 的帧（增量被丢弃）。 */
+        hadAbnormalFrame: Boolean,
+    )
+}

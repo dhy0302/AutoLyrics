@@ -14,6 +14,11 @@
 package org.eu.dinghongyu.autolyrics.ui.screen
 
 import org.eu.dinghongyu.autolyrics.i18n.tr
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,6 +122,15 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         // tickerRunning 等）：它们是自愈机制的一部分，
         // 删掉展示 ≠ 删掉自愈。展示没了，机制照旧运行。
         Spacer(Modifier.height(12.dp))
+
+        // v1.20.1（第十一轮第二阶段）：逐字时间轴诊断。
+        //
+        // 放在搜索区**之前** —— 用户进这个页面的目的现在有两类：
+        // 查"为什么搜不到歌词"（搜索区）与查"为什么逐字对不上"（本区）。
+        // 诊断需要边播放边看，放在首屏更符合实际用法。
+        KaraokeTimelineDiagnosticsCard()
+
+        Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
@@ -436,3 +450,306 @@ private fun chipColors(selected: Boolean) = AssistChipDefaults.assistChipColors(
     labelColor = if (selected) MaterialTheme.colorScheme.onPrimary
     else MaterialTheme.colorScheme.onSurfaceVariant,
 )
+
+/**
+ * 逐字时间轴诊断卡片（v1.20.1，第十一轮第二阶段）。
+ *
+ * ## 它显示的是"真实时钟"，不是重新推算的值
+ *
+ * `KaraokeClock` 的值来自 `produceState` 内的增量累加，
+ * 而本卡片显示的是它在**每一帧真实持有的 `value`** ——
+ * 通过 [org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics] 上报。
+ *
+ * ⚠️ 绝不在本卡片里用"播放位置 + 某公式"重新算一个数冒充时钟值：
+ * 那会把被测量换成测量方法本身。
+ *
+ * ## 数据年龄必须显示
+ *
+ * 时钟只在「当前行 active 且有逐字」时推进。切到没有逐字的行后，
+ * 快照会停住 —— 此时把旧值当实时读会得出完全相反的结论
+ *（"时钟不走了" vs "这行本来就没有逐字"）。
+ * 所以卡片顶部永远显示采样年龄与是否过期。
+ *
+ * ## 关闭时的开销
+ *
+ * 开关关闭 → 时钟不 publish → 本卡片不订阅快照（`collectAsState` 仍会
+ * 订阅一个恒为 null 的 StateFlow，但没有任何推送）。**零帧开销。**
+ */
+@Composable
+private fun KaraokeTimelineDiagnosticsCard() {
+    val diagEnabled by org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics.enabled.collectAsState()
+    val snapshot by org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics.snapshot.collectAsState()
+
+    // 每秒刷新一次"现在"，用于算数据年龄。
+    // 只在开关开启时启动 —— 关闭时这个循环不存在。
+    var nowNanos by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(diagEnabled) {
+        if (!diagEnabled) return@LaunchedEffect
+        while (true) {
+            nowNanos = System.nanoTime()
+            delay(500)
+        }
+    }
+
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(12.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("逐字时间轴诊断", "Karaoke timeline diagnostics", "逐字時間軸診斷"),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Switch(
+                checked = diagEnabled,
+                onCheckedChange = { org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics.setEnabled(it) },
+            )
+        }
+
+        if (!diagEnabled) {
+            Text(
+                tr(
+                    "开启后可在播放时观察真实时钟值、行边界与末字时间差。关闭时无任何帧开销。",
+                    "Turn on to watch the real clock value, line boundaries and last-word gaps during playback. No per-frame cost while off.",
+                    "開啟後可在播放時觀察真實時鐘值、行邊界與末字時間差。關閉時無任何幀開銷。",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@Column
+        }
+
+        val s = snapshot
+        if (s == null) {
+            Text(
+                tr(
+                    "等待采样…（需正在播放且当前行有逐字）",
+                    "Waiting for a sample… (needs playback with word-level lyrics)",
+                    "等待採樣…（需正在播放且當前行有逐字）",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            return@Column
+        }
+
+        val ageMs = if (nowNanos > 0L) s.ageMs(nowNanos) else -1L
+        val stale = nowNanos > 0L && s.isStale(nowNanos)
+
+        // ---- 采样状态：年龄与是否过期必须最显眼 ----
+        Text(
+            buildString {
+                append(
+                    if (stale) {
+                        tr("⚠️ 数据已过期 ", "⚠️ STALE ", "⚠️ 資料已過期 ")
+                    } else {
+                        tr("采样 ", "Sample ", "採樣 ")
+                    },
+                )
+                append("${ageMs}ms")
+                append("  ")
+                append(if (s.clockRunning) tr("时钟运行", "clock running", "時鐘運行") else tr("时钟挂起", "clock paused", "時鐘掛起"))
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        // ---- 核心差值（带方向说明，不能只给裸数字）----
+        DiagRow(
+            label = tr("时钟 − 播放位置", "clock − position", "時鐘 − 播放位置"),
+            value = "${s.clockMinusPositionMs}ms",
+            note = tr("正值 = 羽化提前", "positive = wipe ahead", "正值 = 羽化提前"),
+        )
+        DiagRow(
+            label = tr("末字结束 − 下一行起", "last word end − next line", "末字結束 − 下一行起"),
+            value = if (s.nextLineTimeMs < 0) "—" else "${s.lastWordOverrunMs}ms",
+            note = if (s.nextLineTimeMs < 0) {
+                tr("无下一行", "no next line", "無下一行")
+            } else {
+                tr("正值 = 会被截断", "positive = will be cut", "正值 = 會被截斷")
+            },
+            warn = s.lastWordOverrunMs > 0,
+        )
+        DiagRow(
+            label = tr("末字结束 − 行声明结束", "last word end − line end", "末字結束 − 行結束"),
+            value = if (s.lineDurationMs <= 0) "—" else "${s.lastWordOverLineMs}ms",
+            note = if (s.lineDurationMs <= 0) {
+                tr("行未声明时长", "line has no duration", "行未宣告時長")
+            } else {
+                tr("正值 = 字累计超出声明", "positive = words exceed header", "正值 = 字累計超出宣告")
+            },
+            warn = s.lastWordOverLineMs > 0,
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        // ---- 时钟细节 ----
+        Text(
+            tr("时钟", "Clock", "時鐘"),
+            style = MaterialTheme.typography.labelLarge,
+        )
+        DiagRow(tr("value（真实）", "value (real)", "value（真實）"), "${s.clockValueMs}ms")
+        DiagRow(
+            tr("上次校准偏差", "last resync delta", "上次校準偏差"),
+            if (s.lastResyncDeltaMs == 0L) "—" else "${s.lastResyncDeltaMs}ms",
+            note = tr("正值 = 时钟落后", "positive = clock behind", "正值 = 時鐘落後"),
+        )
+        DiagRow(tr("距上次校准帧数", "frames since resync", "距上次校準幀數"), "${s.framesSinceResync}")
+        DiagRow(
+            tr("异常帧 / 硬跳变", "abnormal frame / jump", "異常幀 / 硬跳變"),
+            "${if (s.hadAbnormalFrame) "是" else "否"} / ${if (s.hadResyncJump) "是" else "否"}",
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        // ---- 行与字 ----
+        Text(tr("行与字", "Line and words", "行與字"), style = MaterialTheme.typography.labelLarge)
+        DiagRow(
+            tr("行下标 / 起始", "index / start", "行下標 / 起始"),
+            "${s.lineIndex} / ${s.lineTimeMs}ms",
+        )
+        DiagRow(
+            tr("行声明时长", "line duration", "行宣告時長"),
+            if (s.lineDurationMs <= 0) "—" else "${s.lineDurationMs}ms",
+        )
+        DiagRow(
+            tr("下一行起始", "next line start", "下一行起始"),
+            if (s.nextLineTimeMs < 0) "—" else "${s.nextLineTimeMs}ms",
+        )
+        DiagRow(
+            tr("当前字", "current word", "當前字"),
+            "[${s.currentWordIndex}] \"${s.currentWordText}\" " +
+                "${s.currentWordStartMs}ms+${s.currentWordDurationMs}ms",
+        )
+        DiagRow(
+            tr("当前字进度", "current progress", "當前字進度"),
+            "${(s.currentWordProgress * 100).toInt()}%",
+        )
+        DiagRow(
+            tr("末字", "last word", "末字"),
+            "\"${s.lastWordText}\" ${s.lastWordStartMs}ms+${s.lastWordDurationMs}ms",
+        )
+        DiagRow(
+            tr("末字已唱完", "last word done", "末字已唱完"),
+            if (s.lastWordDone) tr("是", "yes", "是") else tr("否", "no", "否"),
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        // ---- 播放与来源 ----
+        Text(tr("播放与来源", "Playback and source", "播放與來源"), style = MaterialTheme.typography.labelLarge)
+        DiagRow(tr("播放位置", "position", "播放位置"), "${s.positionMs}ms")
+        DiagRow(tr("播放中", "playing", "播放中"), if (s.playing) tr("是", "是", "is") else tr("否", "no", "否"))
+        DiagRow(
+            tr("精度模式", "precision mode", "精度模式"),
+            "${s.precisionMode} / ${s.pollMs}ms",
+            note = if (s.smoothing) {
+                tr("平滑开启（约 93ms 滞后）", "smoothing on (~93ms lag)", "平滑開啟（約 93ms 落後）")
+            } else {
+                tr("无平滑", "no smoothing", "無平滑")
+            },
+            warn = s.smoothing,
+        )
+        DiagRow(tr("歌词源", "source", "歌詞源"), s.sourceId.ifBlank { "—" })
+        DiagRow(tr("原始格式", "raw format", "原始格式"), s.formatName)
+
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiniAction(
+                text = if (copied) {
+                    tr("已复制", "Copied", "已複製")
+                } else {
+                    tr("复制快照", "Copy snapshot", "複製快照")
+                },
+            ) {
+                val text = buildDiagnosticsText(s, ageMs, stale)
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("karaoke-diag", text))
+                copied = true
+            }
+        }
+    }
+}
+
+/** 诊断行：左标签、右值、可选说明。 */
+@Composable
+private fun DiagRow(
+    label: String,
+    value: String,
+    note: String? = null,
+    warn: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 1.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+            if (note != null) {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 生成可粘贴的诊断文本。
+ *
+ * 每行都带**方向说明** —— 一个孤立的 "+93ms" 无法判断是超前还是滞后，
+ * 那种数据拿给别人看只会造成误读。
+ */
+private fun buildDiagnosticsText(
+    s: org.eu.dinghongyu.autolyrics.lyric.KaraokeSnapshot,
+    ageMs: Long,
+    stale: Boolean,
+): String = buildString {
+    appendLine("=== AutoLyrics 逐字时间轴诊断 ===")
+    appendLine("sampledAge=${ageMs}ms stale=$stale")
+    appendLine("source=${s.sourceId} format=${s.formatName}")
+    appendLine("--- 时钟 ---")
+    appendLine("clockValue=${s.clockValueMs}ms running=${s.clockRunning}")
+    appendLine("position=${s.positionMs}ms")
+    appendLine("precisionMode=${s.precisionMode} pollMs=${s.pollMs} smoothing=${s.smoothing}")
+    appendLine("clock-position=${s.clockMinusPositionMs}ms (正=羽化提前)")
+    appendLine("lastResyncDelta=${s.lastResyncDeltaMs}ms (正=时钟落后)")
+    appendLine("framesSinceResync=${s.framesSinceResync}")
+    appendLine("abnormalFrame=${s.hadAbnormalFrame} resyncJump=${s.hadResyncJump}")
+    appendLine("--- 行 ---")
+    appendLine("lineIndex=${s.lineIndex} lineStart=${s.lineTimeMs}ms lineDur=${s.lineDurationMs}ms")
+    appendLine("nextLineStart=${s.nextLineTimeMs}ms")
+    appendLine("lastWordEnd=${s.lastWordEndMs}ms")
+    appendLine("lastWordEnd-nextLine=${s.lastWordOverrunMs}ms (正=会被截断)")
+    appendLine("lastWordEnd-lineEnd=${s.lastWordOverLineMs}ms (正=字累计超出声明)")
+    appendLine("--- 字 ---")
+    appendLine("curWord=[${s.currentWordIndex}]'${s.currentWordText}' ${s.currentWordStartMs}+${s.currentWordDurationMs}ms")
+    appendLine("curProgress=${(s.currentWordProgress * 100).toInt()}%")
+    appendLine("lastWord='${s.lastWordText}' ${s.lastWordStartMs}+${s.lastWordDurationMs}ms done=${s.lastWordDone}")
+    append("=== end ===")
+}

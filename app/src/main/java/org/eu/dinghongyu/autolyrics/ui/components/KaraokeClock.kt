@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics
+import org.eu.dinghongyu.autolyrics.lyric.KaraokeProbe
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 
@@ -108,6 +110,18 @@ fun rememberKaraokeClock(
      * 传 null（默认）表示"不主动重置"，仅靠 active 变化控制。
      */
     resetKey: Any? = null,
+    /**
+     * 诊断上报（v1.20.1，第十一轮第二阶段）。
+     *
+     * ## 为什么是参数而不是全局开关
+     *
+     * 时钟在**每次换行都会重建**（`resetKey` 变化）。若依赖一个全局对象，
+     * 重建后需要重新读取；做成参数让"是否上报"跟随时钟实例，
+     * 语义更明确，也更容易在悬浮窗与主界面之间区分。
+     *
+     * 关闭时必须**零开销** —— 见下面对发布点的守卫。
+     */
+    diagnostics: KaraokeProbe? = null,
 ): State<Long> {
     // 非当前行：恒 0，不产生任何帧回调。
     //
@@ -149,6 +163,12 @@ fun rememberKaraokeClock(
         var lastFrameAt = System.nanoTime()
         // 距离上次校准真实播放位置过去了多少帧
         var syncCounter = 0
+        // 诊断：距离上次上报过去了多少帧（仅诊断开启时递增）
+        var diagFrame = 0
+        // 诊断：自上次上报以来是否出现过异常大帧间隔
+        var sawAbnormal = false
+        // 最近一次校准的偏差（real - value）
+        var lastResyncDelta = 0L
 
         while (true) {
             // ---- 暂停：把整个协程挂起，而不是空转帧回调 ----
@@ -205,6 +225,10 @@ fun rememberKaraokeClock(
 
                 if (deltaMs in 0..MAX_FRAME_GAP_MS) {
                     value += deltaMs
+                } else {
+                    // 诊断：记录"本帧增量被丢弃"。只在开关开启时才置位，
+                    // 关闭时这行是一个几乎免费的赋值（不影响行为）。
+                    if (diagnostics != null) sawAbnormal = true
                 }
                 // 间隔异常大（息屏/切后台/严重卡顿）：本帧的增量直接丢弃。
                 // 因为基准已经更新，下一帧会从现在重新算，
@@ -223,6 +247,7 @@ fun rememberKaraokeClock(
                 // 16 次/秒（60fps 下约每秒一次）足够及时，
                 // 又不会频繁跨进程读位置造成抖动。
                 syncCounter++
+                var jumpHappened = false
                 if (syncCounter >= SYNC_EVERY_N_FRAMES) {
                     syncCounter = 0
                     val real = currentPosition.value()
@@ -231,7 +256,34 @@ fun rememberKaraokeClock(
                     // 必须双向——只判`real > value` 的话，往回 seek 之后
                     // value 会一直超前到冲出行尾，整行又变成全亮。
                     if (abs(real - value) > RESYNC_THRESHOLD_MS) {
+                        jumpHappened = true
+                        lastResyncDelta = real - value
                         value = real
+                    }
+                }
+
+                // ---- 诊断上报（v1.20.1）----
+                //
+                // ⚠️ 这个块的**第一句**就是开关判断，关闭时只多一次
+                // StateFlow 读值（纳秒级），不构造快照对象、不分配。
+                //
+                // 之所以不把 `diagnostics` 包进 rememberUpdatedState：
+                // 它是**每次重组可能变**但频率极低（用户手动开关），
+                // 而这里每帧都要读 —— 用参数直接读反而更省。
+                if (diagnostics != null && KaraokeDiagnostics.enabled.value) {
+                    diagFrame++
+                    if (diagFrame >= KaraokeDiagnostics.PUBLISH_EVERY_N_FRAMES) {
+                        diagFrame = 0
+                        // `value` 在这里是本次累加后的**真实值** ——
+                        // 直接上报它，绝不重新推算（见 KaraokeDiagnostics 的 KDoc）。
+                        diagnostics.publish(
+                            value,
+                            jumpHappened,
+                            lastResyncDelta,
+                            syncCounter,
+                            sawAbnormal,
+                        )
+                        sawAbnormal = false
                     }
                 }
             }

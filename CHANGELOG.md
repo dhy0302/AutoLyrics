@@ -29,6 +29,65 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.121 · build199
+
+### 🔬 A diagnostic channel for the karaoke clock / 逐字时钟的诊断通道
+
+**English**
+
+Adds diagnostics. The clock, the parsers and the line-switch logic are unchanged.
+
+The previous audit narrowed the second problem to three candidates that cannot be told apart by
+reading code: YRC accumulates durations instead of using absolute starts, QRC guesses whether its
+timestamps are relative or absolute, and only PRECISE enables a smoothing filter. Settling it needs
+the clock's real value next to the playback position, the line boundary and the last word's end.
+
+The clock's value lives inside a `produceState` coroutine, so the debug screen cannot read it.
+Recomputing an equivalent number there would defeat the purpose — the difference between that
+number and the real one *is* what we are trying to measure. So the clock itself now reports its own
+value, and only when a switch is on.
+
+While the switch is off, a frame costs two comparisons and nothing else: no snapshot is built, no
+allocation, no state flow write. While on, it reports every sixth frame.
+
+The panel leads with sample age and says plainly when data is stale. The clock only advances on a
+line that has word-level lyrics, so switching to a line without them freezes the snapshot — and a
+frozen value presented as live would look exactly like a clock that has stopped.
+
+Every difference is labelled with which direction is which. `clock − position` positive means the
+wipe is running ahead; `last word end − next line` positive means the last syllable will be cut off
+by that many milliseconds. A bare millisecond figure with no direction invites the reading that is
+the opposite of the truth.
+
+One field says "unknown" on purpose: the raw format is not carried past parsing, and inventing a
+plausible format name would let a reader conclude "this is QRC, so it should be accurate" — which is
+precisely the assumption under test.
+
+**中文**
+
+本版只加诊断。时钟、解析器与行切换逻辑一行未改。
+
+上一阶段的审计把第二个问题收窄到三个读代码无法区分的候选：YRC 用时长累加而不是绝对起点、
+QRC 靠猜测判断时间戳是相对还是绝对、只有 PRECISE 启用平滑滤波。要定论，需要把时钟的**真实值**
+和播放位置、行边界、末字结束时间摆在一起看。
+
+时钟的值在 `produceState` 协程内部，调试页读不到。在那里重新算一个等价数字会适得其反 ——
+那个数与真实值之间的差，**正是**我们要测量的东西。所以改成由时钟自己上报，且只在开关打开时。
+
+开关关闭时，一帧只多两次比较，别的什么都没有：不构造快照、不分配、不写状态流。打开时每六帧上报一次。
+
+面板最上面是采样年龄，数据过期时明确写出来。时钟只在有逐字的行上推进，切到没有逐字的行后
+快照就会冻住 —— 而把一个冻结的值当实时展示，看起来和"时钟停了"一模一样。
+
+每个差值都标了方向意味着什么。`时钟 − 播放位置` 为正表示羽化跑在前面；
+`末字结束 − 下一行` 为正表示末字会被截掉那么多毫秒。一个不带方向的裸毫秒数，
+最容易招来的就是与事实相反的读法。
+
+有一个字段故意写"未知"：原始格式在解析之后就不保留了，编一个看起来合理的格式名，
+会让读者得出"这是 QRC，所以应该准"的结论 —— 而那恰恰是待验证的假设。
+
+---
+
 ## v1.19.120 · build198
 
 ### 🔬 An audit of the karaoke timeline, and no changes to it / 逐字时间轴的审计，以及零改动

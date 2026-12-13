@@ -154,11 +154,23 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
     // resetKey 用行的 timeMs —— 与 App 内页同策略：
     // 不能用 positionMs（它每秒变10~20 次，进 key 会让时钟每秒重启那么多次，
     // 逐字动画会直接卡死），但换行确实需要把进度基准归零。
+    // v1.20.1：与 App 内页共用同一个诊断开关。
+    //
+    // 悬浮窗与主界面可能同时存在（用户开着桌面歌词），两处都上报会互相覆盖。
+    // 这是**有意的**：诊断关心的是"某一个时钟实际怎么走"，
+    // 后采样的覆盖前者，且快照里 age 会立刻显示数据已刷新。
+    // 若将来需要区分来源，在 KaraokeSnapshot 里加一个 origin 字段即可。
+    val diagEnabled by org.eu.dinghongyu.autolyrics.lyric.KaraokeDiagnostics.enabled.collectAsState()
     val smoothPosition by rememberKaraokeClock(
         active = karaoke,
         positionMs = positionMs,
         playing = playing,
         resetKey = currentLine?.timeMs,
+        diagnostics = if (diagEnabled) {
+            remember { org.eu.dinghongyu.autolyrics.lyric.DefaultKaraokeProbe() }
+        } else {
+            null
+        },
     )
 
     val fontSize = settings.fontSizeSp.sp
