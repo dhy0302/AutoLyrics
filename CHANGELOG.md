@@ -29,6 +29,23 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.136 · build214
+
+### Fixes: a value computed in the wrong scope / 一个在错误作用域里算的值
+
+**English**
+
+Build fix. The fill percentage was declared inside the string builder that formatted it, then read
+again outside for the incomplete-word test. It is computed before the string now, since both
+readers need it.
+
+**中文**
+
+构建修复。填充比例被声明在格式化它的字符串构造器内部，之后又被外层的"未完成"判断读取。
+现在它在字符串之前算好，因为两个读者都要用。
+
+---
+
 ## v1.19.135 · build213
 
 ### Fixes: the fill percentage was always zero / 那个填充百分比永远是 0

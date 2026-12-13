@@ -530,7 +530,16 @@ class DefaultKaraokeProbe : KaraokeProbe {
             if (lastLineIndex != Int.MIN_VALUE && settledFor != lastLineIndex) {
                 settledFor = lastLineIndex
                 val overrun = if (worstOverrun == Long.MIN_VALUE) 0L else worstOverrun
-                val lineEnd = lastLineStart + lastLineDuration
+                // ⚠️ fillPct 必须**在 buildString 之外**算 ——
+                // 它同时被 detail 字符串与后面的 INCOMPLETE_WORD 判定使用。
+                // 写成 buildString 内部的 val 会导致外层 Unresolved reference。
+                val fillPct: Double = if (lastLineLastWordDuration > 0 && lastLineLastWordStart >= 0) {
+                    val cm = if (maxClockInLine == Long.MIN_VALUE) 0L else maxClockInLine
+                    ((cm - lastLineLastWordStart).toDouble() / lastLineLastWordDuration)
+                        .coerceIn(0.0, 1.0) * 100
+                } else {
+                    100.0
+                }
                 val detail = buildString {
                     append("line=").append(lastLineIndex)
                     append(" start=").append(lastLineStart)
@@ -542,14 +551,6 @@ class DefaultKaraokeProbe : KaraokeProbe {
                     append(if (overrun > 0) " (CUT)" else " (ok)")
                     // ⭐ 这两个是关键：末字羽化实际走到多少
                     append(" clockMax=").append(if (maxClockInLine == Long.MIN_VALUE) 0 else maxClockInLine)
-                    // fill 只在结算时算一次：用行内存续期间的最远时钟
-                    val fillPct = if (lastLineLastWordDuration > 0 && lastLineLastWordStart >= 0) {
-                        val cm = if (maxClockInLine == Long.MIN_VALUE) 0L else maxClockInLine
-                        ((cm - lastLineLastWordStart).toDouble() / lastLineLastWordDuration)
-                            .coerceIn(0.0, 1.0) * 100
-                    } else {
-                        100.0
-                    }
                     append(" lastWordFill=")
                     append("%.0f%%".format(fillPct))
                     if (lagCount > 0) {
