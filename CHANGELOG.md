@@ -29,6 +29,45 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.141 · build219
+
+### 🧱 Cover fingerprint and transport bits, now testable / 封面指纹与传输能力位，现在能测了
+
+**English**
+
+Refactor only.
+
+The cover fingerprint decides whether the artwork changed. It samples 36 pixels on a 6×6 grid and
+hashes them — it does not try to guess what the image *is*, which is the lesson from an earlier
+build where "low saturation means placeholder art" killed real vinyl covers.
+
+The sampling coordinate is `(x+1) × width / 7`. Divide by 6 instead and the last point lands exactly
+at `width`, one past the end, which throws inside the render path. That is now covered for sizes
+from 1 to 4096, along with a single-pixel change being enough to change the fingerprint and a failed
+read returning zero rather than throwing.
+
+Transport capability checks are a bitmask test. The implementation used `it and action != 0L` and
+relied on the reader knowing that `and` binds tighter than `!=`; it has explicit parentheses now.
+The distinction between "no capabilities reported" (null) and "reported, and it can do nothing" (0)
+is covered too — one should grey the buttons out, the other can hide the row.
+
+**中文**
+
+仅重构。
+
+封面指纹决定封面有没有换。它在 6×6 网格上采 36 个像素做哈希 —— 不去猜这张图**是什么**，
+这是早前一个版本的教训：当时用"低饱和度=占位图"来识别，结果把真实黑胶封面误杀了。
+
+采样坐标是 `(x+1) × 宽 / 7`。如果除以 6，最后一个点正好落在 `宽`，越界一格，
+会在渲染路径里抛异常。现在对 1 到 4096 的尺寸都覆盖了这一点，
+另外还覆盖了"单个像素变化就足以改变指纹"，以及读取失败时返回零而不是抛异常。
+
+传输能力检查是位掩码判断。原实现写的是 `it and action != 0L`，依赖读者记得 `and` 的优先级高于
+`!=`；现在加了显式括号。也覆盖了"没有上报能力"（null）与"上报了但什么都不会"（0）的区别 ——
+前者该把按钮置灰，后者可以直接隐藏整行。
+
+---
+
 ## v1.19.140 · build218
 
 ### Fixes: "Instrumental" was never recognised / 「Instrumental」从来没被认出来

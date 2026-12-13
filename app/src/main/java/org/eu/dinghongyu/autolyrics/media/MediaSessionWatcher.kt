@@ -1604,8 +1604,9 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
             now = SystemClock.elapsedRealtime(),
         )
 
+    /** v1.21.0：实现已移到 [TransportActions.has]（位运算优先级显式加括号）。 */
     private fun hasAction(state: PlaybackState?, action: Long): Boolean =
-        state?.actions?.let { it and action != 0L } ?: false
+        TransportActions.has(state?.actions, action)
 
     /** 会话 key：包名 + token 实例标识（Token 本身没有可比较的公开 id）。 */
     private fun keyOf(controller: MediaController): String =
@@ -1622,19 +1623,13 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
      * 开销可忽略）。硬件位图 getPixel 会抛异常 → runCatching 兜底返回 0，
      * 0 值不参与「同一张图」判定（见 toSnapshot 的复用条件）。
      */
-    private fun bitmapKey(bmp: Bitmap): Long = runCatching {
-        val w = bmp.width
-        val h = bmp.height
-        var hash = 1125899906842597L
-        for (iy in 0..5) {
-            for (ix in 0..5) {
-                val px = bmp.getPixel(
-                    (ix + 1) * w / 7,
-                    (iy + 1) * h / 7,
-                )
-                hash = hash * 31L + px
-            }
-        }
-        hash
-    }.getOrDefault(0L)
+    /**
+     * 封面内容指纹（v1.21.0：实现已移到 [CoverFingerprint.compute]）。
+     *
+     * 抽出的理由：采样坐标的整数分段（`(i+1) * w / 7`）容易写错，
+     * 而错一位就会让"同一张封面算出不同指纹"或"不同封面撞同一指纹"。
+     * 抽成纯函数后可验证采样位置与稳定性。
+     */
+    private fun bitmapKey(bmp: Bitmap): Long =
+        CoverFingerprint.compute(bmp.width, bmp.height) { x, y -> bmp.getPixel(x, y) }
 }
