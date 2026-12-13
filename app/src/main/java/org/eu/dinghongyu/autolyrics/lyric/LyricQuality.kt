@@ -9,6 +9,7 @@
 package org.eu.dinghongyu.autolyrics.lyric
 
 import org.eu.dinghongyu.autolyrics.data.Lyric
+import org.eu.dinghongyu.autolyrics.data.isPlainTextFallback
 
 /**
  * 歌词质量判定（第十二轮任务六，从 `LyricRepository` 抽出）。

@@ -29,6 +29,22 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.139 · build217
+
+### Fixes: a missing import for an extension function / 扩展函数漏了 import
+
+**English**
+
+Build fix. `isPlainTextFallback` is an extension on `Lyric` declared in the data package, so moving
+the caller into `LyricQuality` left it unresolved. It is imported now.
+
+**中文**
+
+构建修复。`isPlainTextFallback` 是声明在 data 包里的 `Lyric` 扩展函数，把调用方搬到
+`LyricQuality` 之后就找不到了。已补 import。
+
+---
+
 ## v1.19.138 · build216
 
 ### 🧱 Two pieces of logic moved somewhere they can be tested / 两段逻辑搬到了能被测试的地方
