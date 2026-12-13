@@ -526,8 +526,25 @@ class DefaultKaraokeProbe : KaraokeProbe {
         // 关键点：**用上一行存续期间见过的最差值**，而不是切换瞬间的值。
         // 因为"末字超出"在行内是静态的（字时间不变），
         // 取最差一次就够；而取瞬时值可能刚好在切换后为负（新行数据）。
+        // ⚠️ v1.21.1：行结算只在**记录器开启**时做。
+        //
+        // 诊断面板开关（enabled）与记录器开关（recording）是**两个独立开关** ——
+        // 用户可以只开面板看实时值而不记录历史。
+        // 若不判 recording，面板开着但记录关着时，
+        // 仍会为每行拼接 detail 字符串、做 fill 计算、调用 add()（内部再丢弃）。
+        //
+        // 结算块里有一次字符串拼接 + 若干浮点运算，属于"不该白做"的量。
+        // ⚠️ v1.21.1：**基线维护始终执行，只有 add() 受开关控制**。
+        //
+        // 若把整个 `if (idx != lastLineIndex)` 都挂在 recordingOn 下，
+        // 记录关闭期间 lastLineIndex 会停在旧值 —— 之后打开记录，
+        // 第一次 publish 会把"很久以前那一行"当成"刚切走"结算一条假数据。
+        //
+        // 所以拆成两层：外层维护基线（必须每帧跑，代价只是几个字段赋值），
+        // 内层才决定要不要真的记下来。
+        val recordingOn = KaraokeTimelineRecorder.recording.value
         if (idx != lastLineIndex) {
-            if (lastLineIndex != Int.MIN_VALUE && settledFor != lastLineIndex) {
+            if (recordingOn && lastLineIndex != Int.MIN_VALUE && settledFor != lastLineIndex) {
                 settledFor = lastLineIndex
                 val overrun = if (worstOverrun == Long.MIN_VALUE) 0L else worstOverrun
                 // ⚠️ fillPct 必须**在 buildString 之外**算 ——
@@ -665,8 +682,8 @@ class DefaultKaraokeProbe : KaraokeProbe {
             lastLineDuration = line?.durationMs ?: lastLineDuration
         }
 
-        // 异常事件（低频，逐条记）
-        if (justResynced) {
+        // 异常事件（低频，逐条记）—— 同样只在记录器开启时
+        if (recordingOn && justResynced) {
             KaraokeTimelineRecorder.add(
                 KaraokeTimelineRecorder.Kind.CLOCK_JUMP,
                 atMs = pos,
@@ -674,7 +691,7 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 value = lastResyncDelta,
             )
         }
-        if (hadAbnormalFrame) {
+        if (recordingOn && hadAbnormalFrame) {
             KaraokeTimelineRecorder.add(
                 KaraokeTimelineRecorder.Kind.ABNORMAL_FRAME,
                 atMs = pos,

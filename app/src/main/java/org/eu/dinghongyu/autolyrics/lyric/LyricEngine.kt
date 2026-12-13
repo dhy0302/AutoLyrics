@@ -390,7 +390,18 @@ object LyricEngine {
                             //
                             // 记在这里的好处：**每一次行切换都会经过这里**，
                             // 与时钟是否运行无关。
-                            if (newIndex != oldIndex && newIndex >= 0) {
+                            // ⚠️ v1.21.1：**先判开关，再拼字符串**。
+                            //
+                            // 修复前 `detail` 作为参数在调用前就拼好了 ——
+                            // 而 `add()` 第一行才判 `_recording`。于是记录关闭时，
+                            // **每一次行切换仍会做一次字符串拼接 + take(12) 分配**。
+                            //
+                            // 行切换约 2~5 秒一次，开销不算大，但这是纯浪费：
+                            // 正式用户不会打开记录，却要为它付每行一次的对象分配。
+                            // 高频路径上"先判开关再构造参数"是必须的纪律。
+                            if (newIndex != oldIndex && newIndex >= 0 &&
+                                KaraokeTimelineRecorder.recording.value
+                            ) {
                                 val line = st.lyric?.lines?.getOrNull(newIndex)
                                 if (line != null && line.words.isEmpty()) {
                                     val next = st.lyric?.lines?.getOrNull(newIndex + 1)

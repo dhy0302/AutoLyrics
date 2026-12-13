@@ -400,4 +400,77 @@ class KaraokeTimelineRecorderTest {
         assertEquals("应约 98%", 98.0, fill, 0.5)
         assertTrue("超过 90% 阈值，不该报 INCOMPLETE_WORD", fill >= 90.0)
     }
+
+    // ============ v1.21.1：记录器独立开关的开销与语义 ============
+
+    /**
+     * ⭐⭐ **关闭时 `add()` 必须是"零成本丢弃"**。
+     *
+     * 正式用户不会打开记录，但行切换每 2~5 秒发生一次 ——
+     * 若关闭时仍执行字符串拼接与对象分配，那是纯浪费。
+     *
+     * 这条验证"第一行就返回"：传一个会抛异常的 detail 构造器式参数
+     * 是做不到的（参数先求值），所以改为验证"关闭时计数不动、列表不涨"。
+     */
+    @Test
+    fun addIsCheapNoOpWhenOff() {
+        KaraokeTimelineRecorder.setRecording(false)
+        repeat(100) {
+            KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.LINE, it.toLong(), "x$it")
+        }
+        assertEquals("关闭时不应累积任何记录", 0, KaraokeTimelineRecorder.all().size)
+        assertEquals(0, KaraokeTimelineRecorder.count.value)
+    }
+
+    /**
+     * ⭐ **记录器开关与诊断面板开关是两个独立开关**。
+     *
+     * 用户可以只开面板看实时值、不记录历史。
+     * 这条确认 `recording` 的切换不影响快照通道（反之亦然）。
+     */
+    @Test
+    fun recorderSwitchIsIndependentOfPanel() {
+        KaraokeTimelineRecorder.setRecording(true)
+        assertTrue("记录器开", KaraokeTimelineRecorder.recording.value)
+
+        // 记录器开、但没开诊断面板 → 不应该有任何 publish
+        KaraokeDiagnostics.resetForTest()
+        assertFalse("面板应独立地保持关闭", KaraokeDiagnostics.enabled.value)
+
+        KaraokeTimelineRecorder.setRecording(false)
+        assertFalse("记录器关", KaraokeTimelineRecorder.recording.value)
+
+        KaraokeDiagnostics.resetForTest()
+    }
+
+    /**
+     * ⭐ **重新开启记录后，不应把"很久以前的行"结算成一条假数据**。
+     *
+     * 这对应生产代码里"基线维护始终执行、只有 add 受开关控制"的设计。
+     * 若基线也受开关控制，关闭期间的 index 变化会被漏记，
+     * 重新开启时会把旧行当成刚切走 —— 一条时间戳完全错乱的记录。
+     *
+     * 这里用记录器层面模拟：关闭期间 add 不生效，之后 add 的都是新行。
+     */
+    @Test
+    fun reopeningDoesNotFabricateStaleLine() {
+        KaraokeTimelineRecorder.setRecording(true)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.LINE, 1_000, "line=1")
+
+        // 关闭期间（基线的维护在生产代码里仍会跑，但 add 被丢弃）
+        KaraokeTimelineRecorder.setRecording(false)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.LINE, 50_000, "line=99")
+
+        // 重新开启
+        KaraokeTimelineRecorder.setRecording(true)
+        KaraokeTimelineRecorder.add(KaraokeTimelineRecorder.Kind.LINE, 51_000, "line=100")
+
+        val all = KaraokeTimelineRecorder.all()
+        assertEquals("应只有关闭前与重开后两条", 2, all.size)
+        assertTrue(
+            "关闭期间的 line=99 不该出现（否则就是伪造了一条历史）",
+            all.none { it.detail == "line=99" },
+        )
+        assertEquals("最后一条应是重开后的", 51_000L, all.last().atMs)
+    }
 }

@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.143 · build221
+
+### Fixes: the diagnostic switch did not prevent the work / 那个开关没有真的省下开销
+
+**English**
+
+Regression pass. Two places built their log strings before checking whether logging was on.
+
+`KaraokeTimelineRecorder.add` returns immediately when recording is off, but its callers assemble the
+`detail` parameter first — so the string was concatenated and a `take(12)` allocation made on every
+line change, then thrown away. Line changes happen every few seconds, so this was not large, but it
+was pure waste for users who never turn the recorder on.
+
+The bigger one: the recorder and the diagnostics panel are two separate switches. With the panel on
+and the recorder off, the per-line settlement still ran — computing the fill percentage, formatting
+the detail, then dropping it inside `add`.
+
+One thing had to be kept running while the recorder is off: the line baseline. Tying the whole
+update to the switch would leave the stored index stale, and the next time recording was enabled the
+first sample would settle a line from ten minutes ago as if it had just been replaced.
+
+**中文**
+
+回归复查。有两处在检查开关之前就把日志字符串拼好了。
+
+`KaraokeTimelineRecorder.add` 在记录关闭时会立即返回，但调用方是**先**把 `detail` 参数算出来的
+—— 于是每次换行都做了一次字符串拼接和 `take(12)` 分配，然后丢掉。换行几秒一次，量不大，
+但对从不打开记录的用户是纯浪费。
+
+更大的那处：记录器和诊断面板是**两个独立开关**。面板开着而记录关着时，逐行结算仍然完整执行 ——
+算填充比例、格式化 detail，然后在 `add` 里丢掉。
+
+有一件事在记录关闭时必须继续跑：行基线。把整个更新都挂在开关上会让存着的下标停在旧值，
+下次打开记录时，第一个采样就会把十分钟前那一行当成刚被替换掉来结算。
+
+---
+
 ## v1.19.142 · build220
 
 ### Fixes: the test picked two patterns that were identical at the sample points / 测试挑的两个图案在采样点上其实一模一样
