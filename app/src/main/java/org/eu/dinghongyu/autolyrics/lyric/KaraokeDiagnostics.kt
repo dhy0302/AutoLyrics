@@ -156,6 +156,28 @@ data class KaraokeSnapshot(
 
     /** 用于校准的播放位置（`LyricEngine.lyricPositionSample()` 同源）。 */
     val positionMs: Long,
+
+    /**
+     * **未经平滑**的原始播放位置（`PlaybackState.position` 直读值）。
+     *
+     * ## 为什么必须记录它
+     *
+     * 真机数据里 `clock − position` 只有 -1ms，但用户明确感觉"比实际唱得慢"。
+     * 这说明**两者一起**滞后于真实演唱 —— 滞后发生在它们之前。
+     *
+     * 链路是这样的：
+     * ```
+     * 真实演唱
+     *   → 播放器上报 position（系统采样）
+     *   → PlaybackMonitor 每 pollMs 轮询一次   ← 平均滞后 pollMs/2
+     *   → 不做外推（两次轮询之间位置冻结）
+     *   → PRECISE 再过一阶低通 smooth()      ← 稳态滞后 pollMs×0.65/0.35
+     *   → KaraokeClock 校准到它（±80ms）
+     * ```
+     *
+     * `positionMs - rawPositionMs` 就是**平滑引入的滞后**，可直接测出来。
+     */
+    val rawPositionMs: Long = 0L,
     /** 是否正在播放。 */
     val playing: Boolean,
     /**
@@ -298,6 +320,15 @@ data class KaraokeSnapshot(
         if (sampledAtNanos <= 0L) Long.MAX_VALUE
         else ((nowNanos - sampledAtNanos) / 1_000_000L).coerceAtLeast(0L)
 
+    /**
+     * 平滑滤波引入的滞后：`position - rawPosition`。
+     *
+     * 正值 = 平滑后的位置**落后**于原始上报值。
+     * PRECISE 档理论上约 `pollMs × 0.65 / 0.35`（50ms 档 ≈ 93ms）。
+     * 其他档不做平滑，应为 0。
+     */
+    val smoothingLagMs: Long get() = positionMs - rawPositionMs
+
     /** 年龄超过它就标为"已过期"（秒级，够宽松；正常采样约 100ms 一次）。 */
     fun isStale(nowNanos: Long): Boolean = ageMs(nowNanos) > STALE_AFTER_MS
 
@@ -381,6 +412,7 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 precisionMode = mode.name,
                 pollMs = mode.pollMs,
                 smoothing = mode.smoothing,
+                rawPositionMs = PlaybackMonitor.rawPositionSample(),
 
                 lineIndex = idx,
                 lineTimeMs = line?.timeMs ?: -1L,

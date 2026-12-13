@@ -98,6 +98,24 @@ object PlaybackMonitor {
     private var smoothedPosition: Long? = null
 
     /**
+     * **未经平滑**的原始播放位置（v1.20.3，第十一轮诊断用）。
+     *
+     * ## 为什么需要单独存一份
+     *
+     * `_positionMs` 在 PRECISE 档会经过 `smooth()` 一阶低通 —— 那会引入
+     * 约 `pollMs × 0.65 / 0.35`（50ms 档 ≈ 93ms）的稳态滞后。
+     *
+     * 真机诊断发现：`KaraokeClock - position` 只有 -1ms，但用户明确感觉
+     * 逐字"比实际唱得慢"。这说明滞后发生在**播放位置获取**环节，
+     * 而不是时钟环节。要证明这一点，必须能把"平滑前"与"平滑后"
+     * 摆在一起看 —— 于是单独存这个值。
+     *
+     * ⚠️ 它**只用于诊断**，不参与任何生产计算。
+     */
+    @Volatile
+    private var rawPosition: Long = 0L
+
+    /**
      * 启动轮询；用户在设置里切换精度档位时会自动重建内部循环。
      *
      * ## v1.8.2：整个 ticker 搬到 IO 线程
@@ -518,6 +536,8 @@ object PlaybackMonitor {
         if (duration > 0) position = position.coerceIn(0, duration)
 
         _durationMs.value = duration
+        // 诊断用：先记下平滑前的原始值（零成本，只是一个字段赋值）
+        rawPosition = position
         _positionMs.value = if (mode.smoothing) smooth(position) else position
         _isPlaying.value = snapshot.state == PlaybackState.STATE_PLAYING
         _capabilities.value = snapshot.capabilities
@@ -679,6 +699,14 @@ object PlaybackMonitor {
     }
 
     // ---------------- 传输控制 ----------------
+
+    /**
+     * 未经平滑的原始播放位置（诊断用，v1.20.3）。
+     *
+     * 与 [positionMs] 的差 = 平滑滤波引入的滞后。
+     * 生产代码**不应**读它 —— 动画应当跟随平滑后的值，否则会抖。
+     */
+    fun rawPositionSample(): Long = rawPosition
 
     fun seek(positionMs: Long) = MediaSessionWatcher.seek(positionMs)
     fun skipToPrevious() = MediaSessionWatcher.skipToPrevious()

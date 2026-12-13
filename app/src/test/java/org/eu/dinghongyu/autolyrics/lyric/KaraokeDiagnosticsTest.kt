@@ -354,4 +354,36 @@ class KaraokeDiagnosticsTest {
     fun wordsTimelineDefaultsToEmpty() {
         assertEquals("默认应为空串", "", snap().wordsTimeline)
     }
+
+    // ============ v1.20.3：平滑滞后的直接度量 ============
+
+    /**
+     * ⭐⭐ `smoothingLagMs` 是"整体慢"的**直接度量**。
+     *
+     * 真机数据：`clock − position = -1ms`（时钟没问题），
+     * 但用户明确感觉慢 —— 说明滞后发生在**位置获取**环节。
+     * `position − rawPosition` 就是那段滞后。
+     */
+    @Test
+    fun smoothingLagIsMeasurable() {
+        val s = snap(position = 10_000).copy(rawPositionMs = 9_907)
+        assertEquals(
+            "平滑后 10000、原始 9907 → 平滑拖后 93ms",
+            93L,
+            s.smoothingLagMs,
+        )
+    }
+
+    /** 无平滑时两者相等，滞后必须为 0（否则会误导）。 */
+    @Test
+    fun noSmoothingMeansZeroLag() {
+        val s = snap(position = 10_000).copy(rawPositionMs = 10_000)
+        assertEquals("STANDARD/POWER_SAVING 不做平滑 → 0", 0L, s.smoothingLagMs)
+    }
+
+    /** `rawPositionMs` 默认 0 —— 老快照（未填该字段）不应因此报出巨大滞后。 */
+    @Test
+    fun rawPositionDefaultsToZero() {
+        assertEquals("默认值应为 0", 0L, snap().rawPositionMs)
+    }
 }

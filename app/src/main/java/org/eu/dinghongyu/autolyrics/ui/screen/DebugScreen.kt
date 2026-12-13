@@ -105,9 +105,18 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         durationSec = ((track?.durationMs ?: 0L) / 1000).toString()
     }
 
+    // ⚠️ v1.20.3：**外层必须可滚动**。
+    //
+    // 修复前这里没有 verticalScroll —— 诊断卡片展开后内容高度超过屏幕，
+    // 底部的「复制快照」按钮被推到可视区之外，用户看不到也点不到
+    //（真机截图确认：屏幕上根本没有复制键）。
+    //
+    // 里面那个 LazyColumn(weight(1f)) 是候选列表，它自带滚动；
+    // 两者嵌套时 LazyColumn 仍按权重占位，外层滚动负责卡片部分。
     Column(
         modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
 // v1.18.10：这里原先有两块诊断 UI ——
@@ -253,7 +262,14 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
         )
 
-        LazyColumn(Modifier.weight(1f).padding(top = 6.dp)) {
+        // ⚠️ 外层已是 verticalScroll，这里**不能用 weight(1f)**
+        //（父容器高度无界，weight 无效）。改为固定高度上限 + 自身滚动。
+        LazyColumn(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .padding(top = 6.dp)
+        ) {
             itemsIndexed(results) { _, pair ->
                 val (candidate, score) = pair
                 CandidateCard(
@@ -678,11 +694,27 @@ private fun KaraokeTimelineDiagnosticsCard() {
         Text(tr("播放与来源", "Playback and source", "播放與來源"), style = MaterialTheme.typography.labelLarge)
         DiagRow(tr("播放位置", "position", "播放位置"), "${s.positionMs}ms")
         DiagRow(tr("播放中", "playing", "播放中"), if (s.playing) tr("是", "是", "is") else tr("否", "no", "否"))
+        DiagRow(tr("原始位置（平滑前）", "raw position", "原始位置（平滑前）"), "${s.rawPositionMs}ms")
+        // ⭐ 这一行是"整体慢"的直接度量：平滑把位置拖后了多少。
+        DiagRow(
+            tr("平滑引入的滞后", "smoothing lag", "平滑引入的落後"),
+            "${s.smoothingLagMs}ms",
+            note = tr(
+                "正值 = 平滑把位置拖后了",
+                "positive = smoothing pushed position back",
+                "正值 = 平滑把位置拖後了",
+            ),
+            warn = s.smoothingLagMs > 40,
+        )
         DiagRow(
             tr("精度模式", "precision mode", "精度模式"),
             "${s.precisionMode} / ${s.pollMs}ms",
             note = if (s.smoothing) {
-                tr("平滑开启（约 93ms 滞后）", "smoothing on (~93ms lag)", "平滑開啟（約 93ms 落後）")
+                tr(
+                    "⚠️ 平滑开启 → 可能比「标准」更慢",
+                    "⚠️ smoothing on → may lag more than Standard",
+                    "⚠️ 平滑開啟 → 可能比「標準」更慢",
+                )
             } else {
                 tr("无平滑", "no smoothing", "無平滑")
             },
@@ -764,6 +796,7 @@ private fun buildDiagnosticsText(
     appendLine("clockValue=${s.clockValueMs}ms running=${s.clockRunning}")
     appendLine("position=${s.positionMs}ms")
     appendLine("precisionMode=${s.precisionMode} pollMs=${s.pollMs} smoothing=${s.smoothing}")
+    appendLine("rawPosition=${s.rawPositionMs}ms smoothingLag=${s.smoothingLagMs}ms (positive = smoothing lag)")
     appendLine("clock-position=${s.clockMinusPositionMs}ms (positive = wipe ahead)")
     appendLine("lastResyncDelta=${s.lastResyncDeltaMs}ms (positive = clock behind)")
     appendLine("framesSinceResync=${s.framesSinceResync}")

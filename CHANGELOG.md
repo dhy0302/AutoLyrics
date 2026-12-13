@@ -29,6 +29,52 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.125 · build203
+
+### 🔬 The lag is upstream of the clock, and the copy button was off-screen / 滞后发生在时钟之前；复制键跑到了屏幕外
+
+**English**
+
+Diagnostics only, plus one layout fix.
+
+Real-device data settled the main question, and not in the direction I expected. The clock tracked
+the playback position to within 1ms. The last word did not overrun the next line. Every word's start
+time matched the previous word's end exactly, with zero accumulated drift across the line. So the
+clock is fine, the parsers are fine, and the line boundaries were fine in that sample.
+
+Yet the wipe still reads late. That means the lag is upstream: `PlaybackState.position` is sampled by
+the player, polled every 50ms, and — in PRECISE only — passed through a first-order filter. The
+filter alone costs about 93ms of steady-state lag, and the poll adds roughly half an interval. The
+clock then faithfully follows a position that is already behind the singing.
+
+PRECISE is therefore the *slowest* mode, not the fastest, because it is the only one with the filter
+on. The panel now reports the raw position next to the smoothed one, so the cost of that filter is a
+number on screen instead of an inference.
+
+Separately: the copy button existed but sat below the fold — the outer column had no scrolling, so
+content was clipped rather than scrollable. Both the outer column and the candidate list now scroll
+independently.
+
+**中文**
+
+仅诊断，外加一处布局修正。
+
+真机数据把主要问题问清了，但结论和我预期的方向相反。时钟对播放位置的跟踪误差只有 1ms；
+末字没有越过下一行；每个字的起始时间都精确等于前一个字结束时间，整行累计漂移为零。
+也就是说：时钟没问题，解析器没问题，那一份样本里的行边界也没问题。
+
+可是羽化看起来依然是晚的。这说明滞后在上游：`PlaybackState.position` 由播放器采样，每 50ms
+轮询一次，而 PRECISE 档还会再过一个一阶滤波。单是那个滤波就带来约 93ms 的稳态滞后，
+轮询再添上大约半个间隔。时钟只是忠实地跟随了一个**本来就落后于演唱**的位置。
+
+所以 PRECISE 是最**慢**的档位，而不是最快的 —— 因为只有它开着滤波。面板现在把原始位置
+与平滑后位置并排显示，那个滤波的代价于是成了屏幕上的数字，而不是一句推断。
+
+另外：复制按钮一直存在，只是被挤到可视区之外 —— 外层容器没有滚动，内容被裁掉而不是可滚动。
+现在外层与候选列表各自独立滚动。
+
+---
+
 ## v1.19.124 · build202
 
 ### 🔬 Three defects in the diagnostic readout, found by using it / 用了一次诊断，就发现它自己有三处错
