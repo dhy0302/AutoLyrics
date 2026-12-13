@@ -133,7 +133,17 @@ data class KaraokeSnapshot(
     val clockValueMs: Long,
     /** 时钟是否在推进（false = 暂停挂起中，值已冻结）。 */
     val clockRunning: Boolean,
-    /** 最近一次校准时的偏差（`real - value`）。正值 = 时钟**落后**。 */
+    /**
+     * **最近一次真正发生跳变**时，`real - value` 的值。正值 = 时钟落后。
+     *
+     * ⚠️ 这是**历史值**，不是本次采样的值。实测出现过
+     * `lastResyncDelta=96` 而 `resyncJump=false` —— 读者会以为
+     * "本次跳变了 96ms 但标记说没跳"，自相矛盾。
+     *
+     * 所以展示时必须与 [hadResyncJump] 一起读：
+     * - `hadResyncJump=true` → 这个值就是**本次**跳变量
+     * - `hadResyncJump=false` → 这个值是**上一次**的残留，只能当参考
+     */
     val lastResyncDeltaMs: Long,
     /** 距上次校准过去多少帧。 */
     val framesSinceResync: Int,
@@ -207,6 +217,23 @@ data class KaraokeSnapshot(
     val formatName: String,
     /** 当前行字级数据的原始起点（若解析器有记录）。 */
     val rawLineStartHint: Long,
+
+    /**
+     * 当前行**全部字**的时间表（v1.20.2 加入）。
+     *
+     * 格式：`"字|起始|时长"`，用 `;` 分隔。
+     *
+     * ## 为什么必须带上整行而不只是末字
+     *
+     * 本轮要判定的核心疑问之一是"YRC 靠 `cursor += duration` 累加，
+     * 误差会不会随字数增长"。只末字一行的快照**看不出**这件事 ——
+     * 需要把一行里**每个字**的起始时间摆在一起，才能看出
+     * "前面准、后面越来越偏"。
+     *
+     * 而这类偏差在单次快照里是**静态**的（字的起始时间不会随播放变化），
+     * 所以复制一次就够，不必逐帧采样。
+     */
+    val wordsTimeline: String = "",
 ) {
     /**
      * 时钟超前量：`clock - position`。
@@ -257,9 +284,19 @@ data class KaraokeSnapshot(
      * 时钟只在当前行 active 时推进；若刚切到没有逐字的行，
      * 快照会**停住**。此时若把旧值当实时看，会得出完全错误的结论。
      */
+    /**
+     * 数据年龄（毫秒）。
+     *
+     * ⚠️ **clamp 到 0**：界面里的 `nowNanos` 由 `LaunchedEffect` 每 500ms
+     * 刷新一次，而快照在两次刷新**之间**被 publish —— 于是
+     * `nowNanos < sampledAtNanos`，年龄算出来是负数（实测 -79ms / -18ms）。
+     *
+     * 这不是时钟问题，是采样时刻与刷新时刻的先后关系。负数会让人以为
+     * "数据来自未来"或"时钟超前"，所以必须夹成 0。
+     */
     fun ageMs(nowNanos: Long): Long =
         if (sampledAtNanos <= 0L) Long.MAX_VALUE
-        else (nowNanos - sampledAtNanos) / 1_000_000L
+        else ((nowNanos - sampledAtNanos) / 1_000_000L).coerceAtLeast(0L)
 
     /** 年龄超过它就标为"已过期"（秒级，够宽松；正常采样约 100ms 一次）。 */
     fun isStale(nowNanos: Long): Boolean = ageMs(nowNanos) > STALE_AFTER_MS
@@ -359,7 +396,15 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 lastWordText = last?.text.orEmpty(),
                 lastWordStartMs = last?.startMs ?: -1L,
                 lastWordDurationMs = last?.durationMs ?: 0L,
-                lastWordDone = last != null && pos >= last.endMs,
+                // ⚠️ 用 `valueMs`（时钟）而不是 `pos`（播放位置）判断。
+                //
+                // 实测出现过 `curProgress=100%` 但 `末字已唱完=false` 的矛盾：
+                // 进度用 `pos` 算、完成标记也我用 `pos` 算，而两者在同一帧里
+                // 本该一致 —— 真正的差异来自 `pos` 与 `value` 不是同一个数。
+                //
+                // 羽化看到的是**时钟**，所以"是否唱完"也应以时钟为准，
+                // 否则诊断里的两个数字描述的是两套时间。
+                lastWordDone = last != null && valueMs >= last.endMs,
 
                 // ⚠️ `LyricEngine.State` **没有** format 字段 ——
                 // 原始格式（QRC/KRC/YRC）在 `RawLyric.format`，
@@ -375,6 +420,10 @@ class DefaultKaraokeProbe : KaraokeProbe {
                     "未知（解析後不保留 RawFormat）",
                 ),
                 rawLineStartHint = line?.timeMs ?: -1L,
+                // 整行字表：只取前 40 个，避免超长行把复制文本撑爆
+                wordsTimeline = words.take(40).joinToString(";") {
+                    "${it.text}|${it.startMs}|${it.durationMs}"
+                },
             ),
             System.nanoTime(),
         )

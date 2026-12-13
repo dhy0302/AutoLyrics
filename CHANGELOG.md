@@ -29,6 +29,51 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.124 · build202
+
+### 🔬 Three defects in the diagnostic readout, found by using it / 用了一次诊断，就发现它自己有三处错
+
+**English**
+
+Diagnostics only, and only the reporting — the clock and the parsers are untouched.
+
+The first real capture showed a negative sample age (−79ms, −18ms). The panel's clock for "now"
+refreshes twice a second while the snapshot is published between refreshes, so "now" can be earlier
+than the sample it is measuring. The age is clamped at zero now; a negative age reads as data from
+the future.
+
+The second: a jump size of 96ms displayed next to "no jump this sample", which reads as a
+contradiction. It is not — the value is historical, the flag is current. The label now says which
+one you are looking at.
+
+The third: progress showed 100% while the same panel said the last word was not finished. Progress
+was computed from the playback position, the completion flag also from the position, but the wipe
+the eye sees follows the clock. Those are two different clocks and they disagreed. Both now use the
+clock.
+
+The snapshot also carries the whole line's word timings now. Whether accumulating durations
+introduces drift cannot be seen from a single word — it needs the row of start times side by side,
+and that data is static, so one capture is enough.
+
+**中文**
+
+仅诊断，且只改报告的呈现方式 —— 时钟与解析器未动。
+
+第一次真实采样就露出了负的采样年龄（−79ms、−18ms）。面板里"现在"这个时刻每秒才刷新两次，
+而快照是在两次刷新**之间**发布的，于是"现在"可能早于它所测量的样本。年龄现在夹在零以上；
+负的年龄读起来像是"数据来自未来"。
+
+第二处：跳变幅度 96ms 旁边写着"本次未跳变"，读起来自相矛盾。其实不矛盾 ——
+那个值是历史值，标记是本次的。现在标签会说明你看到的是哪一个。
+
+第三处：进度显示 100%，而同一个面板说末字还没唱完。进度由播放位置算出，完成标记当时也用了
+播放位置，可眼睛看到的羽化跟随时钟。那是两套时钟，它们不一致。现在两者都用时钟。
+
+快照现在还会带上整行的字时间。只靠一个末字看不出"累加时长是否引入漂移" ——
+需要把一行里每个字的起始时间并排摆开，而这份数据是静态的，取一次就够。
+
+---
+
 ## v1.19.123 · build201
 
 ### Fixes: a gap between lines was reported as zero / 行间停顿被报成了零

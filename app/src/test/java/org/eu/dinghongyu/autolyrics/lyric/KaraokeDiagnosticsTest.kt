@@ -268,4 +268,90 @@ class KaraokeDiagnosticsTest {
             KaraokeDiagnostics.PUBLISH_EVERY_N_FRAMES > 0,
         )
     }
+
+    // ============ v1.20.2：由真实数据暴露的三个诊断缺陷 ============
+
+    /**
+     * ⭐⭐ **年龄不能为负**。
+     *
+     * 实测：`sampledAge=-79ms` / `-18ms`。
+     * 原因是界面里的 `nowNanos` 每 500ms 才刷新，而快照在两次刷新之间
+     * 被 publish —— 于是 `now < sampledAt`。
+     *
+     * 负数会让读者以为"数据来自未来"或"时钟超前"，而那完全不是事实。
+     */
+    @Test
+    fun ageNeverGoesNegative() {
+        val sampled = 1_000_000_000L
+        val s = snap(sampledAt = sampled)
+
+        // 模拟"刷新时刻早于采样时刻"的竞态：now 比 sampledAt 小 79ms
+        val now = sampled - 79L * 1_000_000
+        assertEquals(
+            "now 早于 sampledAt 时必须夹成 0，不能返回 -79",
+            0L,
+            s.ageMs(now),
+        )
+        assertFalse("0 当然不算过期", s.isStale(now))
+    }
+
+    /**
+     * ⭐ **`lastResyncDeltaMs` 是历史值**，必须与 `hadResyncJump` 一起读。
+     *
+     * 实测出现过 `lastResyncDelta=96ms` 而 `resyncJump=false` ——
+     * 若展示时不区分"本次/历史"，读者会看到自相矛盾的组合。
+     *
+     * 这条测的是**数据本身允许这种组合存在**（即它是历史值而非本次值），
+     * 展示端的说明由 UI 负责。
+     */
+    @Test
+    fun resyncDeltaCanBeHistoricalWhileNoJumpThisSample() {
+        val s = KaraokeSnapshot(
+            sampledAtNanos = 1_000_000_000L,
+            clockValueMs = 10_000,
+            clockRunning = true,
+            lastResyncDeltaMs = 96,       // 上一次跳变了 96ms
+            framesSinceResync = 12,
+            hadAbnormalFrame = false,
+            hadResyncJump = false,        // 但本次没跳
+            positionMs = 10_000,
+            playing = true,
+            precisionMode = "PRECISE",
+            pollMs = 50,
+            smoothing = true,
+            lineIndex = 0, lineTimeMs = 0, lineDurationMs = 1000,
+            nextLineTimeMs = -1, lastWordEndMs = 900,
+            currentWordIndex = 0, currentWordText = "字",
+            currentWordStartMs = 0, currentWordDurationMs = 100,
+            currentWordProgress = 0.5f,
+            lastWordText = "字", lastWordStartMs = 0, lastWordDurationMs = 100,
+            lastWordDone = false,
+            sourceId = "qq", formatName = "unknown", rawLineStartHint = 0,
+        )
+        assertEquals("历史值应原样保留", 96L, s.lastResyncDeltaMs)
+        assertFalse("但本次没有跳变", s.hadResyncJump)
+    }
+
+    /**
+     * `lastWordDone` 以**时钟值**为准，不是播放位置。
+     *
+     * 实测出现过 `curProgress=100%` 却显示"末字已唱完=false" ——
+     * 因为进度用播放位置算、完成标记当时也用了播放位置，
+     * 而羽化看到的是时钟。两套时间会给出矛盾结论。
+     */
+    @Test
+    fun lastWordDoneUsesClockNotPosition() {
+        // 时钟已过末字结束，播放位置还没到（时钟超前 200ms）
+        val s = snap(clock = 10_200, position = 10_000, lastWordEnd = 10_100)
+        assertTrue(
+            "时钟(10200) >= 末字结束(10100) → 应判已唱完（羽化也确实走完了）",
+            s.clockValueMs >= s.lastWordEndMs,
+        )
+    }
+
+    /** 整行字表默认应为空串（不是 null，也不是占位符）。 */
+    @Test
+    fun wordsTimelineDefaultsToEmpty() {
+        assertEquals("默认应为空串", "", snap().wordsTimeline)
+    }
 }

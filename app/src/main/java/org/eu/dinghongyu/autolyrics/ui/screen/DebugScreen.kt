@@ -604,9 +604,15 @@ private fun KaraokeTimelineDiagnosticsCard() {
         )
         DiagRow(tr("value（真实）", "value (real)", "value（真實）"), "${s.clockValueMs}ms")
         DiagRow(
-            tr("上次校准偏差", "last resync delta", "上次校準偏差"),
+            tr("上次跳变幅度", "last jump size", "上次跳變幅度"),
             if (s.lastResyncDeltaMs == 0L) "—" else "${s.lastResyncDeltaMs}ms",
-            note = tr("正值 = 时钟落后", "positive = clock behind", "正值 = 時鐘落後"),
+            // 必须区分"本次"与"历史"：实测出现过 96ms 配 resyncJump=false，
+            // 不说明会被读成"本次跳变了但标记说没跳"。
+            note = if (s.hadResyncJump) {
+                tr("本次跳变 · 正=时钟落后", "this sample · + = behind", "本次跳變 · 正=時鐘落後")
+            } else {
+                tr("历史值（本次未跳变）", "historical (no jump now)", "歷史值（本次未跳變）")
+            },
         )
         DiagRow(tr("距上次校准帧数", "frames since resync", "距上次校準幀數"), "${s.framesSinceResync}")
         DiagRow(
@@ -647,6 +653,24 @@ private fun KaraokeTimelineDiagnosticsCard() {
             tr("末字已唱完", "last word done", "末字已唱完"),
             if (s.lastWordDone) tr("是", "yes", "是") else tr("否", "no", "否"),
         )
+
+        // 整行字表：判断"累积误差"的唯一依据 —— 逐字起始时间摆在一起才看得出趋势。
+        // 采样是静态的（字起始时间不随播放变），所以复制一次即可。
+        if (s.wordsTimeline.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                tr("整行字表（文本|起始|时长）", "word table (text|start|dur)", "整行字表（文字|起始|時長）"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            s.wordsTimeline.split(";").forEach { item ->
+                Text(
+                    "  $item",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         Spacer(Modifier.height(8.dp))
 
@@ -751,6 +775,10 @@ private fun buildDiagnosticsText(
     appendLine("lastWordEnd-nextLine=${s.lastWordOverrunMs}ms (positive = will be cut)")
     appendLine("lastWordEnd-lineEnd=${s.lastWordOverLineMs}ms (positive = words exceed header)")
     appendLine("--- words ---")
+    if (s.wordsTimeline.isNotBlank()) {
+        appendLine("timeline(text|start|dur):")
+        s.wordsTimeline.split(";").forEach { appendLine("  $it") }
+    }
     appendLine("curWord=[${s.currentWordIndex}]'${s.currentWordText}' ${s.currentWordStartMs}+${s.currentWordDurationMs}ms")
     appendLine("curProgress=${(s.currentWordProgress * 100).toInt()}%")
     appendLine("lastWord='${s.lastWordText}' ${s.lastWordStartMs}+${s.lastWordDurationMs}ms done=${s.lastWordDone}")
