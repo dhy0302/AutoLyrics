@@ -29,6 +29,37 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.111 · build189
+
+### Fixes: stop() left a listener registered / stop() 会留下一个已注册的监听
+
+**English**
+
+A real bug, found by the new instrumented tests — which is what they were written for.
+
+`stop()` removed the listener through `manager`. But `manager` is only set when the real
+`MediaSessionManager` is resolved; with an injected registrar it stays null, so the removal was
+skipped and the listener leaked. Two tests caught it: a double stop left one listener behind, and
+a stop-then-start left two.
+
+Production was affected too, in a narrower way: if `stop()` ran while setup was between "cleared
+the field" and "registered the new listener", the field held nothing and the old listener could
+not be found. The registrar now tracks ownership, so removal does not depend on a field that
+setup happens to have just emptied.
+
+**中文**
+
+一个真实的 bug，由本轮新写的 instrumented 测试发现 —— 这正是它们存在的意义。
+
+`stop()` 通过 `manager` 移除监听。而 `manager` 只在解析到真实
+`MediaSessionManager` 时才有值；注入 registrar 时它保持 null，于是移除被跳过、
+监听泄漏。两条测试抓到了：连续两次 stop 留下一个监听；stop 后再 start 留下两个。
+
+生产环境也受影响，只是窗口更窄：若 `stop()` 恰好发生在"清空字段"与"注册新监听"之间，
+字段里什么都没有，旧监听就找不回来了。现在移除走适配层，不再依赖一个可能刚被清空的字段。
+
+---
+
 ## v1.19.110 · build188
 
 ### Fixes: a leftover reference in the parser stats test / 解析器统计测试里有一处残留引用

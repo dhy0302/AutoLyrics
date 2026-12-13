@@ -715,9 +715,14 @@ object MediaSessionWatcher {
             linked = false
         }
 
-        // 解析适配层（生产实现直接转调 MediaSessionManager）
-        val reg = registrar ?: SessionRegistrar.Real(msm!!).also { registrar = it }
-        val scan = scanner ?: RealScanner(msm!!).also { scanner = it }
+        // 解析适配层。
+        //
+        // ⚠️ 不能用 `msm!!`：测试注入了 registrar 时 msm 为 null。
+        // 这里优先用已注入的实现，其次才用真实 msm 构造。
+        val reg: SessionRegistrar = registrar
+            ?: SessionRegistrar.Real(requireNotNull(msm)).also { registrar = it }
+        val scan: SessionScanner = scanner
+            ?: RealScanner(requireNotNull(msm)).also { scanner = it }
 
         // 移除旧监听（Binder，锁外 —— 绝不把 Binder 放进 initLock）
         toRemove?.let { old ->
@@ -995,6 +1000,7 @@ object MediaSessionWatcher {
         // 现在 stop 拿 [initLock]：任何"校验+变更"要么完整地发生在 stop 之前
         //（stop 之后会清掉它做的一切），要么发生在 stop 之后（校验会失败）。
         val toRemove: android.media.session.MediaSessionManager.OnActiveSessionsChangedListener?
+        val reg: SessionRegistrar?
         synchronized(initLock) {
             // 推进代次：让所有在途的 start() 结果作废
             initGeneration.incrementAndGet()
@@ -1004,11 +1010,20 @@ object MediaSessionWatcher {
             linked = false
             // v1.20.1：状态一起重置，否则 stop 后 UI 仍以为 Ready。
             listenerRegistered = false
+            // 适配层可能是注入的（测试）或由 startInternal 建好的（生产）。
+            // 用它移除，而不是 manager —— 后者在测试注入时为 null。
+            reg = registrar
         }
         // 移除监听是 Binder —— 放在锁外，与 startInternal 保持同一顺序
         toRemove?.let { old ->
-            runCatching { manager?.removeOnActiveSessionsChangedListener(old) }
-                .onFailure { Log.w(TAG, "stop: failed to remove listener", it) }
+            if (reg != null) {
+                runCatching { reg.removeListener(old) }
+                    .onFailure { Log.w(TAG, "stop: failed to remove listener", it) }
+            } else {
+                // 没有适配层（从未 start 过）：退回直连 manager
+                runCatching { manager?.removeOnActiveSessionsChangedListener(old) }
+                    .onFailure { Log.w(TAG, "stop: failed to remove listener (direct)", it) }
+            }
         }
         publishState(State.NotStarted)
         // v1.12.1：**不再 recycle 封面位图**，只清引用，交给 GC。
