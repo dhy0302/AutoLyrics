@@ -15,12 +15,9 @@ package org.eu.dinghongyu.autolyrics.ui.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
-import android.graphics.Insets
 import android.graphics.Point
-import android.graphics.Rect
 import android.os.Build
 import android.view.Gravity
-import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -126,9 +123,31 @@ class OverlayWindow(private val context: Context) {
         }
         showing = true
         // 竖屏保存的 y 在横屏可能已经超出屏幕底部；布局完成后立刻夹回来。
+        // 首次显示：竖屏保存的 y 在横屏可能已经超出屏幕底部，夹一次。
         composeView.post { clampWithinScreen() }
+
+        // ⭐ v1.20.3：布局变化时**不无条件重夹**。
+        //
+        // ## 修复前
+        //
+        // ```kotlin
+        // addOnLayoutChangeListener { ... -> clampWithinScreen() }
+        // ```
+        //
+        // 工具栏展开 / 字号 A+ → `viewHeight` 变大 → 上限变小 → 窗口被**向下推**。
+        // 用户刚拖到合适位置，点一下「颜色」按钮它就自己跑下去了 ——
+        // 手感上像"位置存不住"。
+        //
+        // ## 现在
+        //
+        // 只有窗口**完全跑出可绘制范围**（一个像素都不剩）时才拉回。
+        // 用户摆好的位置不会因为内容变高而变化；只有当新高度让它彻底看不见时
+        // 才做必要修正。
+        //
+        // 注意仍然调 clamp（而不是什么都不做）：窗口高度变大后，
+        // 原来的 y 可能让整窗跑到屏幕下方之外，那种情况必须救回来。
         composeView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            clampWithinScreen()
+            rescueIfCompletelyOffscreen()
         }
     }
 
@@ -217,49 +236,89 @@ class OverlayWindow(private val context: Context) {
      * （FLAG_LAYOUT_NO_LIMITS 不阻止越界）。仍允许左右拖，但至少留
      * [MIN_VISIBLE_PX] 在屏内，防止整条跑没影。
      */
+    /**
+     * 只在窗口**完全**跑出可绘制范围时把它拉回来（v1.20.3）。
+     *
+     * ## 为什么不能直接用 [clampWithinScreen]
+     *
+     * 那个函数会把 y 夹到"整窗可见"的上限内。而布局变化（工具栏展开、
+     * 字号变大）会让 `viewHeight` 变大 → 上限变小 → **用户刚摆好的位置被推走**。
+     *
+     * 用户的操作意图是"我把歌词放在这"，不该因为点开一个工具栏就失效。
+     *
+     * ## 什么时候真的需要救
+     *
+     * 窗口变高之后，原来的 y 可能让整窗落到屏幕下缘之外 —— 那时它既看不见
+     * 也点不到，必须拉回。判据是"完全不可见"，不是"不完全可见"。
+     */
+    private fun rescueIfCompletelyOffscreen() {
+        val v = view ?: return
+        val viewHeight = v.height
+        if (viewHeight <= 0) return
+        val height = screenHeightPx()
+        if (height <= 0) return
+
+        // 窗口顶边 >= 屏高（整窗在下方之外）或 底边 <= 0（整窗在上方之外）
+        val completelyBelow = params.y >= height
+        val completelyAbove = params.y + viewHeight <= 0
+        if (completelyBelow || completelyAbove) {
+            clampWithinScreen()
+        }
+    }
+
+    /**
+     * 把窗口夹回允许范围（v1.20.3：**边界计算已抽成纯函数**）。
+     *
+     * ## 修复前的语义错误（用户截图报告）
+     *
+     * 纵向下限是 `visible.top`（状态栏 + 挖孔下沿），横向却只要求留 48dp
+     * 可点 —— **同一函数里两个方向用了两套建模**。于是用户看到卡片上方
+     * 明明还有一段空白，继续往上拖却毫无响应。
+     *
+     * 而本窗口的参数里带着：
+     * - `FLAG_LAYOUT_NO_LIMITS` —— 允许画出屏幕边界
+     * - `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` —— 允许画进挖孔区
+     *
+     * 这两个 flag 的**用途**就是让窗口能进入那些区域。把它们当禁区，
+     * 等于把 flag 关掉却不删声明。
+     *
+     * ## 现在
+     *
+     * 纵向与横向统一用"**至少留 [MIN_VISIBLE_DP] 可见**"这一条规则，
+     * 具体数学在 [OverlayBounds.compute]（纯函数，有参数化单测）。
+     * 本函数只负责：取度量 → 调纯函数 → 提交布局。
+     */
     private fun clampWithinScreen() {
         val v = view ?: return
         val viewHeight = v.height
         if (viewHeight <= 0) return
 
-        // ⭐ v1.19.72 第四轮（3.3）：用**真实可用区域**而不是整个屏幕矩形。
-        //
-        // 修复前的三个问题：
-        //  1. MIN_VISIBLE_PX = 200 是**像素**，不是 dp。1080p 屏上约 66dp，
-        //     3200px 的屏上只剩 22dp —— 用户可能连一个按钮都点不到。
-        //  2. 边界来自 `currentWindowMetrics.bounds` 的完整矩形，
-        //     没有扣掉状态栏 / 导航栏 / 刘海 / 挖孔。
-        //     横屏时系统栏在**左右两侧**，那部分区域用户根本点不到。
-        //  3. 窗口带 FLAG_LAYOUT_NO_LIMITS（可以画出屏幕外），
-        //     所以不能指望系统帮我们夹 —— 必须自己按可见区域算。
-        //
-        // 现在：用 WindowInsets 求"真正能被用户触到的矩形"，
-        // 再把窗口夹进去；最少可见量改用 dp。
-        val insets = realInsets()
-        val visible = visibleRect(insets)
-        if (visible.width() <= 0 || visible.height() <= 0) return
+        val width = screenWidthPx()
+        val height = screenHeightPx()
+        if (width <= 0 || height <= 0) return
 
-        val minVisible = minVisiblePx()
+        // 物理可绘制范围。API 30+ 的 currentWindowMetrics.bounds 恒为 (0,0,w,h)；
+        // 低版本退回 (0,0,realSize)。把原点显式传进纯函数，
+        // 而不是在内部写死 0 —— 将来若改成多窗口/画中画只需改这里。
+        val result = OverlayBounds.compute(
+            boundsLeft = 0,
+            boundsTop = 0,
+            boundsRight = width,
+            boundsBottom = height,
+            minVisiblePx = minVisiblePx(),
+            viewWidth = width,
+            viewHeight = viewHeight,
+            currentX = params.x,
+            currentY = params.y,
+        )
 
-        // 纵向：窗口必须能完整落在可见区域内，且顶部不低于可见区顶。
-        val maxY = (visible.bottom - viewHeight).coerceAtLeast(visible.top)
-        val clampedY = params.y.coerceIn(visible.top, maxY)
-
-        // 横向：窗口是 MATCH_PARENT 宽（= 屏宽），任意非零 x 都会让它横移。
-        // 仍允许左右拖，但至少留 minVisible 落在**可见区**内。
-        //
-        // 注意减的是 visible.left / visible.right：横屏时系统导航栏在侧边，
-        // 那几十 dp 是用户摸不到的死区，窗口不该"看似在里面"却点不到。
-        val minX = visible.left - (screenWidthPx() - minVisible)
-        val maxX = visible.right - minVisible
-        val clampedX = params.x.coerceIn(minX, maxX)
-
-        if (clampedY != params.y || clampedX != params.x) {
-            params.y = clampedY
-            params.x = clampedX
+        if (result.y != params.y || result.x != params.x) {
+            params.y = result.y
+            params.x = result.x
             updateLayout()
         }
     }
+
 
     /**
      * 横向拖动时窗口至少留在**可见区域**内的 dp 数。
@@ -302,47 +361,19 @@ class OverlayWindow(private val context: Context) {
      */
     private val MIN_VISIBLE_DP_FALLBACK_PX = 144
 
-    /**
-     * 求真实可触达的矩形（扣掉系统栏 / 刘海）。
-     *
-     * ## 为什么不能只用 currentWindowMetrics.bounds
-     *
-     * 那个矩形是**整个屏幕**，包含状态栏、导航栏、挖孔区域。
-     * 窗口若被夹到那里，用户看到"窗口在屏幕里"，但那一段被系统栏盖住，
-     * 点上去是系统栏的手势区 —— 表现为"按钮看得见但点不动"。
-     *
-     * 用 `WindowInsets.getInsets(ime|systemBars|displayCutout)` 求出四边内缩量，
-     * 再与 bounds 相减得到真正属于本应用的区域。
-     *
-     * API < 30 无 WindowMetrics，退回 bounds（并保留旧行为）。
-     */
-    private fun realInsets(): Insets {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return Insets.NONE
-        }
-        val v = view ?: return Insets.NONE
-        val metrics = windowManager.currentWindowMetrics
-        // ⚠️ 必须叠加多个类型：只看 systemBars 会漏掉刘海/挖孔，
-        // 只看 displayCutout 会漏掉导航栏。
-        val types = WindowInsets.Type.systemBars() or
-            WindowInsets.Type.displayCutout()
-        val i = metrics.windowInsets.getInsets(types)
-        // 悬浮窗带 FLAG_LAYOUT_NO_LIMITS：系统不会自动避让，
-        // 所以这里拿到的 inset 是"若避让该缩多少"，我们手动扣。
-        return Insets.of(i.left, i.top, i.right, i.bottom)
-    }
-
-    /** 可见矩形 = 屏幕矩形 - 四边 inset。 */
-    private fun visibleRect(insets: Insets): Rect {
-        val w = screenWidthPx()
-        val h = screenHeightPx()
-        return Rect(
-            insets.left,
-            insets.top,
-            (w - insets.right).coerceAtLeast(insets.left),
-            (h - insets.bottom).coerceAtLeast(insets.top),
-        )
-    }
+    // v1.20.3：`realInsets()` 与 `visibleRect()` 已删除。
+    //
+    // 它们的职责（算"真实可触达矩形"）现在归 [OverlayBounds.compute]，
+    // 但**语义已改变**：
+    //
+    // 旧实现把 insets 当作"物理禁区"——窗口不许进入状态栏/挖孔区。
+    // 而本窗口带 FLAG_LAYOUT_NO_LIMITS + LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES，
+    // 这两个 flag 的用途恰恰是允许画进那些区域。把她们当禁区，
+    // 等于声明了 flag 又不许它生效。
+    //
+    // 现在 insets 不参与边界计算，边界只由**物理可绘制范围**（bounds）
+    // 与"至少留 48dp 可见"决定。这样用户能把歌词放到状态栏那片空白里，
+    // 同时窗口永远不会整个跑出屏幕。
 
     private fun screenHeightPx(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

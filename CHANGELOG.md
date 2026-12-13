@@ -29,6 +29,70 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.105 · build183
+
+### 🔧 The overlay could not be dragged into the empty space above it / 悬浮窗拖不进它上方的空白
+
+**English**
+
+No new features.
+
+The desktop lyrics card stopped at an invisible wall a little below the top of the screen,
+even though there was clearly empty space above it.
+
+The clamp that keeps the overlay on screen treated its two axes with two different rules. The
+horizontal rule only asked for 48dp to remain touchable, so the card could move well past the
+edges. The vertical rule required the *whole* window to sit below the status bar — so every
+pixel above the system bar was off limits. One function, two models.
+
+That was also inconsistent with the window's own flags: it is declared
+`FLAG_LAYOUT_NO_LIMITS` and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, both of which exist
+precisely so a window may draw into those areas. Treating the system's "please inset by this
+much" as "do not enter" made the flags pointless.
+
+Both axes now follow one rule: the window may move past an edge, but 48dp of it must stay
+visible. The card can sit against the top of the screen, or hang partly off it, and can still
+always be grabbed back.
+
+Two related fixes in the same area. The boundary maths is now a pure function with no
+`WindowManager` dependency, covered by 22 parameterised tests (notch, landscape, split screen,
+density 3 and 4, taller-than-screen windows, stale saved positions). And a layout change no
+longer re-clamps the position: expanding the toolbar used to push the card down because the
+window got taller and the ceiling dropped with it. The position is now only corrected when the
+window ends up completely off screen, so a position you chose stays where you put it.
+
+Note: existing saved vertical positions are kept as they are. The stored value is still a raw
+pixel offset, so a position saved on one density will look slightly different on another —
+changing that format would move every existing user's overlay, so it is left alone.
+
+**中文**
+
+本版**不含新功能**。
+
+桌面歌词卡片停在离屏幕顶还有一段距离的地方，上方明明空着却拖不上去。
+
+把悬浮窗限制在屏幕内的那段代码，对两个方向用了两套规则。横向只要求留 48dp 可点，
+所以卡片可以大幅越界；纵向却要求**整个窗口**落在状态栏以下 —— 于是系统栏上方
+每一个像素都成了禁区。同一个函数，两套模型。
+
+这也和窗口自己的参数矛盾：它声明了 `FLAG_LAYOUT_NO_LIMITS` 与
+`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`，这两个 flag 存在的意义**正是**
+允许窗口画进那些区域。把系统的"建议内缩多少"当成"禁止进入"，等于声明了 flag 却不让它生效。
+
+现在两个方向遵循同一条规则：窗口可以越过边界，但必须留 48dp 可见。
+卡片可以贴着屏幕顶，也可以只露出一部分，但永远还能被拖回来。
+
+同一处还有两个相关修正。边界计算抽成了不依赖 `WindowManager` 的纯函数，
+配 22 个参数化测试（挖孔、横屏、分屏、density 3 与 4、比屏幕还高的窗口、
+过期的保存位置）。另外布局变化不再重新夹位置 —— 展开工具栏时窗口变高、上限随之下降，
+以前会把卡片往下推。现在只有当窗口完全跑出屏幕时才纠正，你摆的位置就留在你摆的地方。
+
+说明：已有的纵向位置原样保留。存储的仍是裸像素偏移，所以在一种密度下保存的位置
+换到另一种密度会略有差异 —— 改存储格式会让每个现有用户的悬浮窗位置发生跳动，
+所以不动它。
+
+---
+
 ## v1.19.104 · build182
 
 ### Fixes: instrumented test method names contained spaces / instrumented 测试方法名带空格
