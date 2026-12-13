@@ -29,6 +29,20 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.133 · build211
+
+### Fixes: a test passed an Int where a Long was needed / 一个测试把 Int 传给了 Long 参数
+
+**English**
+
+Build-only. No behaviour change beyond v1.19.132.
+
+**中文**
+
+仅构建修复。行为与 v1.19.132 相同。
+
+---
+
 ## v1.19.132 · build210
 
 ### 🔬 Most of the log was missing, and it was the plain lines / 日志缺了一大半，缺的正是整行歌词

@@ -297,7 +297,7 @@ class KaraokeTimelineRecorderTest {
         // 再灌入远超限额的 PLAIN_LINE
         repeat(200) {
             KaraokeTimelineRecorder.add(
-                KaraokeTimelineRecorder.Kind.PLAIN_LINE, atMs = 2_000 + it, detail = "p$it",
+                KaraokeTimelineRecorder.Kind.PLAIN_LINE, atMs = 2_000L + it, detail = "p$it",
             )
         }
 
