@@ -29,6 +29,20 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.147 · build225
+
+### Fixes: missing import for Surface / Surface 少了 import
+
+**English**
+
+Build fix. `DebugScreen` gained two `Surface` calls without the import.
+
+**中文**
+
+构建修复。`DebugScreen` 新增了两处 `Surface` 调用但没有引入对应 import。
+
+---
+
 ## v1.19.146 · build224
 
 ### 🌓 Text you could not read at night, and four lists that forgot traditional Chinese / 夜间看不清的字，和四张忘了繁体中文的表

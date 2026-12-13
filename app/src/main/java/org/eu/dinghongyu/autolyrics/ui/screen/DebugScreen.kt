@@ -16,6 +16,7 @@ package org.eu.dinghongyu.autolyrics.ui.screen
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
