@@ -252,6 +252,30 @@ object MediaSessionWatcher {
         Failed,
     }
 
+    /**
+     * 初始化代次（v1.20.2，第八轮 C-1 竞态修复）。
+     *
+     * ## 修复的竞态
+     *
+     * ```
+     * initExecutor: start() 执行中（getActiveSessions / registerCallback 慢）
+     * 主线程:       stop() → publishState(NotStarted)，移除监听
+     * initExecutor: start() 继续跑完 → publishState(Ready)   ← 覆盖了 stop
+     * ```
+     *
+     * 结果：**监听已被移除，状态却是 Ready**。UI 显示"已就绪"但实际不会更新，
+     * 用户点重试也没用（`ensureStartedBlocking` 看到 `linked` 是 true 就只 refresh）。
+     *
+     * ## 修法：每次"请求搭建"与每次"停止"都递增代次
+     *
+     * `start()` 在发布结果前校验"我启动时的代次是否仍是最新"——
+     * 不是最新说明期间有人 stop 或重启过，**丢弃这次结果**。
+     *
+     * 这与 `CacheEpochGuard` 是同一个模式：用单调代次表达"我这一轮是否还有效"，
+     * 而不是靠时序假设。
+     */
+    private val initGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
     private val _state = MutableStateFlow(State.NotStarted)
 
     /**
@@ -293,6 +317,32 @@ object MediaSessionWatcher {
     /** 最近一次看到的活跃会话数（0 = 当前没有播放器）。 */
     @Volatile
     var activeSessionCount: Int = 0
+        private set
+
+    /**
+     * Controller 注册失败次数（v1.20.2，第八轮 C-2）。
+     *
+     * ## 为什么需要这个字段
+     *
+     * `registerCallback` 失败时旧代码只做 `continue` —— **静默跳过该会话**。
+     * 如果所有会话都注册失败：
+     * - `getActiveSessions` 仍返回成功（Binder 没抛）
+     * - `activeSessionCount` 仍 > 0
+     * - 状态仍是 `Ready`
+     *
+     * 但**永远不会收到任何播放状态更新** —— 又一个"看起来就绪但实际不工作"的路径，
+     * 与刚修的无 Looper 注册同类。
+     *
+     * 有了计数就能区分：`activeSessionCount > 0` 但
+     * `controllerRegistrationFailureCount == activeSessionCount` ⇒ 全军覆没。
+     */
+    @Volatile
+    var controllerRegistrationFailureCount: Int = 0
+        private set
+
+    /** 最近一次 Controller 注册失败的原因。null = 没失败过。 */
+    @Volatile
+    var lastControllerRegistrationError: String? = null
         private set
 
     /** 最近一次 [best] 的结果，供传输控制复用。 */
@@ -490,6 +540,18 @@ object MediaSessionWatcher {
      * @return true = 链路已就绪；false = 失败（原因见 [lastInitError]）
      */
     fun start(context: Context): Boolean {
+        // 领一个代次。stop() 与后续 ensureStarted() 都会把它推进，
+        // 从而让本次结果作废。
+        val myGen = initGeneration.incrementAndGet()
+        return startInternal(context, myGen)
+    }
+
+    /**
+     * 实际搭建逻辑（v1.20.2 拆出，带代次校验）。
+     *
+     * @param myGen 本次启动领到的代次；发布状态前会校验它是否仍是最新
+     */
+    private fun startInternal(context: Context, myGen: Int): Boolean {
         val ctx = context.applicationContext
         app = ctx
 
@@ -500,7 +562,7 @@ object MediaSessionWatcher {
             Log.w(TAG, "start: MediaSessionManager unavailable; cannot establish link")
             listenerRegistered = false
             linked = false
-            publishState(State.Failed)
+            publishStateIfCurrent(State.Failed, myGen)
             return false
         }
         manager = msm
@@ -543,7 +605,7 @@ object MediaSessionWatcher {
             // 标记为「链路已就绪」：getActiveSessions 能否工作只取决于通知读取权限是否授予，
             // 不取决于 NotificationListenerService 是否已回调 onListenerConnected。
             linked = true
-            publishState(State.Ready)
+            publishStateIfCurrent(State.Ready, myGen)
             Log.i(TAG, "listener-register-success")
 
             refresh()
@@ -555,7 +617,7 @@ object MediaSessionWatcher {
             linked = false
             lastListenerRegistrationError = "SecurityException: ${e.message ?: "no permission"}"
             lastInitError = lastListenerRegistrationError
-            publishState(State.PermissionDenied)
+            publishStateIfCurrent(State.PermissionDenied, myGen)
             false
         } catch (e: Throwable) {
             // ⭐ v1.20.1：**不再静默**。
@@ -571,7 +633,7 @@ object MediaSessionWatcher {
             lastListenerRegistrationError =
                 "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
             lastInitError = lastListenerRegistrationError
-            publishState(State.Failed)
+            publishStateIfCurrent(State.Failed, myGen)
             false
         }
     }
@@ -579,6 +641,29 @@ object MediaSessionWatcher {
     /** 发布状态（统一出口，避免各分支各写一份 `_state.value = ...`）。 */
     private fun publishState(s: State) {
         _state.value = s
+    }
+
+    /**
+     * 仅当 [myGen] 仍是最新代次时才发布状态（v1.20.2）。
+     *
+     * ## 为什么必须校验
+     *
+     * `start()` 在后台线程跑，可能耗时几百毫秒（Binder）。这期间用户可能
+     * 撤销权限触发 `stop()`，或者别的入口又调了一次 `ensureStarted()`。
+     * 如果不校验代次，那次**已经过期**的启动会把状态覆盖成 `Ready`，
+     * 而监听其实已被移除 —— "显示就绪但实际不工作"。
+     *
+     * 校验在**发布前**而不是发布后：晚到的一方直接放弃，不产生中间态。
+     *
+     * @return true = 已发布；false = 本次结果已过期，调用方应丢弃
+     */
+    private fun publishStateIfCurrent(s: State, myGen: Int): Boolean {
+        if (initGeneration.get() != myGen) {
+            Log.i(TAG, "discard stale init result: state=$s myGen=$myGen current=${initGeneration.get()}")
+            return false
+        }
+        _state.value = s
+        return true
     }
 
     /**
@@ -666,8 +751,13 @@ object MediaSessionWatcher {
         if (linked) {
             // 已建立，只需重新扫一次（会话可能在这期间才出现）。
             // 不把状态改回 Initializing —— 链路本来就是 Ready。
+            //
+            // ⚠️ v1.20.2：这里也要领代次并校验。虽然只是"重新扫一次"，
+            // 但它同样会 publish Ready —— 若期间有 stop() 在跑，
+            // 这个 Ready 就会把 NotStarted 覆盖掉（与 C-1 是同一个 bug）。
+            val myGen = initGeneration.incrementAndGet()
             refresh()
-            publishState(State.Ready)
+            publishStateIfCurrent(State.Ready, myGen)
             return
         }
         start(context)
@@ -677,9 +767,16 @@ object MediaSessionWatcher {
     val isLinked: Boolean get() = linked
 
     fun stop() {
-        try {
-            sessionsListener?.let { manager?.removeOnActiveSessionsChangedListener(it) }
-        } catch (_: Throwable) {
+        // ⭐ v1.20.2（C-1）：**先推进代次**，让所有在途的 start() 结果作废。
+        //
+        // 顺序很重要：必须在移除监听**之前**递增。否则会出现
+        // "移除完成 → 在途 start 发布 Ready → 代次才推进"的窗口，
+        // 那次 Ready 依然是错的。
+        initGeneration.incrementAndGet()
+
+        sessionsListener?.let { old ->
+            runCatching { manager?.removeOnActiveSessionsChangedListener(old) }
+                .onFailure { Log.w(TAG, "stop: failed to remove listener", it) }
         }
         sessionsListener = null
         linked = false
@@ -734,6 +831,10 @@ object MediaSessionWatcher {
             return
         }
         lastScanError = null
+        // v1.20.2（C-2）：每轮扫描重置注册失败计数 —— 它是**本轮**的指标，
+        // 不是累计值。否则昨天的失败会永远挂在那里，看不出当前是否正常。
+        controllerRegistrationFailureCount = 0
+        lastControllerRegistrationError = null
         // v1.20.1：记录扫描成功的**时间与数量**。
         //
         // 这两个值回答的是"上一次扫描到底成不成、看到几个会话"——
@@ -760,7 +861,17 @@ object MediaSessionWatcher {
                 override fun onPlaybackStateChanged(state: PlaybackState?) = PlaybackMonitor.pokeByCallback()
             }
             // v1.12.1：派发线程由主线程改为 IO，理由见 [callbackHandler]。
-            if (runCatching { controller.registerCallback(callback, callbackHandler) }.isFailure) continue
+            // v1.20.2（C-2）：失败不再静默 —— 记录计数与原因，供诊断判断
+            // "扫描成功但一个 controller 都没注册上"这种假就绪。
+            val regErr = runCatching { controller.registerCallback(callback, callbackHandler) }
+                .exceptionOrNull()
+            if (regErr != null) {
+                controllerRegistrationFailureCount++
+                lastControllerRegistrationError =
+                    "${regErr.javaClass.simpleName}: ${regErr.message ?: "no message"}"
+                Log.w(TAG, "controller-register-failed: key=$key", regErr)
+                continue
+            }
             val registered = synchronized(lock) {
                 // 双重检查：可能已被并发的另一次 refresh 抢先注册
                 if (controllers.containsKey(key)) {
@@ -828,6 +939,8 @@ object MediaSessionWatcher {
             return
         }
         lastScanError = null
+        controllerRegistrationFailureCount = 0
+        lastControllerRegistrationError = null
         lastSuccessfulScanAt = android.os.SystemClock.elapsedRealtime()
         activeSessionCount = tokens.size
 
@@ -845,7 +958,16 @@ object MediaSessionWatcher {
                 override fun onPlaybackStateChanged(state: PlaybackState?) = PlaybackMonitor.pokeByCallback()
             }
             // v1.12.1：派发线程改为 IO，理由见 [callbackHandler]。
-            if (runCatching { controller.registerCallback(callback, callbackHandler) }.isFailure) continue
+            // v1.20.2（C-2）：同上，失败要可观测。
+            val regErr = runCatching { controller.registerCallback(callback, callbackHandler) }
+                .exceptionOrNull()
+            if (regErr != null) {
+                controllerRegistrationFailureCount++
+                lastControllerRegistrationError =
+                    "${regErr.javaClass.simpleName}: ${regErr.message ?: "no message"}"
+                Log.w(TAG, "controller-register-failed (sessionsOnly): key=$key", regErr)
+                continue
+            }
             val registered = synchronized(lock) {
                 if (controllers.containsKey(key)) {
                     false

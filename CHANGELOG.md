@@ -29,6 +29,74 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.103 · build181
+
+### 🔧 A failed lyrics channel was being recorded as "this song has no lyrics" / 一条歌词通道失败被记成了「这首歌没有歌词」
+
+**English**
+
+No new features. Three corrections from the second deep review.
+
+**The QQ source flat-lined five different failures into one `null`.** `fetchQrc()` returned
+`FetchOutcome?`, and every way the QRC channel could go wrong — HTTP failure, malformed
+response, decryption failure, decrypted content that was not QRC — became the same `null` as
+"this song genuinely has no word-by-word lyrics". `fetch()` then fell through to the plain
+channel and let its result replace the signal entirely. So when the QRC channel was rate
+limited and the plain channel happened to return nothing, the conclusion was "no lyrics" and
+a three-day negative cache entry was written. For the next three days that song would never
+retry the word-by-word channel.
+
+Each of the five exits is now classified on its own. Only an empty `lyric` field — the
+server's explicit answer — maps to "no lyrics"; everything else is "we did not manage to get
+the data", which must not be cached as absence. A working plain fallback still succeeds: the
+user gets line-level lyrics rather than an error.
+
+**A failed song request could overwrite a newer stop.** Initialisation runs on a background
+executor, and `stop()` can happen while it is still inside a Binder call. When that
+initialisation then finished, it published `Ready` — overwriting the `NotStarted` that `stop`
+had just set, while the listener had in fact been removed. The watcher now stamps every
+initialisation and every stop with a monotonic generation and refuses to publish a result
+whose stamp is no longer current.
+
+**Controller registration failures were invisible.** When `registerCallback` failed the code
+skipped that session silently. If every session failed, the scan still reported success, the
+session count was still non-zero and the state was still `Ready` — while no playback update
+would ever arrive. Failures are now counted per scan with the reason recorded, so this
+"looks ready but is not" state is distinguishable from a healthy one.
+
+**Tests**: the dual-channel merge has a truth table of its own (nine cases). The generation
+guard is tested against the real field in an instrumented test, including that `stop()`
+advances it exactly once per call.
+
+**中文**
+
+本版**不含新功能**。三处修正来自第二轮深度复审。
+
+**QQ 源把五种不同的失败抹成了同一个 `null`。** `fetchQrc()` 返回 `FetchOutcome?`，
+于是 QRC 通道的每一种失败 —— HTTP 失败、响应结构异常、解密失败、解密出来不是 QRC ——
+都和"这首歌确实没有逐字歌词"变成同一个 `null`。随后 `fetch()` 落到明文通道，
+让明文的结果**完全取代**了这个信号。结果就是：QRC 通道被限流、明文通道恰好返回空时，
+结论是"没有歌词"，并写入了三天负缓存 —— 这三天里那首歌再也不会重试逐字通道。
+
+现在五个出口各自归类。只有 `lyric` 字段为空 —— 服务端的明确答复 —— 才映射为
+"没有歌词"；其余一律是"我们没能拿到数据"，不能被缓存成"不存在"。
+明文通道成功时仍然算成功：用户拿到整行歌词，而不是一个错误。
+
+**一次失败的取词可能覆盖掉更晚发生的停止。** 初始化在后台执行器上跑，`stop()`
+可能在它还在 Binder 调用里的时候就发生了。那次初始化跑完后发布 `Ready` ——
+覆盖了 `stop` 刚设的 `NotStarted`，而监听实际上已经被移除。现在每次初始化与每次停止
+都会盖上一个单调递增的代次，结果提交前校验代次，过期就直接丢弃。
+
+**Controller 注册失败完全不可见。** `registerCallback` 失败时代码静默跳过该会话。
+若所有会话都失败，扫描仍报成功、会话数仍非零、状态仍是 `Ready` ——
+但永远不会有播放更新到达。现在每轮扫描统计失败次数并记录原因，
+这种"看起来就绪其实不工作"的状态可以被区分出来。
+
+**测试**：双通道合并有独立真值表（9 个用例）。代次守卫在 instrumented 测试里
+针对**真实字段**验证，包括"每次 stop 恰好推进一次"。
+
+---
+
 ## v1.19.102 · build180
 
 ### Fixes: missing executor field and a missing flow import / 缺少执行器字段与 flow import

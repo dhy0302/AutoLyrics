@@ -103,33 +103,104 @@ object QQSource : LyricSource {
         SearchOutcome.of(out)
     }
 
+    /**
+     * 取词：先试逐字通道，再退明文通道。
+     *
+     * ## ⭐ v1.20.2（第八轮 P0）：双通道的**语义合并**
+     *
+     * 修复前：
+     * ```kotlin
+     * val qrc = fetchQrc(candidate)      // 返回 FetchOutcome?（null 表示"没走通"）
+     * if (qrc != null) return qrc
+     * fetchPlain(candidate)              // ← 明文结果**完全覆盖** qrc 的失败信号
+     * ```
+     *
+     * `fetchQrc` 内部 5 处 `return null`，把**五件不同的事**抹成同一个 `null`：
+     * 网络失败、JSON 结构异常、确实没有 QRC、解密失败、解密内容不是 QRC。
+     *
+     * 后果：QRC 通道被风控（应重试、不写负缓存）+ 明文通道恰好返回 none →
+     * 上层结论是"确实没有歌词" → **写 3 天负缓存** → 三天内不再试逐字通道。
+     * 用户看到的是"这首歌的逐字没了，而且怎么重取都没用"。
+     *
+     * ## 现在的合并规则
+     *
+     * | QRC | 明文 | 结果 |
+     * | --- | --- | --- |
+     * | 成功 | 不执行 | 成功 |
+     * | failed | 成功 | **成功**（降级生效） |
+     * | none | 成功 | **成功** |
+     * | failed | none | **failed**（不写负缓存，可重试） |
+     * | none | none | none |
+     * | failed/none | failed | failed |
+     *
+     * 也就是：**任何通道拿到歌词就算成功；全部确认没有才算 none；
+     * 没有成功且至少一个 failed 就算 failed。**
+     *
+     * 这与 `LyricSource` 里 `FetchOutcome` 的契约一致 ——
+     * "失败 ≠ 没找到"，两件事在类型层面本就该分开。
+     */
     override suspend fun fetch(candidate: Candidate): FetchOutcome = withContext(Dispatchers.IO) {
         // 先走逐字通道：crypt=1&qrc=1 返回 3DES+zlib 的 QRC
         val qrc = fetchQrc(candidate)
-        if (qrc != null) return@withContext qrc
 
-        // 逐字拿不到再退明文 LRC（crypt=0&qrc=0 → base64 LRC）
-        fetchPlain(candidate)
+        // QRC 成功 → 不必再发明文请求（省一次网络）
+        if (qrc.lyric != null) return@withContext qrc
+
+        // QRC 确认没有或失败 → 都退明文（失败时也值得试，明文通道可能仍可用）
+        val plain = fetchPlain(candidate)
+
+        mergeDualChannel(qrc, plain)
     }
 
-    /** QRC 逐字通道。返回 null 表示这条通道没走通，应继续回退。 */
-    private suspend fun fetchQrc(candidate: Candidate): FetchOutcome? {
+    /**
+     * QRC 逐字通道。
+     *
+     * ## 返回 `FetchOutcome`（不再是 nullable）—— v1.20.2 的关键改动
+     *
+     * 每个原本 `return null` 的分支都按**真实语义**重新归类，逐条说明：
+     *
+     * | 分支 | 旧行为 | 新语义 | 理由 |
+     * | --- | --- | --- | --- |
+     * | `postJsonOrNull` = null | `null` | **failed** | 网络/HTTP 失败，属"没查成" |
+     * | JSON 解析失败 | `null` | **failed** | 响应结构异常（风控页、接口变更） |
+     * | `hex.isBlank()` | `null` | **none** | 请求成功且该字段为空 = 这首歌确实没有逐字歌词 |
+     * | `decryptHex` = null | `null` | **failed** | 解密失败 → 可能是密钥/算法变化或被拦截，**不可断言没有** |
+     * | 不含 `LyricContent` | `null` | **failed** | 解密出的内容不是预期格式，属"没查成"而非"没有" |
+     *
+     * ⚠️ 第 3 条是唯一该报 `none` 的：字段为空是服务端的**明确答复**，
+     * 而其余四条都是"我们没成功拿到并用上数据"。
+     *
+     * 误把 failed 写成 none 会让用户被负缓存锁死三天；
+     * 误把 none 写成 failed 只会多一次重试。**两种错误的代价不对称**，
+     * 所以除了 `hex.isBlank()` 之外一律保守报 failed。
+     */
+    private suspend fun fetchQrc(candidate: Candidate): FetchOutcome {
         val body = Http.postJsonOrNull(
             LYRIC_URL,
             buildPayload(candidate, crypt = 1, qrc = 1),
             HEADERS,
-        ) ?: return null
+        ) ?: return FetchOutcome.failed()   // 网络/HTTP 失败
 
-        val data = runCatching {
+        // ⚠️ 不用 `runCatching{}.getOrNull()`：它会**吞掉 CancellationException**。
+        // 协程被取消时本该向上传播，被吞掉就变成"网络失败"——取消语义丢失，
+        // 且上层会把这次取消当成可重试的失败。
+        val data = try {
             JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
-        }.getOrNull() ?: return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return FetchOutcome.failed()   // 响应结构异常
 
         val hex = data.optString("lyric")
-        if (hex.isBlank()) return null
+        // ⭐ 唯一该报 none 的分支：请求成功、字段为空 ⇒ 这首歌确实没有逐字
+        if (hex.isBlank()) return FetchOutcome.none()
 
-        // 解密失败 ⇒ 这条通道不可用，交给明文回退；不要误报「没歌词」
-        val xml = QqQrcCodec.decryptHex(hex) ?: return null
-        if (!xml.contains("LyricContent")) return null
+        // 解密失败 ⇒ 通道不可用（可能密钥变更/被拦截），交给明文回退；
+        // 但**不能**记成"没歌词"，否则负缓存会把用户锁死。
+        val xml = QqQrcCodec.decryptHex(hex) ?: return FetchOutcome.failed()
+        // 解密出了内容但不是 QRC 结构：格式变了或被替换，仍属"没查成"
+        if (!xml.contains("LyricContent")) return FetchOutcome.failed()
 
         // v1.19.44：trans 解密后是**现成的 LRC**（`[mm:ss.xx]译文`），不是 QRC！
         // 之前一律塞进 qrcToLrc（只认 `[数字,数字]` 行），一行都匹配不上 →
@@ -150,6 +221,38 @@ object QQSource : LyricSource {
     }
 
     /** 明文 LRC 回退通道。 */
+    /**
+     * 合并两条取词通道的结果（**纯函数**，v1.20.2 抽取）。
+     *
+     * 抽出来是为了**可测**：`QQSource` 是 object、`Http` 也是 object，
+     * 没有注入点。而合并语义恰恰是最需要被钉死的部分 ——
+     * 修复前正是这里把"逐字通道被风控"变成了"这首歌没有歌词"。
+     *
+     * 生产代码（[fetch]）调的就是这个函数，测试也调它 —— **同一份逻辑**。
+     *
+     * ## 真值表
+     *
+     * | qrc | plain | 返回 |
+     * | --- | --- | --- |
+     * | 有歌词 | 任意 | **qrc**（成功） |
+     * | 无 | 有歌词 | **plain**（成功，降级生效） |
+     * | 无 + failed | 无 | **failed** |
+     * | 无 | 无 + failed | **failed** |
+     * | 无 + failed | 无 + failed | **failed** |
+     * | 无（none） | 无（none） | **none** |
+     *
+     * 注意第一行：qrc 有歌词时**完全不看** plain —— 调用方也不会去取 plain
+     *（见 [fetch]，省一次网络请求）。这个重载形态让函数在两种调用方式下都正确。
+     */
+    internal fun mergeDualChannel(qrc: FetchOutcome, plain: FetchOutcome): FetchOutcome {
+        // 任一通道拿到歌词 → 成功
+        qrc.lyric?.let { return FetchOutcome.of(it) }
+        plain.lyric?.let { return FetchOutcome.of(it) }
+
+        // 都没歌词：只要有一个"没查成"，就不能断言"确实没有"
+        return if (qrc.failed || plain.failed) FetchOutcome.failed() else FetchOutcome.none()
+    }
+
     private suspend fun fetchPlain(candidate: Candidate): FetchOutcome {
         val body = Http.postJsonOrNull(
             LYRIC_URL,
