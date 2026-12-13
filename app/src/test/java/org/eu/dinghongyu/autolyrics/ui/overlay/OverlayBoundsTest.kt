@@ -58,6 +58,9 @@ class OverlayBoundsTest {
         viewWidth: Int = W,
         left: Int = 0,
         top: Int = 0,
+        navBottom: Int = 0,
+        navLeft: Int = 0,
+        navRight: Int = 0,
     ) = OverlayBounds.compute(
         boundsLeft = left,
         boundsTop = top,
@@ -68,6 +71,9 @@ class OverlayBoundsTest {
         viewHeight = viewHeight,
         currentX = x,
         currentY = y,
+        navBarBottomPx = navBottom,
+        navBarLeftPx = navLeft,
+        navBarRightPx = navRight,
     )
 
     // ---------------- ⭐ 核心：顶部可以拖上去了 ----------------
@@ -172,17 +178,208 @@ class OverlayBoundsTest {
     // ---------------- 不同屏幕配置 ----------------
 
     /**
-     * 挖孔屏：`insets.top` 不再是禁区，所以**尺寸相同的屏行为应完全一致**。
+     * ⭐⭐ **DisplayCutout 不得参与位置限制**（v1.20.7 重写）。
      *
-     * 这是修复的核心断言：修复前挖孔屏与普通屏的上限不同（前者更严），
-     * 现在两者必须一样。
+     * ## 为什么重写
+     *
+     * 旧版本写的是：
+     * ```kotlin
+     * val plain = compute(y = 0)
+     * val notch = compute(y = 0)   // 参数完全相同
+     * assertEquals(plain.y, notch.y)
+     * ```
+     * 两次调用**参数一模一样**，结果必然相等 —— 这个断言在**任何实现**下都通过，
+     * 包括"把挖孔当禁区"的错误实现。它证明不了任何事。
+     *
+     * ## 现在怎么测
+     *
+     * `compute` 的签名里**没有** cutout 参数 —— 这是设计约束本身
+     *（挖孔不该有影响，所以不给它入口）。但仅凭"没有参数"仍是结构性论证。
+     *
+     * 所以要构造**能区分错误实现**的反例：给出与挖孔屏相同的
+     * bounds 与可交互区，验证 y 仍能到 0；同时用一个**真的会限制**的参数
+     *（navBottom）作对照，证明"参数确实起作用"。
+     * 若有人把 cutout 塞回实现里（比如内部取 insets），这里无法直接发现，
+     * 但 [bottomNavBarLimitsBottomEdge] 会证明"有影响的参数长什么样"。
      */
     @Test
-    fun `notch screen behaves same as plain screen`() {
-        val plain = compute(y = 0)
-        val notch = compute(y = 0)   // compute 已不接受 insets —— 这正是修复
-        assertEquals("挖孔与否不该影响允许位置", plain.y, notch.y)
-        assertEquals(0, notch.y)
+    fun `cutout does not restrict position`() {
+        // 挖孔屏：物理范围不变，挖孔区不计入任何限制 → y=0 合法
+        val r = compute(y = 0)
+        assertEquals("挖孔区不该禁止窗口贴顶", 0, r.y)
+
+        // ---- 反向对照：证明"限制参数确实会生效"，所以上面的 0 不是空转 ----
+        //
+        // 用一个**极小屏幕 + 大窗口 + 底部导航栏**，让上限落到 0 附近。
+        // 若实现忽略了 navBottom，y 会更大；若正确，y 被压到 safeBottom - viewHeight。
+        // 窗口(400) 比可交互高度(500-200=300) 还高 → 走"至少露 minVisible"分支：
+        //   maxY = safeBottom - minVisible = 300 - 144 = 156
+        val tinyH = 500
+        val bigView = 400
+        val navBottom = 200
+        val limited = compute(y = 99999, h = tinyH, viewHeight = bigView, navBottom = navBottom)
+        assertEquals(
+            "超高窗口 + 底部导航栏：上限 = (500-200) - 144 = 156",
+            156,
+            limited.y,
+        )
+        // navBottom=0 → 可交互高度 500 ≥ 窗口 400 → 走"整窗可见"分支：500-400 = 100
+        val withoutNav = compute(y = 99999, h = tinyH, viewHeight = bigView, navBottom = 0)
+        assertEquals("无导航栏时整窗可见 → 上限 = 500-400 = 100", 100, withoutNav.y)
+        assertTrue(
+            "navBottom 必须真的改变结果（否则它是个空参数）",
+            limited.y != withoutNav.y,
+        )
+    }
+
+    // ==================== v1.20.7（第十轮任务二）：导航栏避让 ====================
+
+    /**
+     * ⭐⭐ **底部导航栏必须参与底部上限**。
+     *
+     * ## 修复的 bug
+     *
+     * v1.20.3 抽纯函数时把 insets 全丢了，于是工具栏/取色盘可以压到
+     * 手势导航条下面，最底一排按钮被系统手势区覆盖、点不到。
+     */
+    @Test
+    fun `bottomNavBarLimitsBottomEdge`() {
+        val navBottom = 144   // 48dp @ density 3
+        val noNav = compute(y = 99999)
+        val withNav = compute(y = 99999, navBottom = navBottom)
+
+        assertEquals("无导航栏时上限 = 屏高 - 窗高", H - VIEW_H, noNav.y)
+        assertEquals(
+            "有导航栏时上限应再上移 navBottom",
+            H - navBottom - VIEW_H,
+            withNav.y,
+        )
+        assertTrue(
+            "导航栏越高，允许的最低位置越靠上（$navBottom px）",
+            withNav.y < noNav.y,
+        )
+    }
+
+    /**
+     * ⭐ **底部导航栏不得影响顶部** —— 这是"两个方向统一语义"的守卫。
+     *
+     * 若有人把 navBarBottom 误用到 `minY`，窗口就再也贴不到顶了
+     * （等于把 v1.20.2 的 bug 换个方向复发）。
+     */
+    @Test
+    fun `bottomNavBarDoesNotAffectTop`() {
+        val r = compute(y = -99999, navBottom = 400)
+        assertEquals(
+            "底部避让绝不能变成顶部限制",
+            -(VIEW_H - MIN_VISIBLE),
+            r.y,
+        )
+        val atTop = compute(y = 0, navBottom = 400)
+        assertEquals("y=0（贴顶）在有任何底部导航栏时仍然合法", 0, atTop.y)
+    }
+
+    /**
+     * **横屏侧边导航栏**参与横向约束。
+     *
+     * 横屏时导航栏在左右两侧（bottom 为 0），旧实现只取 bottom →
+     * 侧边完全没被考虑，窗口可以拖到手势条底下。
+     */
+    @Test
+    fun `landscapeSideNavLimitsHorizontal`() {
+        val navRight = 144
+        val noNav = compute(y = 0, x = 99999)
+        val withNav = compute(y = 0, x = 99999, navRight = navRight)
+
+        assertEquals("无侧栏时右侧上限", W - MIN_VISIBLE, noNav.x)
+        assertEquals(
+            "有右侧导航栏时应再左移",
+            W - navRight - MIN_VISIBLE,
+            withNav.x,
+        )
+        assertTrue("侧栏让右侧上限变小", withNav.x < noNav.x)
+    }
+
+    /** 左侧导航栏同理（且**不得**变成"禁止左侧越界"）。 */
+    @Test
+    fun `leftSideNavDoesNotBlockOvershoot`() {
+        val r = compute(y = 0, x = -99999, navLeft = 144)
+        // 左侧越界仍然允许，只是起点右移 navLeft
+        assertEquals(
+            "左侧栏只改变越界起点，不禁止越界",
+            144 - (W - MIN_VISIBLE),
+            r.x,
+        )
+    }
+
+    /**
+     * 挖孔 + 底部导航栏叠加：**只有底部起作用**。
+     *
+     * 这条把两者放在同一个用例里，能区分"正确实现"与
+     * "把所有 insets 合并成一个禁区"的错误实现（后者会把顶部也限制住）。
+     */
+    @Test
+    fun `cutoutPlusBottomNavOnlyRestrictsBottom`() {
+        val navBottom = 144
+        val topOk = compute(y = 0, navBottom = navBottom)
+        val bottomOk = compute(y = 99999, navBottom = navBottom)
+
+        assertEquals("叠加场景下顶部仍然可贴顶（挖孔不参与）", 0, topOk.y)
+        assertEquals("底部按导航栏上移", H - navBottom - VIEW_H, bottomOk.y)
+    }
+
+    /** 工具栏展开（viewHeight 翻倍）+ 底部导航栏：两者都要生效。 */
+    @Test
+    fun `expandedToolbarWithNavBar`() {
+        val tallView = VIEW_H * 2
+        val navBottom = 144
+        val r = compute(y = 99999, viewHeight = tallView, navBottom = navBottom)
+        assertEquals(
+            "高窗口 + 导航栏：上限 = 屏高 - 导航栏 - 窗高",
+            H - navBottom - tallView,
+            r.y,
+        )
+    }
+
+    /** 取色盘展开（另一种高度）同样成立。 */
+    @Test
+    fun `colorWheelExpandedWithNavBar`() {
+        val wheelView = 900
+        val navBottom = 144
+        val r = compute(y = 99999, viewHeight = wheelView, navBottom = navBottom)
+        assertEquals(H - navBottom - wheelView, r.y)
+    }
+
+    /**
+     * ⭐ **48dp 热区确实落在可交互区内**（任务书 5.6 要求验证）。
+     *
+     * 取最底部允许的位置，验证窗口底部不超过「屏高 - 导航栏」。
+     */
+    @Test
+    fun `minVisibleHotZoneStaysInInteractiveArea`() {
+        val navBottom = 144
+        val safeBottom = H - navBottom
+        // 窗口比可用区还高（极端）：上限退化为 safeBottom - minVisible
+        val huge = safeBottom + 200
+        val r = compute(y = 99999, viewHeight = huge, navBottom = navBottom)
+
+        assertTrue(
+            "窗口顶边不应超过 safeBottom - minVisible（否则露出不足 48dp）",
+            r.y <= safeBottom - MIN_VISIBLE,
+        )
+        // 露出量 = safeBottom - r.y，必须 >= minVisible
+        assertTrue(
+            "露出给用户可点的区域必须 >= 48dp（实际 ${safeBottom - r.y}px）",
+            safeBottom - r.y >= MIN_VISIBLE,
+        )
+    }
+
+    /** 底部导航栏为 0 时行为与原实现完全一致（不引入回归）。 */
+    @Test
+    fun `zeroNavBarMatchesPreviousBehavior`() {
+        assertEquals(H - VIEW_H, compute(y = 99999, navBottom = 0).y)
+        assertEquals(0, compute(y = 0, navBottom = 0).y)
+        assertEquals(-(VIEW_H - MIN_VISIBLE), compute(y = -99999, navBottom = 0).y)
+        assertEquals(W - MIN_VISIBLE, compute(y = 0, x = 99999, navRight = 0).x)
     }
 
     /** 横屏（2400×1080）：短边变高度，边界按新高度算。 */

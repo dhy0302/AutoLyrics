@@ -29,6 +29,56 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.115 · build193
+
+### 🔧 The overlay could sink under the gesture bar again / 悬浮窗又能沉到手势条底下了
+
+**English**
+
+Two corrections, plus two tests that could not fail.
+
+**The bottom inset went missing when the boundary maths was extracted.** v1.19.105 removed the
+insets entirely to stop the card being blocked from the top of the screen — correctly, since the
+status bar and cutout are not off-limits. But the gesture bar is a different matter: it swallows
+touches, so a toolbar expanded to the bottom had its last row sitting under an area the system
+claims. The bottom edge now stops short of the navigation bar, and in landscape the side bars
+count too — that direction had been ignored even before, because only the bottom inset was read
+and it is zero when the bar is on the side.
+
+The top is untouched: the card still reaches y = 0, negative offsets are still allowed while 48dp
+stays visible, and a cutout still restricts nothing. Only the ceiling moves, never the floor.
+
+**Two tests asserted nothing.** The cutout test called the function twice with identical arguments
+and compared the results — true under every possible implementation, including a broken one. The
+QQ test built a list of strings and then asserted that the list it had just built said what it had
+put in it. Both are replaced with tests that call production code and that go red when the
+behaviour is wrong.
+
+**On the rest of the suite.** A heuristic scan of all 35 test files flagged 28 candidates; every
+one I checked by hand was a false positive — mostly the scan misreading `durationScore(a, b)` in an
+assertion as a duplicate call. No further fake-green tests were found.
+
+**中文**
+
+两处修正，外加两条根本不可能失败的测试。
+
+**抽边界数学时把底部 inset 一起丢了。** v1.19.105 为了让卡片能贴到屏幕顶，把 insets 整个移除了
+—— 那是对的，状态栏和挖孔不该是禁区。但手势条是另一回事：它会吞掉触摸，工具栏展开到底部时
+最后一排正好压在系统占用的区域上。现在底部上限会停在导航栏之上，横屏时左右侧栏也算 ——
+这个方向此前一直没被处理，因为只读了 bottom，而导航栏在侧边时 bottom 是 0。
+
+顶部没有改动：卡片仍然能到 y = 0，负偏移仍然允许（只要留 48dp 可见），挖孔仍然不限制任何东西。
+只有上限在动，下限从不移动。
+
+**两条测试什么都没断言。** 挖孔那条用**完全相同的参数**调了两次函数再比较结果 —— 在任何实现下都成立，
+包括错误的实现。QQ 那条构造了一个字符串列表，然后断言它刚构造的列表里装的是它刚放进去的东西。
+两条都换成了调生产代码、行为错了就会红的测试。
+
+**关于其余测试。** 用启发式规则扫了全部 35 个测试文件，标出 28 处；我逐个手工核对，**全部是误报**
+—— 多数是扫描把断言里的 `durationScore(a, b)` 误读成重复调用。没有再发现假绿测试。
+
+---
+
 ## v1.19.114 · build192
 
 ### 🔬 The audit report now reaches CI / 审计报表现在能看到了

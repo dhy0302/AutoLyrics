@@ -95,6 +95,32 @@ internal object OverlayBounds {
         viewHeight: Int,
         currentX: Int,
         currentY: Int,
+        /**
+         * 底部系统导航栏高度（v1.20.7，第十轮任务二）。
+         *
+         * ## 为什么需要它
+         *
+         * v1.20.3 把边界抽成纯函数时**把 insets 全部丢掉了** —— 于是
+         * 工具栏展开后窗口底部可以压到手势导航条上，最下面一排按钮被覆盖。
+         * 那是从"把 insets 当物理禁区"（旧错误）摆动到"完全不用 insets"
+         * （新错误）。
+         *
+         * ## 为什么**只**用它，不用 top
+         *
+         * | Insets | 是否参与 | 理由 |
+         * | --- | --- | --- |
+         * | `displayCutout`（挖孔） | ❌ 不参与 | 窗口带 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`，本就允许画进去 |
+         * | `statusBar`（top） | ❌ 不参与 | 用户要能把歌词放上去。把它当下限就是 v1.19.72~v1.20.2 的 bug |
+         * | `navigationBar`（bottom） | ✅ **参与** | 手势条/三键导航会**拦截触摸**，压在下面的按钮点不到 |
+         * | `navigationBar`（横屏 left/right） | ✅ **参与横向** | 同上，横屏时导航栏在侧边 |
+         *
+         * 注意这是"**可交互性**"约束，不是"可绘制性"约束 ——
+         * 窗口照样能画到导航栏下面，只是不让**必须可点**的部分沉到那里。
+         */
+        navBarBottomPx: Int = 0,
+        /** 横向系统导航栏宽度（横屏侧边栏；竖屏通常为 0）。 */
+        navBarLeftPx: Int = 0,
+        navBarRightPx: Int = 0,
     ): Result {
         // 退化输入：度量还没就绪时原样返回，不要凭空把窗口挪走。
         if (boundsRight <= boundsLeft || boundsBottom <= boundsTop) {
@@ -118,13 +144,19 @@ internal object OverlayBounds {
         // 顶边推到屏幕下方，看起来像"消失了"。所以上限取两者较小值：
         //   - 正常情况：`boundsBottom - viewHeight`（整窗可见，最优）
         //   - 窗口超高时：退化为 `boundsBottom - minVisible`（至少露一点）
-        val naturalMaxY = boundsBottom - viewHeight
-        val maxY = if (viewHeight <= boundsBottom - boundsTop) {
-            // 窗口装得下 → 整窗可见是更好的上限（用户不会把窗口拖到只露一条）
+        // 底部可交互下沿：扣掉系统导航栏。
+        //
+        // ⚠️ 只影响**上限**，绝不影响下限 —— 下限仍然允许窗口跑到屏幕顶
+        //（含状态栏、挖孔那片区域）。这是本轮修复的核心：两个方向不能又变成两套语义。
+        val safeBottom = boundsBottom - navBarBottomPx.coerceAtLeast(0)
+
+        val naturalMaxY = safeBottom - viewHeight
+        val maxY = if (viewHeight <= safeBottom - boundsTop) {
+            // 窗口装得下 → 整窗落在**可交互区**内是最优上限
             naturalMaxY
         } else {
             // 窗口比可用高度还高 → 只能保证露出 minVisible
-            (boundsBottom - minVisible).coerceAtLeast(boundsTop)
+            (safeBottom - minVisible).coerceAtLeast(boundsTop)
         }
         val minY = (boundsTop - (viewHeight - minVisible))
             .coerceAtMost(maxY)   // 防止窗口超高时 minY > maxY
@@ -134,8 +166,16 @@ internal object OverlayBounds {
         //
         // 窗口宽度通常 = 屏宽（MATCH_PARENT），任何非零 x 都会让它横移。
         // 允许左右拖，但至少留 minVisible 可见 —— 与纵向同一套语义。
-        val minX = boundsLeft - (viewWidth - minVisible)
-        val maxX = (boundsRight - minVisible).coerceAtLeast(minX)
+        // 横向同理：右侧扣 navBarRight，左侧从 boundsLeft+navBarLeft 起算。
+        //
+        // 横屏时手势导航条在侧边 —— 旧实现只扣 bottom，于是横屏下窗口可以
+        // 拖到侧边导航栏底下，右侧的「锁定」按钮点不到。
+        val safeLeft = boundsLeft + navBarLeftPx.coerceAtLeast(0)
+        val safeRight = boundsRight - navBarRightPx.coerceAtLeast(0)
+
+        // 左侧仍然允许大幅越界（只要留 minVisible 可见），与纵向对称
+        val minX = safeLeft - (viewWidth - minVisible)
+        val maxX = (safeRight - minVisible).coerceAtLeast(minX)
         val x = currentX.coerceIn(minX, maxX)
 
         return Result(x, y)

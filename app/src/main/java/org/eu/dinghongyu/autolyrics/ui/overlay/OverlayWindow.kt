@@ -18,6 +18,7 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -300,6 +301,9 @@ class OverlayWindow(private val context: Context) {
         // 物理可绘制范围。API 30+ 的 currentWindowMetrics.bounds 恒为 (0,0,w,h)；
         // 低版本退回 (0,0,realSize)。把原点显式传进纯函数，
         // 而不是在内部写死 0 —— 将来若改成多窗口/画中画只需改这里。
+        // 只取导航栏（底部 + 横屏侧边）。状态栏与挖孔**不参与** —— 见 navBarInsets 的 KDoc。
+        val nav = navBarInsets()
+
         val result = OverlayBounds.compute(
             boundsLeft = 0,
             boundsTop = 0,
@@ -310,6 +314,9 @@ class OverlayWindow(private val context: Context) {
             viewHeight = viewHeight,
             currentX = params.x,
             currentY = params.y,
+            navBarBottomPx = nav[2],
+            navBarLeftPx = nav[0],
+            navBarRightPx = nav[1],
         )
 
         if (result.y != params.y || result.x != params.x) {
@@ -336,6 +343,46 @@ class OverlayWindow(private val context: Context) {
      * 用 dp 而不是 px：这是**物理尺寸**需求（手指能点到），
      * 与屏幕像素密度无关。
      */
+    /**
+     * 只取**系统导航栏**占用的空间（v1.20.7，第十轮任务二）。
+     *
+     * ## 与已删除的 [旧 realInsets] 的区别
+     *
+     * 旧实现取 `systemBars() or displayCutout()` 的**四边**，然后把整个"缩过的矩形"
+     * 当成物理禁区 —— 于是状态栏与挖孔区都不许进入（v1.19.72~v1.20.2 的 bug）。
+     *
+     * 这里**只取导航栏**，而且只在本函数返回给 [OverlayBounds.compute] 之后
+     * 用于「底部上限」与「横向侧边上限」。**状态栏与挖孔一律不参与。**
+     *
+     * ## 为什么分开取四边而不是一个 Rect
+     *
+     * 横屏时导航栏在**左右两侧**（bottom 为 0），竖屏时在**底部**（left/right 为 0）。
+     * 若只取 `getInsets(navigationBars).bottom`，横屏就永远是 0，侧边栏完全被忽略 ——
+     * 那会让横屏下窗口能拖到侧边手势条底下，右侧按钮点不到。
+     *
+     * 所以四边都要取，各自交给纯函数处理。
+     *
+     * ## API < 30
+     *
+     * 无 `WindowMetrics`，返回全 0（沿用 v1.20.3 的行为：这些设备上
+     * 不做导航栏避让，但也不会错误地禁止拖动）。**明确记录为已知限制。**
+     */
+    private fun navBarInsets(): IntArray {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return intArrayOf(0, 0, 0)
+        }
+        val v = view ?: return intArrayOf(0, 0, 0)
+        return runCatching {
+            val i = windowManager.currentWindowMetrics.windowInsets
+                .getInsets(WindowInsets.Type.navigationBars())
+            intArrayOf(i.left, i.right, i.bottom)
+        }.getOrElse {
+            // 某些 ROM 在窗口未 attach 时抛异常 —— 退化为"不避让"，
+            // 而不是让整个 clamp 失效（那会连顶部拖动都一起坏掉）。
+            intArrayOf(0, 0, 0)
+        }
+    }
+
     private fun minVisiblePx(): Int {
         val dm = view?.resources?.displayMetrics ?: return MIN_VISIBLE_DP_FALLBACK_PX
         return (MIN_VISIBLE_DP * dm.density).toInt()
