@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.145 · build223
+
+### 📋 The regression pass, written down / 把这次回归写下来
+
+**English**
+
+Documentation only, plus one version bump so the report and the build agree.
+
+Covers what was verified and how: static checks across 115 files, version consistency, i18n coverage,
+byte inspection of all 22 touched files, and 454 JVM plus 49 instrumentation tests.
+
+It also records the three real defects this round turned up — an `Instrumental` check that never
+matched because of case, a diagnostic switch that did not prevent the work it was meant to skip, and
+a frame-gap value that contradicted its own trigger — with the reasoning for each.
+
+And it records what is *not* settled. The last-syllable overrun is real, measured at 10.7% of lines
+and traced to upstream data holding a 0.3s tail; it was deliberately left alone. The abnormal-frame
+severity is still unknown, because the field that would tell us was only just added and never read
+back from a device.
+
+**中文**
+
+仅文档，外加一次版本号推进，好让报告与构建对得上。
+
+内容涵盖验证了什么、怎么验证的：115 个文件的静态检查、版本一致性、i18n 覆盖、
+全部 22 个改动文件的字节体检，以及 454 项 JVM 测试与 49 项 instrumentation 测试。
+
+也记录了这轮查出的三个真实缺陷 —— 一个因为大小写而从未匹配上的 `Instrumental` 判断、
+一个没有真的省下它本该省下的工作的诊断开关、一个与自身触发条件相矛盾的帧间隔值 ——
+以及每一个的判断依据。
+
+同样记录了**还没有结论**的部分。末字压过下一行是真的，量到占 10.7% 的行，追到上游数据里
+0.3 秒的尾巴；这一项被有意搁置。异常帧的严重程度仍然未知，因为那个能说明问题的字段刚加上，
+还没有从设备上读回来过。
+
+---
+
 ## v1.19.144 · build222
 
 ### 🧪 A test that could silently stop testing the right thing / 一个可能悄悄失去意义的测试
