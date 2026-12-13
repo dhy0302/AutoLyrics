@@ -257,4 +257,75 @@ class KaraokeTimelineRecorderTest {
             KaraokeTimelineRecorder.summary().contains("worstLastWordFill"),
         )
     }
+
+    // ============ v1.20.7：整行歌词也必须被记录 ============
+
+    /**
+     * ⭐⭐ **PLAIN_LINE 必须能记下来**。
+     *
+     * 真机日志：一首 196 秒的歌只有 5 条 LINE，说明绝大多数行是整行歌词。
+     * 而 `KaraokeClock` 在 `active=false` 时不进协程 ——
+     * 若"末字没显示完"发生在整行歌词上，原记录器**永远看不到**。
+     */
+    @Test
+    fun plainLinesAreRecorded() {
+        KaraokeTimelineRecorder.setRecording(true)
+        KaraokeTimelineRecorder.add(
+            KaraokeTimelineRecorder.Kind.PLAIN_LINE,
+            atMs = 26_380,
+            detail = "line=5 start=26380 dur=2094 text='无条件' nextStart=29168",
+        )
+        val list = KaraokeTimelineRecorder.all()
+        assertEquals(1, list.size)
+        assertEquals(KaraokeTimelineRecorder.Kind.PLAIN_LINE, list[0].kind)
+    }
+
+    /**
+     * ⭐ **PLAIN_LINE 有独立限额，不能挤掉逐字记录**。
+     *
+     * 一首歌可能有 100+ 行整行歌词。若它们与 LINE/OVERRUN 共用总上限，
+     * 会把真正有价值的逐字记录挤出窗口 —— 那就本末倒置了。
+     */
+    @Test
+    fun plainLineLimitDoesNotEvictWordLevelRecords() {
+        KaraokeTimelineRecorder.setRecording(true)
+
+        // 先放一条宝贵的 OVERRUN
+        KaraokeTimelineRecorder.add(
+            KaraokeTimelineRecorder.Kind.OVERRUN, atMs = 1_000, detail = "precious", value = 300,
+        )
+        // 再灌入远超限额的 PLAIN_LINE
+        repeat(200) {
+            KaraokeTimelineRecorder.add(
+                KaraokeTimelineRecorder.Kind.PLAIN_LINE, atMs = 2_000 + it, detail = "p$it",
+            )
+        }
+
+        val all = KaraokeTimelineRecorder.all()
+        assertEquals(
+            "那条 OVERRUN 必须还在 —— PLAIN_LINE 不该把它挤掉",
+            1,
+            all.count { it.kind == KaraokeTimelineRecorder.Kind.OVERRUN },
+        )
+        assertTrue(
+            "PLAIN_LINE 自身应被限制在 60 条以内（实际 ${all.count { it.kind == KaraokeTimelineRecorder.Kind.PLAIN_LINE }}）",
+            all.count { it.kind == KaraokeTimelineRecorder.Kind.PLAIN_LINE } <= 60,
+        )
+    }
+
+    /** PLAIN_LINE 溢出时丢**最旧的 PLAIN_LINE**，保留最近的。 */
+    @Test
+    fun plainLineOverflowDropsOldest() {
+        KaraokeTimelineRecorder.setRecording(true)
+        repeat(70) {
+            KaraokeTimelineRecorder.add(
+                KaraokeTimelineRecorder.Kind.PLAIN_LINE, atMs = it.toLong(), detail = "p$it",
+            )
+        }
+        val plains = KaraokeTimelineRecorder.all()
+            .filter { it.kind == KaraokeTimelineRecorder.Kind.PLAIN_LINE }
+        assertEquals(60, plains.size)
+        assertEquals("最后一条应是最后写入的", 69L, plains.last().atMs)
+        assertTrue("第一条不该是 0（0 已被丢弃）", plains.first().atMs > 0L)
+    }
 }

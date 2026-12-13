@@ -29,6 +29,42 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.132 · build210
+
+### 🔬 Most of the log was missing, and it was the plain lines / 日志缺了一大半，缺的正是整行歌词
+
+**English**
+
+Diagnostics only.
+
+A 196-second song produced five line records. That is not a bug in the logging — it is the blind
+spot. The clock only runs on a line that has word-level lyrics; on a plain line it returns a
+constant without entering its loop at all. So every plain line passed through unrecorded, and if
+"the last syllable doesn't finish" happens on one of *those* lines, nothing would ever have shown it.
+
+Plain-line transitions are now recorded from the index loop instead, which every line change
+passes through whether the clock is running or not.
+
+They get their own cap. A song can have a hundred plain lines, and sharing the total budget would
+push the word-level entries — the ones with the actual answers — out of the window. Plain lines
+are capped at sixty and, when that fills, they drop their own oldest entry rather than the oldest
+entry overall.
+
+**中文**
+
+仅诊断。
+
+一首 196 秒的歌只产生了五条行记录。这不是记录器的 bug，而是它的盲区。时钟只在有逐字的行上运行；
+整行歌词上它直接返回常量，根本不进循环。于是每一行整行歌词都无声地过去了 ——
+而如果"末字没显示完"恰好发生在**那些**行上，就什么也不会出现。
+
+现在整行歌词的切换改从索引循环里记录，每一次行切换都会经过那里，无论时钟是否在跑。
+
+它们有自己的配额。一首歌可能有一百行整行歌词，若与总量共用预算，会把真正有答案的逐字记录挤出窗口。
+整行歌词限六十条，满了之后丢**自己的**最旧一条，而不是丢全局最旧那条。
+
+---
+
 ## v1.19.131 · build209
 
 ### 🔬 It now measures whether the wipe actually finished / 现在能测出羽化到底走完没有

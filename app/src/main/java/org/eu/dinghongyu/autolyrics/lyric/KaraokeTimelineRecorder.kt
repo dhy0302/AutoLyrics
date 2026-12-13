@@ -96,10 +96,41 @@ object KaraokeTimelineRecorder {
 
         /** 会话/开关状态变化（换歌、改档位等）。 */
         MARKER,
+
+        /**
+         * **整行歌词**（没有逐字数据）的行切换（v1.20.7）。
+         *
+         * ## 为什么必须单独记
+         *
+         * `KaraokeClock` 在 `active=false` 时直接返回常量 0，**根本不进协程** ——
+         * 所以整行歌词的行切换不会产生任何记录。
+         *
+         * 真机日志显示：一首 196 秒的歌只有 5 条 LINE 记录，
+         * 说明绝大多数行是整行歌词。若"末字没显示完"发生在这些行上，
+         * 现有的记录器**永远看不到** —— 那是诊断的盲区。
+         *
+         * 这条记录只记行边界（起点/声明结束/下一行起点），用来确认
+         * "这首歌有多少行是整行的"，从而判断该往哪个方向查。
+         */
+        PLAIN_LINE,
     }
 
     /** 最多保留多少条。超出丢最旧的。 */
     const val MAX_RECORDS = 600
+
+    /**
+     * `PLAIN_LINE` 最多保留多少条（v1.20.7）。
+     *
+     * ## 为什么要单独限额
+     *
+     * 整行歌词的行数可能远多于逐字行（一首歌 100+ 行很常见）。
+     * 若它们与 LINE/OVERRUN 共用 [MAX_RECORDS]，
+     * 会把真正有价值的逐字记录**挤出窗口** —— 那就本末倒置了。
+     *
+     * 取 60：够看出"这首歌有多少行是整行的"这个比例，
+     * 又不至于淹没有效信息。
+     */
+    private const val MAX_PLAIN_LINE = 60
 
     private val lock = Any()
     private val records = ArrayDeque<Record>()
@@ -142,6 +173,16 @@ object KaraokeTimelineRecorder {
     fun add(kind: Kind, atMs: Long, detail: String, value: Long = 0L) {
         if (!_recording.value) return
         synchronized(lock) {
+            // PLAIN_LINE 单独限额：超了就丢掉**最旧的一条 PLAIN_LINE**
+            //（而不是丢队首 —— 队首可能是宝贵的 OVERRUN）
+            if (kind == Kind.PLAIN_LINE) {
+                val plainCount = records.count { it.kind == Kind.PLAIN_LINE }
+                if (plainCount >= MAX_PLAIN_LINE) {
+                    val idx = records.indexOfFirst { it.kind == Kind.PLAIN_LINE }
+                    if (idx >= 0) records.removeAt(idx)
+                }
+            }
+            // 总上限：丢队首（最旧的）
             if (records.size >= MAX_RECORDS) records.removeFirst()
             records.addLast(Record(kind, atMs, detail, value))
             _count.value = records.size

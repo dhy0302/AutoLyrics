@@ -370,11 +370,40 @@ object LyricEngine {
                         // 并且新协程启动时旧 Job 已被 cancel（cancel 会在下一个挂起点生效），
                         // 实际不可能再写入。
                         if (indexGeneration.get() == myGeneration) {
-                            _index.value = computedIndex.getOrDefault(-1)
+                            val newIndex = computedIndex.getOrDefault(-1)
+                            val oldIndex = _index.value
+                            _index.value = newIndex
                             // 成功才清错误、才心跳、才计数
                             lastIndexError = null
                             indexHeartbeatAt = SystemClock.elapsedRealtime()
                             indexHeartbeatCount++
+
+                            // ⭐ v1.20.7：整行歌词的行切换也要记录。
+                            //
+                            // ## 为什么必须记在这里
+                            //
+                            // `KaraokeClock` 在 `active=false` 时直接返回常量 0，
+                            // **根本不进协程** —— 所以整行歌词不会产生任何记录。
+                            // 真机日志里一首 196 秒的歌只有 5 条 LINE，
+                            // 说明绝大多数行是整行的 —— 若"末字没显示完"发生在
+                            // 这些行上，原记录器永远看不到。
+                            //
+                            // 记在这里的好处：**每一次行切换都会经过这里**，
+                            // 与时钟是否运行无关。
+                            if (newIndex != oldIndex && newIndex >= 0) {
+                                val line = st.lyric?.lines?.getOrNull(newIndex)
+                                if (line != null && line.words.isEmpty()) {
+                                    val next = st.lyric?.lines?.getOrNull(newIndex + 1)
+                                    KaraokeTimelineRecorder.add(
+                                        kind = KaraokeTimelineRecorder.Kind.PLAIN_LINE,
+                                        atMs = line.timeMs,
+                                        detail = "line=$newIndex start=${line.timeMs} " +
+                                            "dur=${line.durationMs} text='${line.text.take(12)}' " +
+                                            "nextStart=${next?.timeMs ?: -1}",
+                                        value = 0,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
