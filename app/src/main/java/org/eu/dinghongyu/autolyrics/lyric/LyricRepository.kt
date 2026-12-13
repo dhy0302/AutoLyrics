@@ -598,10 +598,28 @@ object LyricRepository {
             attempts += failed(source, tr("《${cand.title}》无歌词", "No lyrics for ${cand.title}", "《${cand.title}》無歌詞"))
             return LyricResult(null, null, attempts)
         }
+        // ⭐ v1.20.4（第八轮 P1-7）：**逐字格式解析失败时回退整行**。
+        //
+        // ## 为什么需要这一步
+        //
+        // `YrcParser` 现在会在候选行失败率过高时返回空 `Lyric`
+        //（结构变了就别给残缺歌词）。但空 `Lyric` 会被 `isPlaceholder`
+        // 判成占位 → 直接返回"这条候选没歌词"，**不会**自动去试 LRC 解析。
+        //
+        // 那比修复前更糟：修复前至少返回残缺歌词（用户能看到一部分）。
+        //
+        // 所以这里显式回退：逐字解析不出内容时，用同一个 `raw.main`
+        // 再走一次 LRC 解析器。QRC 载荷的正文行本身就是 `[起,长](字...)字`
+        // 形态，`LyricParser` 能从中提取整行文本（它已兼容多种时间戳形态）。
+        //
+        // 回退**只有一层**，且只在结果为空时发生 —— 不会掩盖真正的"没有歌词"。
         val lyric = when (raw.format) {
             RawFormat.QRC -> QrcParser.parse(raw.main, raw.translation, source.id)
+                .ifEmptyFallbackTo(raw)
             RawFormat.YRC -> YrcParser.parse(raw.main, raw.translation, source.id)
+                .ifEmptyFallbackTo(raw)
             RawFormat.KRC -> KrcParser.parse(raw.main, raw.translation, source.id)
+                .ifEmptyFallbackTo(raw)
             RawFormat.LRC -> LyricParser.parse(raw.main, raw.translation, source.id)
         }
         // ⭐ v1.19.72 第三轮（第 3 项）：**纯文本在这里必须能作为降级返回**。
@@ -1235,6 +1253,27 @@ object LyricRepository {
      * 因为空结果代表"确实没有"，而纯文本代表"有但不够好"——
      * 后者的正确处置是"继续找"，而不是"记住它"。
      */
+    /**
+     * 逐字格式解析结果为空时，退一步用 LRC 解析同一份载荷（v1.20.4）。
+     *
+     * ## 为什么只对"逐字格式"做这个回退
+     *
+     * QRC / YRC / KRC 都是"逐字优先"的格式，它们的载荷里**同时含**可读的
+     * 整行文本。而解析器在结构变化时会返回空（YrcParser 的失败率阈值）。
+     * 此时用 LRC 解析器再试一次，往往还能拿到整行歌词 ——
+     * 对用户来说"有整行但没逐字"远好于"什么都没有"。
+     *
+     * LRC 本身不需要这个回退（它没有更低的格式可退）。
+     *
+     * ## 为什么不会掩盖"确实没有歌词"
+     *
+     * 只在 `lines.isEmpty()` 时触发。若载荷本身为空或没有时间轴行，
+     * LRC 解析同样返回空，`isPlaceholder` 照常判占位 —— 行为与修复前一致。
+     */
+    private fun Lyric.ifEmptyFallbackTo(raw: RawLyric): Lyric =
+        if (lines.isNotEmpty()) this
+        else LyricParser.parse(raw.main, raw.translation, sourceId)
+
     internal fun shouldCacheToTimelineSlot(result: LyricResult): Boolean {
         if (result.networkFailed) return false
         val lyric = result.lyric ?: return true   // 空结果 → 负缓存

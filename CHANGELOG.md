@@ -29,6 +29,68 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.106 · build184
+
+### 🔧 Turning haptics off reported "permission revoked", and a half-parsed lyric could hide the whole line / 关闭触感却提示「授权失效」，残缺的逐字会盖掉整行
+
+**English**
+
+No new features. Four corrections from the second review.
+
+**Turning music haptics off said the screen-capture permission had been revoked.**
+`MediaProjection.stop()` invokes its own `onStop` callback — the same callback that exists to
+notice when the *user* revokes capture. It cannot tell who called `stop()`. So switching the
+feature off wrote `PROJECTION_REVOKED` with "re-authorize screen capture", sending the user to
+fix a permission that was never broken. Releases now mark their own stop, and that callback
+ignores self-initiated stops while still reporting genuine revocations.
+
+**The service's teardown was written twice, and the copies had already diverged.** `onDestroy`
+did its own cleanup instead of calling the shared path, and it was missing the lyric-fallback
+cancellation — leaving that job and its index state alive past destruction. There is now one
+teardown path, and it is idempotent: the three routes that reach it (`ACTION_STOP`, the revoke
+callback's `stopSelf`, and plain destruction) no longer run the cleanup two or three times.
+
+**A lyric file that fails to parse is no longer returned half-finished.** The YRC parser used
+to skip unparseable lines silently — no count, no report. If NetEase changed a field shape, the
+symptom was "half the lyrics are missing" rather than "parsing failed", which is indistinguishable
+from the song simply being short. It now counts candidate, parsed and failed lines, and when more
+than a third of them fail it declares the parse failed instead of returning a fragment. In that
+case the same payload is re-parsed as LRC, so the user gets complete line-level lyrics rather
+than a broken subset.
+
+**Three README claims were wrong.** The notification has had two buttons since v1.19.46, not
+one; the Chinese cache table had a duplicated header row that broke its rendering; and the APK
+sizes were stated about ten percent below the actual files. The sizes and button description
+are corrected in both languages. The v1.18.8 record in BUILD.md is left as history but now
+carries a note saying what changed since.
+
+**中文**
+
+本版**不含新功能**。四处修正来自第二轮复审。
+
+**关闭音乐触感时提示「投影授权已失效」。** `MediaProjection.stop()` 会回调它自己的
+`onStop` —— 而那个回调存在的目的是发现**用户**撤销了捕获。它分不清是谁调的 `stop()`。
+于是关掉这个功能时写入了 `PROJECTION_REVOKED` 和「需重新授权」，把用户推去修一个
+根本没坏的权限。现在主动停止会打标记，该回调忽略自己发起的停止，而真正的撤销照常上报。
+
+**服务的清理逻辑写了两遍，而且已经不一致了。** `onDestroy` 自己实现了一份清理而没走
+共用路径，漏掉了歌词辅助循环的取消 —— 那个协程和它的下标状态在服务销毁后仍然活着。
+现在只有一条清理路径，并且是幂等的：三条会到达它的路线（`ACTION_STOP`、
+撤销回调里的 `stopSelf`、以及普通的销毁）不再把清理跑两三次。
+
+**解析失败的歌词不再以残缺形式返回。** YRC 解析器原本静默跳过无法解析的行 ——
+不计数、不上报。网易云哪天改了字段结构，症状就是"歌词少了一半"，而这和"这首歌本来
+就短"无法区分。现在统计候选行、成功行与失败行，失败超过三分之一就判定解析失败而不是
+返回碎片。此时会用同一份载荷再按 LRC 解析一次，于是用户得到完整的整行歌词，
+而不是残缺的子集。
+
+**README 有三处说法是错的。** 通知栏从 v1.19.46 起就是两个按钮而不是一个；
+中文缓存表有一行重复的表头，把渲染弄坏了；APK 体积比实际文件少了约一成。
+体积与按钮描述已在两种语言里改正。BUILD.md 里 v1.18.8 的记录作为历史保留，
+但加了一段说明后续发生了什么变化。
+
+---
+
 ## v1.19.105 · build183
 
 ### 🔧 The overlay could not be dragged into the empty space above it / 悬浮窗拖不进它上方的空白

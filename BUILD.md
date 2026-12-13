@@ -27,22 +27,22 @@ rather than duplicated.
 
 Every release is published as its own Release on the
 [Releases page](https://github.com/dhy0302/AutoLyrics/releases), tagged
-`v1.19.105-build183`. **All historical builds are kept** — scroll down to grab
+`v1.19.106-build184`. **All historical builds are kept** — scroll down to grab
 any older APK.
 
 Products live on the [Releases page](https://github.com/dhy0302/AutoLyrics/releases),
-one Release per version, tag format `v1.19.105-build183`.
+one Release per version, tag format `v1.19.106-build184`.
 **Every historical version is retained** — scroll down to download any old build.
 
 | File | Type | Size | Notes |
 | --- | --- | --- | --- |
-| `AutoLyrics-1.19.105-build183-*-release.apk` | Release | ~2.4 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
-| `AutoLyrics-1.19.105-build183-*-debug.apk` | Debug | ~19.2 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
+| `AutoLyrics-1.19.106-build184-*-release.apk` | Release | ~2.4 MB | **Recommended**: R8 + resource shrinking, no native libs, installs on any ABI |
+| `AutoLyrics-1.19.106-build184-*-debug.apk` | Debug | ~19.2 MB | No obfuscation or shrinking, keeps debug symbols for log capture |
 
 Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signingType}.apk`
 (`*` is the short commit SHA, which changes every build).
 
-- Package `org.eu.dinghongyu.autolyrics`, current versionCode 183 / versionName 1.19.105
+- Package `org.eu.dinghongyu.autolyrics`, current versionCode 184 / versionName 1.19.106
 - `minSdk 26` (Android 8.0+) / `targetSdk 35`, universal dex (no native libs)
 - **Ships a foreground service** `LyricsForegroundService` (added in v1.18.2).
   Under `targetSdk 34+` `foregroundServiceType` is mandatory — omitting it throws
@@ -61,7 +61,7 @@ Filename format: `AutoLyrics-{versionName}-build{versionCode}-{shortSHA}-{signin
 - Signing: release APKs need the repo key (`*.jks`, **not checked in**). Without
   it CI only produces a debug APK and says so on the Release page.
 
-中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.105-build183`，
+中文要点（表格与参数同上）：每个版本独立 Release，tag `v1.19.106-build184`，
 历史版本全部保留；`release` 约 2.2 MB（R8 + 资源裁剪，无 native 库，
 全平台可装），`debug` 约 18.1 MB（不混淆、不裁剪、带调试符号）；
 包名 `org.eu.dinghongyu.autolyrics`，`minSdk 26` / `targetSdk 35`；
@@ -1430,13 +1430,18 @@ v1.18.6 又埋了一整版探针仍未定位。
 所以主窗一旦锁定，标题行里的「已锁」按钮就点不到了。
 
 以前解锁入口放通知栏，正是被这一点逼的。
-现在通知栏只剩一个按钮，于是必须**另开一个独立小窗**：
+现在（**v1.18.8 当时**）通知栏只剩一个按钮，于是必须**另开一个独立小窗**：
 右上角、`WRAP_CONTENT`、一个两字的「解锁」。
 
 | 窗口 | 宽度 | 锁定时是否可点 |
 | --- | --- | --- |
 | 主窗 | MATCH_PARENT | **否**（NOT_TOUCHABLE） |
 | 解锁小窗 | WRAP_CONTENT | 是（不带该 flag） |
+
+> **⚠️ 后续变化（读者注意）**：v1.18.8 之后，用户要求"锁定时屏幕上除歌词外什么都不要出现"，
+> 于是上面的「解锁小窗」已被删除（见 `OverlayWindow` 的类注释）。
+> 通知栏也重新出现了第二个按钮 —— **锁定/解锁**（v1.19.46）。
+> 所以本节描述的"一个按钮 + 独立解锁小窗"是 v1.18.8 的**历史状态**，不是现状。
 
 两者共用同一个 `OverlayLifecycleOwner`（一个宿主可挂多个 ComposeView）。
 

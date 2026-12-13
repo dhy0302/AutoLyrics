@@ -74,6 +74,29 @@ class MusicHapticsService : Service() {
     private var captureLoop: Job? = null
 
     private var projection: MediaProjection? = null
+
+    /**
+     * 本次 `projection.stop()` 是否由我们自己发起（v1.20.4，M-1）。
+     *
+     * `MediaProjection.stop()` 会回调自己的 `onStop`，而 `onStop` 无法区分
+     * "外部撤销"与"我们自己停"。没有这个标记时，用户主动关闭功能会被
+     * 报成「授权已失效，需重新授权」。
+     *
+     * @see releaseCapture
+     */
+    @Volatile
+    private var stoppingByUser = false
+
+    /**
+     * 是否已经停止过（v1.20.4，M-3 幂等）。
+     *
+     * `stopEverything()` 可能被三条路径调到：`ACTION_STOP`、
+     * `onStop` 里的 `stopSelf` → `onDestroy`、以及直接 `onDestroy`。
+     * 没有幂等保护时，清理步骤会被执行 2~3 次 —— 目前靠每步都包
+     * `runCatching` 侥幸不出错，但任何新增清理都必须自己保证幂等。
+     */
+    @Volatile
+    private var stopped = false
     // v1.19.71：类型从 AudioCaptureSession? 放宽为 AudioCapture?，
     // 以便测试可通过 CaptureFactory 注入 Fake。
     // 现有用法（stop 及属性读取）全部走接口方法，行为不变。
@@ -175,7 +198,12 @@ class MusicHapticsService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> handleStart(intent)
+            ACTION_START -> {
+                // v1.20.4（M-3）：重新启动时清掉"已停止"标记，
+                // 否则关一次之后再开就没反应了。
+                stopped = false
+                handleStart(intent)
+            }
             ACTION_STOP -> {
                 stopEverything()
                 return START_NOT_STICKY
@@ -192,6 +220,11 @@ class MusicHapticsService : Service() {
     }
 
     private fun handleStart(intent: Intent) {
+        // v1.20.4（M-1）：每次启动都要清掉"主动停止"标记。
+        // 否则上一次关闭时置的 true 会残留，导致**真正的**外部撤销
+        //（用户从系统投屏指示器撤销）被误判为"我们自己停的"而忽略 ——
+        // 那种情况下用户会看到歌词突然不动，却没有任何提示。
+        stoppingByUser = false
         // ---- 1) 先启动前台通知 ----
         // Android 14+ 必须在 getMediaProjection 之前 startForeground，
         // 且类型必须是 mediaProjection。
@@ -237,6 +270,16 @@ class MusicHapticsService : Service() {
         // 取消待执行触感、释放 MediaProjection、更新状态、通知用户重新授权」。
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                // ⭐ v1.20.4（M-1）：区分"我们自己 stop"与"外部撤销"。
+                //
+                // `releaseCapture()` 里会 `projection.stop()`，那会回调到这里。
+                // 若不加判断，用户点「关闭音乐触感」就会看到
+                //「投影授权已失效，需重新授权」—— 而那正是他自己关的。
+                if (stoppingByUser) {
+                    // 主动停止：调用方负责后续清理与状态，这里什么都不做。
+                    // 不写 REVOKED、不 stopSelf（stopEverything 会处理）。
+                    return
+                }
                 ioScope.launch {
                     releaseCapture()
                     MusicHapticsStatus.update {
@@ -531,17 +574,45 @@ class MusicHapticsService : Service() {
     }
 
     /** 释放捕获资源（幂等）。 */
+    /**
+     * 释放捕获相关的全部资源（v1.20.4：加"主动停止"标记）。
+     *
+     * ## M-1：为什么需要 [stoppingByUser]
+     *
+     * `MediaProjection.stop()` 会**主动触发**它自己注册的 `onStop` 回调。
+     * 而 `onStop` 的职责是处理"用户撤销 / 系统终止"，会把状态写成
+     * `PROJECTION_REVOKED` + "投影授权已失效，需重新授权"。
+     *
+     * 于是用户点「关闭音乐触感」→ `stopEverything` → `releaseCapture`
+     * → `projection.stop()` → `onStop` → **显示「授权已失效，需重新授权」**。
+     * 用户以为权限出了问题，实际是他自己刚关掉的。
+     *
+     * 现在用 [stoppingByUser] 区分：主动停止时不写 REVOKED，也不 `stopSelf`
+     *（调用方自己会处理）。
+     *
+     * ## 真撤销路径保持不变
+     *
+     * 用户从系统投屏指示器撤销时，`onStop` 由系统调用，
+     * 此时 [stoppingByUser] 为 false → 照常写 `PROJECTION_REVOKED`。
+     * 这条路径**必须**保留，否则用户不知道为什么歌词突然不动了。
+     */
     private fun releaseCapture() {
         captureLoop?.cancel()
         captureLoop = null
         runCatching { captureSession?.stop() }
         captureSession = null
+        // 标记"这次 stop 是我们自己发起的"，让 onStop 不要误报授权失效
+        stoppingByUser = true
         runCatching { projection?.stop() }
         projection = null
         analyzer = null
     }
 
     private fun stopEverything() {
+        // 幂等（v1.20.4，M-3）：三条路径可能重复到达这里 ——
+        // ACTION_STOP、onStop 的 stopSelf→onDestroy、直接 onDestroy。
+        if (stopped) return
+        stopped = true
         stopLyricFallback()
         fallback.cancel()
         fallback.release()
@@ -558,9 +629,31 @@ class MusicHapticsService : Service() {
         stopSelf()
     }
 
+    /**
+     * 服务销毁时的清理（v1.20.4，第八轮 M-2）。
+     *
+     * ## 修复前
+     *
+     * 这里**重复实现**了一份清理：`releaseCapture()` + `fallback.release()` +
+     * `serviceJob.cancel()`。而 `stopEverything()`（ACTION_STOP 走的路径）是
+     * `stopLyricFallback()` + `fallback.cancel()` + `fallback.release()` +
+     * `releaseCapture()`。
+     *
+     * 两份逻辑**立刻就不一致了** —— onDestroy 漏了 `stopLyricFallback()`：
+     * `lyricFallbackJob` 不被取消，`lastLyricIndex` / `lyricFallback` 内部
+     * 状态不重置。后续任何清理步骤的改动都只会改到一处。
+     *
+     * ## 现在
+     *
+     * 直接复用 [stopEverything]，只有一份清理逻辑。
+     *
+     * ⚠️ 注意 `serviceJob.cancel()` 必须**在** `stopEverything()` 之后：
+     * `stopEverything` 内部要写 `MusicHapticsStatus`，若先取消 serviceJob
+     * 可能让那些写操作所在的协程提前结束。这是"先清理资源、后停协程"的顺序。
+     */
     override fun onDestroy() {
-        releaseCapture()
-        runCatching { fallback.release() }
+        // 幂等：ACTION_STOP 已经调过 stopEverything 时，这里不会重复执行
+        runCatching { stopEverything() }
         serviceJob.cancel()
         super.onDestroy()
     }

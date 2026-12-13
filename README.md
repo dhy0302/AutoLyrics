@@ -30,7 +30,7 @@ Grab the latest APK from the **[Releases page](https://github.com/dhy0302/AutoLy
 | --- | --- |
 | Requirements | Android 8.0 (API 26)+ |
 | Architecture | Universal single APK, no native libs, installs everywhere |
-| Size | ~2.2 MB release / ~18.1 MB debug |
+| Size | ~2.3 MB release / ~18.3 MB debug |
 
 On first install you will need to allow "install from unknown sources".
 The repo builds automatically with GitHub Actions: push code, get a signed
@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.105-build183` (version name +
+Every release has its own tag, formatted as `v1.19.106-build184` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.105-build183-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.106-build184-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
@@ -318,7 +318,7 @@ debounce for settings &mdash; that debounce exists for continuous changes like
 dragging a calibration slider, and using it here would leave a window where
 "changed the colour and got killed immediately" loses the change.
 
-| Notification shade | **Shows only the current song info** (it stopped showing lyrics in v1.18.7); tapping the notification opens the lyrics page; expanded, it has a single "turn desktop lyrics on/off" button |
+| Notification shade | **Shows only the current song info** (it stopped showing lyrics in v1.18.7); tapping the notification opens the lyrics page; expanded, it has two buttons (overlay on/off, lock/unlock) |
 | In-app lyrics page | Full-screen lyrics + flowing-light artwork background (pure CPU per-pixel compositing: small buffer with three offset rotating layers → mesh warp → heavy blur → scaled up to fill, matching SaltPlayer's pipeline) + dark/light flow themes + minimal mode + day/night theme |
 | Top of lyrics page | Artwork + title / artist / lyric source, with "refetch" and minimal-mode toggle in the top right |
 
@@ -390,14 +390,15 @@ oversight:
 > effectively stopped the background service, and lyrics will stop updating
 > while you are in the background. Opening the app again restores it.
 
-### One button on the notification
+### Two buttons on the notification
 
-Expanded, there is a single button, and its **label says what will happen when
+Expanded, there are two buttons, and each **label says what will happen when
 you tap it**:
 
 | Button | Current state → label |
 | --- | --- |
 | Desktop lyrics toggle | On → "turn off desktop lyrics" / off → "turn on desktop lyrics" |
+| Overlay lock | Locked → "unlock desktop lyrics" / unlocked → "lock desktop lyrics" |
 
 When you turn desktop lyrics on **from the notification**, the lock and
 transparent-background flags are reset to "unlocked + opaque" &mdash; every
