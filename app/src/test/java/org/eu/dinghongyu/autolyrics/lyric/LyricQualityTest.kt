@@ -77,11 +77,38 @@ class LyricQualityTest {
         )
     }
 
-    /** 英文 instrumental 也要识别。 */
+    /**
+     * ⭐ 英文 instrumental 必须**忽略大小写**识别。
+     *
+     * 这条是本次重构抓到的真实缺陷：
+     * 原实现是 `txt.contains("instrumental")`（小写），
+     * 而各源实际写法是 `Instrumental` / `INSTRUMENTAL` —— 一个都不命中，
+     * 于是「纯音乐」类占位被当成真歌词缓存 30 天。
+     *
+     * 中文标记没有大小写概念，所以这个问题一直只影响英文。
+     */
     @Test
-    fun englishInstrumentalMarkerIsPlaceholder() {
-        assertTrue(
-            LyricQuality.isPlaceholder(lyric(lines = listOf("Instrumental"))),
+    fun englishInstrumentalMarkerIsCaseInsensitive() {
+        listOf(
+            "Instrumental",
+            "INSTRUMENTAL",
+            "instrumental",
+            "Instrumental Music",
+            "  Instrumental  ",
+        ).forEach { text ->
+            assertTrue(
+                "「$text」应判为占位（大小写不敏感）",
+                LyricQuality.isPlaceholder(lyric(lines = listOf(text))),
+            )
+        }
+    }
+
+    /** 不含标记的英文单行不该被误判。 */
+    @Test
+    fun plainEnglishLineIsNotPlaceholder() {
+        assertFalse(
+            "「No Lyrics」不含 instrumental，不该判占位",
+            LyricQuality.isPlaceholder(lyric(lines = listOf("No Lyrics"))),
         )
     }
 

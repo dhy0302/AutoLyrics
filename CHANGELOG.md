@@ -29,6 +29,38 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.140 · build218
+
+### Fixes: "Instrumental" was never recognised / 「Instrumental」从来没被认出来
+
+**English**
+
+A real defect, found by the tests written in the previous build.
+
+The placeholder check looked for the lowercase string `instrumental`. The sources write
+`Instrumental`, `INSTRUMENTAL`, `Instrumental Music` — none of which match. So an instrumental track
+presented as one line of text was treated as real lyrics and cached for thirty days.
+
+The Chinese markers were fine, because Chinese has no case. Only the English one had been silently
+failing, which is why it went unnoticed: the common case worked.
+
+Matching is case-insensitive now, and the test covers the variants that actually occur.
+
+**中文**
+
+一个真实缺陷，由上一版写的测试发现。
+
+占位判定查找的是小写字符串 `instrumental`。而各源写的是 `Instrumental`、`INSTRUMENTAL`、
+`Instrumental Music` —— 一个都不匹配。于是「纯音乐」类歌词以一行文本的形式出现时，
+被当成真歌词缓存了三十天。
+
+中文标记一直正常，因为中文没有大小写。只有英文这条在无声地失效，
+这也正是它一直没被发现的原因：常见情况是对的。
+
+现在改为忽略大小写，测试覆盖了实际出现的各种写法。
+
+---
+
 ## v1.19.139 · build217
 
 ### Fixes: a missing import for an extension function / 扩展函数漏了 import

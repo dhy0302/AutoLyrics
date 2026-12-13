@@ -64,7 +64,16 @@ object LyricQuality {
         if (!lyric.plainText.isNullOrBlank()) return false
         if (lyric.lines.isEmpty()) return true
         if (lyric.lines.size < MIN_VALID_LINES) {
-            val txt = lyric.lines.firstOrNull()?.text.orEmpty()
+            val raw = lyric.lines.firstOrNull()?.text.orEmpty()
+            // ⚠️ v1.21.0：英文标记必须**忽略大小写**匹配。
+            //
+            // 修复前是 `txt.contains("instrumental")`，而各源实际写法是
+            // `Instrumental` / `INSTRUMENTAL` / `Instrumental Music` ——
+            // 一个都不命中，于是「纯音乐」类占位被当成真歌词缓存 30 天。
+            //
+            // 这是本次单元测试抓到的真实缺陷（不是测试写错）：
+            // 中文标记没有大小写概念所以一直正常，英文标记一直漏判。
+            val txt = raw.lowercase()
             // 这是内容识别标记（歌词正文里就写「暂无歌词」），不是界面文案
             return txt.contains("暂无歌词") || txt.contains("纯音乐") ||  // I18N_DATA
                 txt.contains("instrumental")
