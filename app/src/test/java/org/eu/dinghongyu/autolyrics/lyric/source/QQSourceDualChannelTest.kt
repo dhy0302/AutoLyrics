@@ -229,4 +229,139 @@ class QQSourceDualChannelTest {
             shouldBeFailed.contains("解密失败"),
         )
     }
+
+    // ================================================================
+    // v1.20.5（第九轮 P1-2）：明文通道的结构判据
+    // ================================================================
+
+    private fun b64(s: String): String =
+        java.util.Base64.getEncoder().encodeToString(s.toByteArray(Charsets.UTF_8))
+
+    /** 包一层 QQ 的响应外壳。 */
+    private fun envelope(inner: String) =
+        """{"code":0,"req_0":{"code":0,"data":$inner}}"""
+
+    /** 正常有歌词。 */
+    @Test
+    fun plain_normalLyric() {
+        val body = envelope("""{"lyric":"${b64("[00:01.00]歌词")}"}""")
+        val r = QQSource.parsePlainBody(body)
+
+        assertNotNull("应拿到歌词", r.lyric)
+        assertTrue("内容应正确", r.lyric!!.main.contains("歌词"))
+        assertFalse("不是失败", r.failed)
+    }
+
+    /** 正常空歌词：字段存在但为空 → **none**（唯一该报 none 的）。 */
+    @Test
+    fun plain_emptyLyricIsNone() {
+        val body = envelope("""{"lyric":""}""")
+        val r = QQSource.parsePlainBody(body)
+
+        assertNull(r.lyric)
+        assertFalse(
+            "字段存在但为空 = 服务端明确答复无歌词，应报 none 而不是 failed",
+            r.failed,
+        )
+    }
+
+    /** ⭐ 缺 `req_0`：**结构异常 → failed**（修复前会报 none）。 */
+    @Test
+    fun plain_missingReq0IsFailed() {
+        val r = QQSource.parsePlainBody("""{"code":0}""")
+        assertNull(r.lyric)
+        assertTrue(
+            "缺 req_0 是结构异常，不能当成「确实没有歌词」（否则会写负缓存）",
+            r.failed,
+        )
+    }
+
+    /** ⭐ 缺 `data`：同样 failed。 */
+    @Test
+    fun plain_missingDataIsFailed() {
+        val r = QQSource.parsePlainBody("""{"code":0,"req_0":{"code":0}}""")
+        assertNull(r.lyric)
+        assertTrue("缺 data 是结构异常", r.failed)
+    }
+
+    /** ⭐ `data` 类型异常（是字符串不是对象）：failed。 */
+    @Test
+    fun plain_dataWrongTypeIsFailed() {
+        val r = QQSource.parsePlainBody("""{"code":0,"req_0":{"code":0,"data":"oops"}}""")
+        assertNull(r.lyric)
+        assertTrue("data 类型不对是结构异常", r.failed)
+    }
+
+    /** 缺 `lyric` 字段（data 存在）：等价于字段为空 → none。 */
+    @Test
+    fun plain_missingLyricFieldIsNone() {
+        val r = QQSource.parsePlainBody(envelope("""{"trans":"${b64("[00:01.00]译")}"}"""))
+        assertNull("没有 lyric 就没有主歌词", r.lyric)
+        assertFalse(
+            "data 结构正常、只是没有 lyric 字段 ⇒ 确实没有歌词",
+            r.failed,
+        )
+    }
+
+    /** body 不是 JSON（风控 HTML 页）：failed。 */
+    @Test
+    fun plain_notJsonIsFailed() {
+        val r = QQSource.parsePlainBody("<html>blocked</html>")
+        assertTrue("非 JSON 响应是失败", r.failed)
+    }
+
+    /** ⭐ Base64 无效：failed（载荷损坏，不可断言没有）。 */
+    @Test
+    fun plain_invalidBase64IsFailed() {
+        val r = QQSource.parsePlainBody(envelope("""{"lyric":"!!!not-base64!!!"}"""))
+        assertNull(r.lyric)
+        assertTrue("Base64 解不出来是失败，不是「没有歌词」", r.failed)
+    }
+
+    /** 有译文无原文：none（译文是可选增强，不能单独算有歌词）。 */
+    @Test
+    fun plain_translationWithoutLyricIsNone() {
+        val r = QQSource.parsePlainBody(
+            envelope("""{"lyric":"","trans":"${b64("[00:01.00]译文")}"}"""),
+        )
+        assertNull("没有主歌词就是没有歌词", r.lyric)
+        assertFalse(r.failed)
+    }
+
+    /**
+     * 主歌词正常 + 译文损坏：**主歌词仍可用**，译文降级为 null。
+     *
+     * 这是"译文失败不影响主歌词"的验证 —— 译文是可选的。
+     */
+    @Test
+    fun plain_brokenTranslationKeepsMainLyric() {
+        val r = QQSource.parsePlainBody(
+            envelope("""{"lyric":"${b64("[00:01.00]主歌词")}","trans":"@@@"}"""),
+        )
+        assertNotNull("主歌词不受译文影响", r.lyric)
+        assertTrue(r.lyric!!.main.contains("主歌词"))
+        assertNull("译文损坏应降级为 null", r.lyric!!.translation)
+    }
+
+    /**
+     * Base64 解出来是空白 → none（内容确实为空）。
+     */
+    @Test
+    fun plain_whitespaceLyricIsNone() {
+        val r = QQSource.parsePlainBody(envelope("""{"lyric":"${b64("   \n  ")}"}"""))
+        assertNull(r.lyric)
+        assertFalse("解出来是空白 = 确实没有内容", r.failed)
+    }
+
+    /** 与 QRC 通道的联合验证：QRC failed + 明文 none → 整体 failed（不写负缓存）。 */
+    @Test
+    fun plainNonePlusQrcFailedIsFailed() {
+        val plain = QQSource.parsePlainBody(envelope("""{"lyric":""}"""))
+        val merged = QQSource.mergeDualChannel(FetchOutcome.failed(), plain)
+        assertTrue(
+            "明文确实是 none，但 QRC 通道失败过 ⇒ 不能断言「没有歌词」",
+            merged.failed,
+        )
+    }
+
 }

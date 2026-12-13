@@ -435,15 +435,33 @@ class MusicHapticsService : Service() {
                 // 初始化失败基本没救，分析失败往往下一批就好了。
                 // 这里只是保护：真出异常不该让整个服务连带崩掉，
                 // 但也不能静默吞掉，必须让用户看到。
-                val analyzed = runCatching { a.analyzeAll(readBuffer, n, now, frames) }
-                if (analyzed.isFailure) {
-                    val e = analyzed.exceptionOrNull()
+                // ⭐⭐ v1.20.5（第九轮 P1-4）：**不能用 runCatching 包这个调用**。
+                //
+                // `runCatching` 捕获的是 `Throwable` —— 包括
+                // `CancellationException`。而分析循环正是被 `captureLoop?.cancel()`
+                // 取消的（stop / releaseCapture / 投影撤销都会走到那里）。
+                //
+                // 修复前的后果链条：
+                // ```
+                // captureLoop.cancel()
+                //   → analyzeAll() 内部抛出 CancellationException
+                //   → runCatching 捕获它，返回 Result.failure
+                //   → 状态被写成 ANALYSIS_FAILED（用户看到"分析失败"）
+                //   → continue → 循环继续跑（取消被吞掉）
+                // ```
+                // 结果是"用户已经关了功能，分析循环还在转"，
+                // 而且状态显示成"失败"而不是"已停止"。
+                //
+                // 现在显式 rethrow 取消，只把**真正的**分析异常记为 ANALYSIS_FAILED。
+                val analyzed = try {
+                    a.analyzeAll(readBuffer, n, now, frames)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (e: Throwable) {
                     MusicHapticsStatus.update {
                         it.copy(
                             captureState = CaptureState.ANALYSIS_FAILED,
-                            captureDetail = e?.let { x ->
-                                x.javaClass.simpleName + ": " + (x.message ?: "")
-                            },
+                            captureDetail = e.javaClass.simpleName + ": " + (e.message ?: ""),
                         )
                     }
                     // 跳过这一批，继续下一轮（分析失败通常可恢复）

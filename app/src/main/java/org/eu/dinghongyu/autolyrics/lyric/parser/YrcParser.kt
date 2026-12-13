@@ -54,14 +54,44 @@ object YrcParser {
     data class ParseStats(
         /** 以 `{` 开头、被认为是 YRC 行的数量。 */
         val candidateLines: Int,
-        /** 成功解析的行数。 */
+        /** JSON 解析成功且**有有效文本**的行数（最终进入歌词的行）。 */
         val parsedLines: Int,
-        /** 解析抛异常或结构不符的行数。 */
+        /** 解析抛异常或结构不符（缺 `t`、JSON 坏）的行数。 */
         val failedLines: Int,
+        /**
+         * JSON 能解析、但**没有可用歌词文本**的行数（v1.20.5，第九轮 P1-3）。
+         *
+         * 包含三种情况：
+         * - `c` 缺失
+         * - `c` 是空数组
+         * - `c` 里所有 word 的 `tx`/`c` 都是空串
+         *
+         * ## 为什么要单独计数
+         *
+         * 修复前这类行被算进 `parsedLines` —— 于是 `parse` 认为"解析成功"，
+         * 但歌词里没有它的文本。一份全是这种行的载荷会得到
+         * `parsedLines == N` 而 `lines.size == 0`，统计与实际内容不符，
+         * 阈值判定也跟着失准。
+         */
+        val emptyContentLines: Int = 0,
     ) {
         val total: Int get() = candidateLines
+
+        /**
+         * 失败率：**只算真的解析失败**，不算"JSON 正常但没内容"。
+         *
+         * 为什么这样定：网易云真实载荷里存在大量"纯装饰"行
+         *（`{"t":..,"c":[]}`，用于维持时间轴占位）。把它们计入失败率会让
+         * 正常载荷被误判为损坏 → 整份回退 LRC → 用户失去逐字。
+         *
+         * 反之，`failedLines` 才是"结构变了"的信号。
+         */
         val failureRatio: Double get() = if (candidateLines == 0) 0.0
         else failedLines.toDouble() / candidateLines
+
+        /** 有效内容占比：用于诊断"这份载荷到底有多少能显示"。 */
+        val contentRatio: Double get() = if (candidateLines == 0) 0.0
+        else parsedLines.toDouble() / candidateLines
     }
 
     /** 最近一次 [parse] 的统计。 */
@@ -78,25 +108,56 @@ object YrcParser {
      */
     private const val MAX_FAILURE_RATIO = 1.0 / 3.0
 
-    fun parse(raw: String?, translation: String? = null, sourceId: String = ""): Lyric {
+    /**
+     * 解析并**把统计与本次结果一起返回**（v1.20.5，第九轮 P1-3 第 8 条）。
+     *
+     * ## 为什么不再只依赖 object 上的 `lastStats`
+     *
+     * `YrcParser` 是 object，`lastStats` 是全局字段。并发解析时
+     * 后一次会覆盖前一次 —— 诊断里读到的统计**可能不属于你那次请求**。
+     *
+     * 现在统计随返回值一起出来，调用方拿到的就是"这一次的"。
+     * `lastStats` 仍然保留（供诊断页/日志快速查看），但**不再作为判据**。
+     *
+     * @return 解析结果与本次统计
+     */
+    fun parseWithStats(
+        raw: String?,
+        translation: String? = null,
+        sourceId: String = "",
+    ): Pair<Lyric, ParseStats> {
         if (raw.isNullOrBlank()) {
-            lastStats = ParseStats(0, 0, 0)
-            return Lyric(sourceId = sourceId)
+            val empty = ParseStats(0, 0, 0)
+            lastStats = empty
+            return Lyric(sourceId = sourceId) to empty
         }
 
         val transIndex = LyricParser.buildTranslationIndex(translation)
         val lines = ArrayList<LyricLine>()
         var candidates = 0
         var failed = 0
+        var emptyContent = 0
 
         raw.replace("\r\n", "\n").replace('\r', '\n').lines().forEach { rawLine ->
             val line = rawLine.trim()
             // 非 `{` 开头的行不是 YRC 行（元信息/空行），不计入候选
             if (!line.startsWith("{")) return@forEach
             candidates++
+
             val parsed = parseLine(line)
             if (parsed == null) {
+                // JSON 坏 / 缺 `t` ⇒ 真的解析失败
                 failed++
+                return@forEach
+            }
+
+            // ⭐ v1.20.5（第九轮 P1-3）：JSON 能解析 ≠ 有有效歌词。
+            //
+            // `c` 缺失、`c: []`、所有 word 文本为空 —— 这些行**不应**
+            // 被算进 parsedLines。修复前它们会被当成功行，于是
+            // "解析成功 N 行"与"歌词里实际有 0 行"自相矛盾。
+            if (parsed.text.isBlank()) {
+                emptyContent++
                 return@forEach
             }
 
@@ -109,22 +170,27 @@ object YrcParser {
             )
         }
 
-        lastStats = ParseStats(
+        val stats = ParseStats(
             candidateLines = candidates,
             parsedLines = lines.size,
             failedLines = failed,
+            emptyContentLines = emptyContent,
         )
+        lastStats = stats
 
         // ⭐ 失败率过高 ⇒ 判定整份失败。
         //
         // 返回空 Lyric 会让调用方（NeteaseSource → LyricParser 回退链）
         // 认为"YRC 解析不出东西"，改用 LRC —— 用户拿到完整整行歌词，
         // 而不是残缺的逐字。
-        if (candidates > 0 && lastStats.failureRatio > MAX_FAILURE_RATIO) {
-            return Lyric(sourceId = sourceId)
+        // ⭐ 失败率过高 ⇒ 判定整份失败（返回空，让上层回退 LRC）。
+        //
+        // 注意判据用的是 `stats.failureRatio`（本次的），不是全局 lastStats。
+        if (candidates > 0 && stats.failureRatio > MAX_FAILURE_RATIO) {
+            return Lyric(sourceId = sourceId) to stats
         }
 
-        if (lines.isEmpty()) return Lyric(sourceId = sourceId)
+        if (lines.isEmpty()) return Lyric(sourceId = sourceId) to stats
         lines.sortBy { it.timeMs }
         return Lyric(
             lines = lines,
@@ -132,8 +198,17 @@ object YrcParser {
             hasTranslation = lines.any { !it.translation.isNullOrBlank() },
             wordLevel = lines.any { it.isWordLevel },
             instrumental = LyricParser.isInstrumental(lines),
-        )
+        ) to stats
     }
+
+    /**
+     * 只要解析结果的便捷版本（**保留给现有调用点**）。
+     *
+     * 与 [parseWithStats] 的区别只是丢弃统计。生产代码若要按统计做判断，
+     * 应该用 `parseWithStats` —— 否则并发时读到的 `lastStats` 可能不属于本次。
+     */
+    fun parse(raw: String?, translation: String? = null, sourceId: String = ""): Lyric =
+        parseWithStats(raw, translation, sourceId).first
 
     private data class ParsedLine(
         val timeMs: Long,

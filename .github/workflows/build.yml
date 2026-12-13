@@ -644,15 +644,30 @@ jobs:
         if: env.SHOULD_RELEASE == '1'
         run: |
           set -e
-          REL=$(find dist -name "*-release.apk" | head -1)
-          DBG=$(find dist -name "*-debug.apk" | head -1)
 
-          if [ -z "$REL" ] || [ -z "$DBG" ]; then
-            echo "::error::dist/ 里缺少 release 或 debug APK，无法核对体积"
+          # ⭐ v1.20.5（第九轮 P2-1）：**目标 APK 必须唯一**。
+          #
+          # 修复前是 `find ... | head -1` —— 若 dist/ 里有两个候选
+          #（历史残留、并行构建、命名变化），会**静默挑第一个**去核对体积，
+          # 而真正发布的可能是另一个。那样核对就失去了意义。
+          #
+          # 现在：0 个 → 失败；>1 个 → 失败并列出全部候选。
+          count_of() { find dist -name "$1" | wc -l | tr -d ' '; }
+
+          REL_COUNT=$(count_of "*-release.apk")
+          DBG_COUNT=$(count_of "*-debug.apk")
+
+          if [ "$REL_COUNT" != "1" ] || [ "$DBG_COUNT" != "1" ]; then
+            echo "::error::dist/ 里 release/debug APK 数量不是各 1 个（release=$REL_COUNT，debug=$DBG_COUNT）"
+            echo "::error::发布必须唯一，不能随机挑一个核对体积。当前 dist/ 内容："
             ls -l dist/ || true
+            echo "::error::候选文件："
+            find dist -name "*.apk" -printf "  %p  %s bytes\n" || true
             exit 1
           fi
 
+          REL=$(find dist -name "*-release.apk")
+          DBG=$(find dist -name "*-debug.apk")
           REL_BYTES=$(stat -c%s "$REL")
           DBG_BYTES=$(stat -c%s "$DBG")
           echo "实际产物：release=${REL_BYTES}B  debug=${DBG_BYTES}B"
@@ -1003,23 +1018,131 @@ jobs:
           TAG="${{ github.event.inputs.release_tag || steps.artifact.outputs.tag }}"
           echo "待发布 tag：$TAG"
 
-          # 用 git 本地 tag 判断（比 API 快且无速率限制）。
-          # CI 里 checkout 默认 fetch-depth 可能为 1，需要显式取 tag。
-          git fetch --tags --force --quiet 2>/dev/null || true
+          HEAD_SHA=$(git rev-parse HEAD)
+          echo "当前 HEAD：$HEAD_SHA"
 
-          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null 2>&1; then
-            EXISTING_SHA=$(git rev-list -n 1 "refs/tags/$TAG")
-            HEAD_SHA=$(git rev-parse HEAD)
-            if [ "$EXISTING_SHA" != "$HEAD_SHA" ]; then
-              echo "::error::tag $TAG 已指向 ${EXISTING_SHA:0:7}，但当前 HEAD 是 ${HEAD_SHA:0:7}"
-              echo "::error::同一个版本号被用于两批不同的源码。请升 versionCode / versionName 后重试。"
-              echo "（历史教训：v1.19.69 同一个 Release 页面挂了 3 个不同 SHA 的 APK，用户无法判断该装哪个）"
-              exit 1
-            fi
-            echo "::notice::tag $TAG 已存在且指向当前提交（重试构建），允许覆盖"
+          # ================================================================
+          # ⭐ v1.20.5（第九轮 P1-1）：**失败关闭**（fail-closed）
+          # ================================================================
+          #
+          # ## 修复前
+          #
+          # ```bash
+          # git fetch --tags --force --quiet 2>/dev/null || true
+          # ```
+          #
+          # `|| true` 把 fetch 失败（网络、权限、仓库不可达）吞成成功。
+          # 接下来的 `git rev-parse refs/tags/$TAG` 自然查不到 →
+          # 走"tag 尚不存在，将新建"分支 → **放行发布**。
+          #
+          # 而真正的原因是"我们没查到"，不是"它不存在"。
+          # 这两件事被混为一谈，正是本轮要修的东西。
+          #
+          # ## 现在：三态判定
+          #
+          # | 情况 | 动作 |
+          # | --- | --- |
+          # | 查到 tag，指向 HEAD | 允许（重试构建） |
+          # | 查到 tag，指向别的提交 | **失败** |
+          # | 明确不存在（远端确认过） | 允许（新建） |
+          # | **无法确认**（fetch 失败/API 失败） | **失败** |
+          #
+          # 核心原则：**结果不确定时，正式发布必须失败，而不是放行。**
+          # ================================================================
+
+          FETCH_OK=0
+          if git fetch --tags --force --quiet; then
+            FETCH_OK=1
+            echo "git fetch --tags 成功"
           else
-            echo "tag $TAG 尚不存在，将新建"
+            echo "::warning::git fetch --tags 失败，将改用 GitHub API 确认 tag 是否存在"
           fi
+
+          # ---- 判定 tag 状态：0=存在 1=明确不存在 2=无法确认 ----
+          TAG_STATE=2
+          EXISTING_SHA=""
+
+          if [ "$FETCH_OK" = "1" ]; then
+            if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null 2>&1; then
+              TAG_STATE=0
+              # 用 ^{commit} 解引用：annotated tag 的 rev-list -n 1 会给出
+              # tag 对象的 SHA 而非提交的，导致误判。^{commit} 对两种 tag 都正确。
+              EXISTING_SHA=$(git rev-list -n 1 "refs/tags/$TAG^{commit}" 2>/dev/null || true)
+              if [ -z "$EXISTING_SHA" ]; then
+                echo "::error::tag $TAG 存在但无法解析其提交（annotated tag 异常？）"
+                TAG_STATE=2
+              fi
+            else
+              TAG_STATE=1
+              echo "本地确认：tag $TAG 不存在"
+            fi
+          fi
+
+          # fetch 失败或本地判不出时，用 API 再确认一次。
+          # 注意：API **返回 404** 才算"明确不存在"；其它任何失败都是"无法确认"。
+          if [ "$TAG_STATE" = "2" ]; then
+            echo "改用 GitHub API 查询 tag"
+            API_RESP=$(curl -sS -w "\n%{http_code}" \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>&1) \
+              || API_RESP=$'\n000'
+            API_CODE=$(printf '%s' "$API_RESP" | tail -n1)
+            API_BODY=$(printf '%s' "$API_RESP" | sed '$d')
+
+            case "$API_CODE" in
+              200)
+                TAG_STATE=0
+                # 可能是 annotated tag → 拿 tag 对象再取 commit
+                OBJ_TYPE=$(printf '%s' "$API_BODY" | grep -o '"type"[[:space:]]*:[[:space:]]*"[a-z]*"' | head -1 | sed 's/.*"\([a-z]*\)"/\1/')
+                if [ "$OBJ_TYPE" = "tag" ]; then
+                  TAG_SHA=$(printf '%s' "$API_BODY" | grep -o '"sha"[[:space:]]*:[[:space:]]*"[a-f0-9]*"' | head -1 | sed 's/.*"\([a-f0-9]*\)"/\1/')
+                  ANNOTATED=$(curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" \
+                    -H "Accept: application/vnd.github+json" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" 2>/dev/null || true)
+                  EXISTING_SHA=$(printf '%s' "$ANNOTATED" | grep -o '"sha"[[:space:]]*:[[:space:]]*"[a-f0-9]*"' | tail -1 | sed 's/.*"\([a-f0-9]*\)"/\1/')
+                else
+                  EXISTING_SHA=$(printf '%s' "$API_BODY" | grep -o '"sha"[[:space:]]*:[[:space:]]*"[a-f0-9]*"' | head -1 | sed 's/.*"\([a-f0-9]*\)"/\1/')
+                fi
+                echo "API：tag $TAG 存在，指向 ${EXISTING_SHA:0:7}"
+                ;;
+              404)
+                TAG_STATE=1
+                echo "API：tag $TAG 明确不存在（404）"
+                ;;
+              *)
+                TAG_STATE=2
+                echo "::warning::API 查询返回 HTTP $API_CODE，无法确认 tag 状态"
+                ;;
+            esac
+          fi
+
+          # ---- 按三态决策 ----
+          case "$TAG_STATE" in
+            0)
+              if [ -z "$EXISTING_SHA" ]; then
+                echo "::error::tag $TAG 存在但拿不到它指向的提交，无法判断是否为同一源码"
+                echo "::error::结果不确定时正式发布必须失败。"
+                exit 1
+              fi
+              if [ "$EXISTING_SHA" != "$HEAD_SHA" ]; then
+                echo "::error::tag $TAG 已指向 ${EXISTING_SHA:0:7}，但当前 HEAD 是 ${HEAD_SHA:0:7}"
+                echo "::error::同一个版本号被用于两批不同的源码。请升 versionCode / versionName 后重试。"
+                echo "（历史教训：v1.19.69 同一个 Release 页面挂了 3 个不同 SHA 的 APK，用户无法判断该装哪个）"
+                exit 1
+              fi
+              echo "::notice::tag $TAG 已存在且指向当前提交（重试构建），允许覆盖"
+              ;;
+            1)
+              echo "::notice::tag $TAG 确认不存在，将新建"
+              ;;
+            *)
+              echo "::error::无法确认 tag $TAG 是否存在（fetch 与 API 都失败）"
+              echo "::error::正式发布不允许在"不确定"的情况下继续 —— 那正是"同版本号多源码"的成因。"
+              echo "::error::请检查网络/权限后重试；若是诊断构建，请用 workflow_dispatch 且不填 release_tag。"
+              exit 1
+              ;;
+          esac
 
       - name: 创建或更新 GitHub Release
         if: env.SHOULD_RELEASE == '1'

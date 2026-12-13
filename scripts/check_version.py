@@ -129,7 +129,16 @@ else:
 CUR = f'v{version}-build{code}'
 # v1.19.56：README_ZH.md 是中文版（README.md 为英文主文件），
 # 两份都带版本串，必须都校验——只查一份会让另一份悄悄过期。
-for rel in ('README.md', 'README_ZH.md', 'BUILD.md'):
+# v1.20.5（第九轮 P2-2）：`docs/README.md` 也要跟版本。
+#
+# 它是报告索引，头部写着"最后更新：vX-buildN"。这个字段不跟版本走就会
+# 长期停在旧值（上一版就停在 v1.19.106 而实际已是 107），
+# 而读者正是靠它判断"索引里的状态是否可信"。
+#
+# ⚠️ 只校验版本串存在，不校验它描述的内容 —— 那需要读人类语义，
+# 不是脚本能做的事。任务书也要求"不要让文档索引承担历史报告正文的重复维护"。
+_DOCS_INDEX = 'docs/README.md'
+for rel in ('README.md', 'README_ZH.md', 'BUILD.md', _DOCS_INDEX):
     text = read(rel)
     if not text:
         continue

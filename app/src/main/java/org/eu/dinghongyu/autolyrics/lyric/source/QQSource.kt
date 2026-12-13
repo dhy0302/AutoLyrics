@@ -253,6 +253,95 @@ object QQSource : LyricSource {
         return if (qrc.failed || plain.failed) FetchOutcome.failed() else FetchOutcome.none()
     }
 
+    /**
+     * 明文 LRC 回退通道。
+     *
+     * ## ⭐ v1.20.5（第九轮 P1-2）：失败语义与 [fetchQrc] **对齐**
+     *
+     * 修复前：
+     *
+     * ```kotlin
+     * val data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
+     *     ?: return FetchOutcome.none()      // ← 结构异常被判成「确实没有歌词」
+     * val encoded = data.optString("lyric")
+     * if (encoded.isBlank()) return FetchOutcome.none()
+     * ```
+     *
+     * `fetchQrc` 对同类结构异常报 `failed`，这里却报 `none` ——
+     * **同一个源的两条通道用了两套语义**。
+     *
+     * 后果：接口结构变化（`req_0` 改名、`data` 变成别的类型）会被记成
+     * "这首歌没有歌词" → 写负缓存 → 用户三天内看不到这首歌的歌词，
+     * 而真实原因是我们的解析过时了。
+     *
+     * ## 现在的判据
+     *
+     * | 情况 | 结论 | 理由 |
+     * | --- | --- | --- |
+     * | HTTP 失败 | `failed` | 没查成 |
+     * | JSON 解析失败 | `failed` | 响应不是 JSON |
+     * | **缺 `req_0` 或 `data`** | **`failed`** | 结构异常，**不能**当成"没有" |
+     * | `req_0.code` 非 0 且无 lyric | `none` | 服务端明确拒绝/无内容 |
+     * | `lyric` 字段为空字符串 | `none` | **唯一**该报 none：服务端明确答复无歌词 |
+     * | Base64 解码失败 | `failed` | 载荷损坏，不可断言没有 |
+     * | 解出来全是空白 | `none` | 内容确实为空 |
+     *
+     * ⚠️ 与 `fetchQrc` 唯一的有意差异：QRC 通道多一个"解密失败 → failed"，
+     * 这里多一个"Base64 失败 → failed"。两者都是"我们没成功拿到数据"。
+     */
+    /**
+     * 解析明文通道的响应体（**纯函数**，v1.20.5）。
+     *
+     * 抽出来是为了让那 10 种样本可测：`QQSource` 是 object、`Http` 也是 object，
+     * 端到端测必须打真实网络。而这里要钉死的恰恰是**结构判据**。
+     *
+     * 生产代码（[fetchPlain]）调的就是这个函数，测试也调它 —— 同一份逻辑。
+     *
+     * ## 判据（与 KDoc 里的表一致）
+     *
+     * - body 不是 JSON → `failed`
+     * - 缺 `req_0` / `data` → `failed`
+     * - `lyric` 为空 → `none`
+     * - Base64 无效 → `failed`
+     * - 解出空白 → `none`
+     * - 正常 → `of(...)`（译文失败降级为 null，不影响主歌词）
+     *
+     * ⚠️ 本函数**不抛异常**（除了 CancellationException 会透传，
+     * 但这里没有 suspend 调用，实际不会发生）。调用方只需看返回值。
+     */
+    internal fun parsePlainBody(body: String): FetchOutcome {
+        val data: JSONObject
+        try {
+            data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
+                // 缺 req_0 或 data ⇒ 结构异常，不是"没有歌词"
+                ?: return FetchOutcome.failed()
+        } catch (_: Throwable) {
+            return FetchOutcome.failed()
+        }
+
+        val encoded = data.optString("lyric")
+        if (encoded.isBlank()) return FetchOutcome.none()
+
+        val lyric = try {
+            String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            return FetchOutcome.failed()
+        }
+
+        if (lyric.isBlank()) return FetchOutcome.none()
+
+        // 译文是可选增强：解不出来只是少译文，主歌词仍然可用
+        val translation = try {
+            data.optString("trans").takeIf { it.isNotBlank() }
+                ?.let { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+                ?.let(::normalizeTranslation)
+        } catch (_: Throwable) {
+            null
+        }
+
+        return FetchOutcome.of(RawLyric(lyric, translation))
+    }
+
     private suspend fun fetchPlain(candidate: Candidate): FetchOutcome {
         val body = Http.postJsonOrNull(
             LYRIC_URL,
@@ -260,28 +349,7 @@ object QQSource : LyricSource {
             HEADERS,
         ) ?: return FetchOutcome.failed()
 
-        val lyric = try {
-            val data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
-                ?: return FetchOutcome.none()
-            val encoded = data.optString("lyric")
-            if (encoded.isBlank()) return FetchOutcome.none()
-            String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            return FetchOutcome.failed()
-        }
-        // v1.19.44：明文通道的译文也是 base64 LRC，之前一直没取 —— 顺手补上
-        val translation = try {
-            val data = JSONObject(body).optJSONObject("req_0")?.optJSONObject("data")
-            data?.optString("trans")?.takeIf { it.isNotBlank() }
-                ?.let { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
-                ?.let(::normalizeTranslation)
-        } catch (_: Throwable) {
-            null
-        }
-        return if (lyric.isBlank()) FetchOutcome.none()
-        else FetchOutcome.of(RawLyric(lyric, translation))
+        return parsePlainBody(body)
     }
 
     /**

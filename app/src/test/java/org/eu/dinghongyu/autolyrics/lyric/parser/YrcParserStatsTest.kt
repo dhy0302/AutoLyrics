@@ -46,10 +46,10 @@ class YrcParserStatsTest {
             line(2000, listOf("再", "见")),
         ).joinToString("\n")
 
-        val lyric = YrcParser.parse(raw, null, "netease")
+        val (lyric, stats0) = YrcParser.parseWithStats(raw, null, "netease")
 
         assertEquals("三行都应解析出来", 3, lyric.lines.size)
-        val stats = YrcParser.lastStats
+        val stats = stats0
         assertEquals("候选行 3", 3, stats.candidateLines)
         assertEquals("成功 3", 3, stats.parsedLines)
         assertEquals("失败 0", 0, stats.failedLines)
@@ -66,10 +66,10 @@ class YrcParserStatsTest {
             line(2000, listOf("再", "见")),
         ).joinToString("\n")
 
-        val lyric = YrcParser.parse(raw, null, "netease")
+        val (lyric, stats0) = YrcParser.parseWithStats(raw, null, "netease")
 
         assertEquals("3 行成功", 3, lyric.lines.size)
-        val stats = YrcParser.lastStats
+        val stats = stats0
         assertEquals("候选 4", 4, stats.candidateLines)
         assertEquals("失败 1", 1, stats.failedLines)
         assertTrue("失败率 1/4 = 0.25，低于阈值，不该整份失败", stats.failureRatio < 1.0 / 3.0)
@@ -90,14 +90,14 @@ class YrcParserStatsTest {
             """{"broken":3}""",
         ).joinToString("\n")
 
-        val lyric = YrcParser.parse(raw, null, "netease")
+        val (lyric, stats0) = YrcParser.parseWithStats(raw, null, "netease")
 
         assertEquals(
             "失败率 3/4 = 0.75 > 1/3，应判定整份失败（让上层回退 LRC）",
             0,
             lyric.lines.size,
         )
-        assertEquals(3, YrcParser.lastStats.failedLines)
+        assertEquals(3, stats0.failedLines)
     }
 
     /** 全部坏行 ⇒ 空结果（不是"部分内容"）。 */
@@ -108,10 +108,10 @@ class YrcParserStatsTest {
             """{"broken":2}""",
         ).joinToString("\n")
 
-        val lyric = YrcParser.parse(raw, null, "netease")
+        val (lyric, stats0) = YrcParser.parseWithStats(raw, null, "netease")
         assertEquals(0, lyric.lines.size)
-        assertEquals(2, YrcParser.lastStats.failedLines)
-        assertEquals(2, YrcParser.lastStats.candidateLines)
+        assertEquals(2, stats0.failedLines)
+        assertEquals(2, stats0.candidateLines)
     }
 
     /** 非 `{` 开头的行（元信息、空行）不计入候选 —— 它们是正常的，不是失败。 */
@@ -127,7 +127,7 @@ class YrcParserStatsTest {
 
         YrcParser.parse(raw, null, "netease")
 
-        val stats = YrcParser.lastStats
+        val stats = stats0
         assertEquals("只有 1 行是候选", 1, stats.candidateLines)
         assertEquals("那 1 行成功", 1, stats.parsedLines)
         assertEquals("元信息不该算失败", 0, stats.failedLines)
@@ -166,9 +166,9 @@ class YrcParserStatsTest {
             """{"broken":1}""",
         ).joinToString("\n")
 
-        val lyric = YrcParser.parse(raw, null, "netease")
+        val (lyric, stats0) = YrcParser.parseWithStats(raw, null, "netease")
         assertEquals("1/3 恰好不超阈值，应正常返回 2 行", 2, lyric.lines.size)
-        assertEquals(1.0 / 3.0, YrcParser.lastStats.failureRatio, 0.0001)
+        assertEquals(1.0 / 3.0, stats0.failureRatio, 0.0001)
     }
 
     /** 正常载荷的失败率统计要能用于诊断（不是只看总数）。 */
@@ -182,8 +182,8 @@ class YrcParserStatsTest {
             line(3000, listOf("d")),
         ).joinToString("\n")
 
-        YrcParser.parse(raw, null, "netease")
-        val s = YrcParser.lastStats
+        val (_, s0) = YrcParser.parseWithStats(raw, null, "netease")
+        val s = s0
 
         assertEquals(5, s.candidateLines)
         assertEquals(4, s.parsedLines)
@@ -191,4 +191,118 @@ class YrcParserStatsTest {
         assertEquals(0.2, s.failureRatio, 0.0001)
         assertEquals("total 与 candidateLines 同义", 5, s.total)
     }
+
+    // ================================================================
+    // v1.20.5（第九轮 P1-3）：JSON 能解析 ≠ 有有效歌词
+    // ================================================================
+
+    /** ⭐ `c` 缺失：算 failed（结构不符）还是 emptyContent？—— 算 emptyContent。 */
+    @Test
+    fun missingContentArrayIsEmptyNotFailed() {
+        val raw = """{"t":1000}"""   // 没有 c
+        val (lyric, s) = YrcParser.parseWithStats(raw, null, "netease")
+
+        assertEquals("没有文本就不是歌词行", 0, lyric.lines.size)
+        assertEquals("候选 1", 1, s.candidateLines)
+        assertEquals("JSON 解析成功了，不算 failed", 0, s.failedLines)
+        assertEquals("应计入 emptyContentLines", 1, s.emptyContentLines)
+    }
+
+    /** `c` 是空数组：同上。 */
+    @Test
+    fun emptyContentArrayIsEmptyNotFailed() {
+        val raw = """{"t":1000,"c":[]}"""
+        val (lyric, s) = YrcParser.parseWithStats(raw, null, "netease")
+
+        assertEquals(0, lyric.lines.size)
+        assertEquals(0, s.failedLines)
+        assertEquals(1, s.emptyContentLines)
+    }
+
+    /** `c` 里所有 word 文本都是空串：同样是空内容。 */
+    @Test
+    fun allWordsBlankIsEmptyNotFailed() {
+        val raw = """{"t":1000,"c":[{"t":100,"tx":""},{"t":100,"tx":""}]}"""
+        val (lyric, s) = YrcParser.parseWithStats(raw, null, "netease")
+
+        assertEquals("全空文本不该产生歌词行", 0, lyric.lines.size)
+        assertEquals("结构没问题，不算 failed", 0, s.failedLines)
+        assertEquals(1, s.emptyContentLines)
+    }
+
+    /**
+     * ⭐ **全空载荷不该被判成"损坏"** —— 否则会整份回退 LRC，
+     * 而用户本来就只有逐字（没有 LRC 可退）。
+     *
+     * 这是 `failureRatio` 只算 `failedLines` 的直接验证。
+     */
+    @Test
+    fun allEmptyPayloadIsNotTreatedAsCorrupt() {
+        val raw = listOf(
+            """{"t":0,"c":[]}""",
+            """{"t":1000,"c":[]}""",
+            """{"t":2000,"c":[]}""",
+        ).joinToString("\n")
+
+        val (_, s) = YrcParser.parseWithStats(raw, null, "netease")
+
+        assertEquals("三行都是候选", 3, s.candidateLines)
+        assertEquals("但一行都不算 failed", 0, s.failedLines)
+        assertEquals("全都算空内容", 3, s.emptyContentLines)
+        assertEquals("失败率为 0，不该触发整份回退", 0.0, s.failureRatio, 0.0001)
+    }
+
+    /** 混合：1 有效 + 1 空内容 + 1 failed。三类应分别计数。 */
+    @Test
+    fun mixedPayloadCountsEachCategory() {
+        val raw = listOf(
+            """{"t":0,"c":[{"t":100,"tx":"有效"}]}""",
+            """{"t":1000,"c":[]}""",
+            """{"broken":1}""",
+        ).joinToString("\n")
+
+        val (lyric, s) = YrcParser.parseWithStats(raw, null, "netease")
+
+        assertEquals("只有 1 行进入歌词", 1, lyric.lines.size)
+        assertEquals("候选 3", 3, s.candidateLines)
+        assertEquals("1 行成功", 1, s.parsedLines)
+        assertEquals("1 行空内容", 1, s.emptyContentLines)
+        assertEquals("1 行解析失败", 1, s.failedLines)
+    }
+
+    /** `contentRatio` 反映"这份载荷有多少能显示"。 */
+    @Test
+    fun contentRatioReflectsDisplayableLines() {
+        val raw = listOf(
+            """{"t":0,"c":[{"t":100,"tx":"A"}]}""",
+            """{"t":1000,"c":[]}""",
+            """{"t":2000,"c":[]}""",
+            """{"t":3000,"c":[]}""",
+        ).joinToString("\n")
+
+        val (_, s) = YrcParser.parseWithStats(raw, null, "netease")
+        assertEquals("4 行候选只有 1 行能显示", 0.25, s.contentRatio, 0.0001)
+        assertEquals("但没有「失败」", 0.0, s.failureRatio, 0.0001)
+    }
+
+    /**
+     * 并发/连续调用：`parseWithStats` 返回的统计**属于本次**，
+     * 不受后续调用影响。
+     */
+    @Test
+    fun statsAreBoundToTheCall() {
+        val a = listOf("""{"t":0,"c":[{"t":100,"tx":"甲"}]}""").joinToString("\n")
+        val b = listOf(
+            """{"broken":1}""",
+            """{"broken":2}""",
+        ).joinToString("\n")
+
+        val (_, statsA) = YrcParser.parseWithStats(a, null, "netease")
+        val (_, statsB) = YrcParser.parseWithStats(b, null, "netease")
+
+        assertEquals("A 的统计不该被 B 覆盖", 1, statsA.candidateLines)
+        assertEquals("A 没有失败行", 0, statsA.failedLines)
+        assertEquals("B 有 2 行失败", 2, statsB.failedLines)
+    }
+
 }

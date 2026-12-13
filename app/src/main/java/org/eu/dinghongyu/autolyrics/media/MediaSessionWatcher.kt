@@ -66,6 +66,37 @@ object MediaSessionWatcher {
     private var manager: android.media.session.MediaSessionManager? = null
 
     /**
+     * 注册/注销的适配层（v1.20.5）。
+     *
+     * 生产用 [SessionRegistrar.Real]，测试可替换为可控实现 ——
+     * 这是让"过期任务不得保留监听"这条**能被真正验证**的前提。
+     *
+     * 用 `@Volatile`：在 initExecutor 线程写、测试线程读。
+     */
+    @Volatile
+    internal var registrar: SessionRegistrar? = null
+
+    /** 扫描适配层（v1.20.5），用途同上。 */
+    @Volatile
+    internal var scanner: SessionScanner? = null
+
+    /**
+     * 仅供测试：替换适配层并返回上一次的实现，便于 finally 里还原。
+     *
+     * 生产代码不要调用。放在 `internal` 而不是 `private` 是为了让
+     * androidTest（同模块）能注入。
+     */
+    internal fun installTestHooks(
+        newRegistrar: SessionRegistrar?,
+        newScanner: SessionScanner?,
+    ): Pair<SessionRegistrar?, SessionScanner?> {
+        val old = registrar to scanner
+        registrar = newRegistrar
+        scanner = newScanner
+        return old
+    }
+
+    /**
      * v1.12.1：`MediaController.Callback` 的派发线程。
      *
      * ## 为什么要挪到主线程之外
@@ -275,6 +306,41 @@ object MediaSessionWatcher {
      * 而不是靠时序假设。
      */
     private val initGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 保护"代次校验 + 资源变更"的**原子性**（v1.20.5，第九轮 P0-1）。
+     *
+     * ## 为什么光有 AtomicInteger 不够
+     *
+     * ```kotlin
+     * if (initGeneration.get() == myGen) {   // ← 检查
+     *     sessionsListener = listener         // ← 变更
+     * }
+     * ```
+     * 检查与变更之间可以插进一次 `stop()` —— 于是变更落在一个已经停止的系统上。
+     *
+     * 把两者放进同一把锁内，`stop()` 也必须拿这把锁，于是"校验+变更"对
+     * `stop()` 是原子的：要么 `stop()` 先完成（我这次校验失败），
+     * 要么我完成（`stop()` 之后会清掉我做的一切）。
+     *
+     * ## 锁顺序（防死锁）
+     *
+     * 只有两把锁：[initLock] 与 [lock]（后者是 v1.12.1 起就有的容器锁）。
+     * 全局顺序固定为 **initLock → lock**，且 [lock] 内从不获取 [initLock]。
+     * 两把锁内部都**不做 Binder**。
+     */
+    private val initLock = Any()
+
+    /** 代次是否仍是最新（不加锁版本，供锁外快速判断）。 */
+    private fun isCurrent(myGen: Int): Boolean = initGeneration.get() == myGen
+
+    /**
+     * 代次是否仍是最新（**必须在 [initLock] 内调用**）。
+     *
+     * 命名上区分 `isCurrent` 是为了让"这里在锁内"在调用点就可读 ——
+     * 单靠缩进看不出锁的范围，而上一轮的 bug 恰恰是"看起来加了保护其实没有"。
+     */
+    private fun isCurrentLocked(myGen: Int): Boolean = initGeneration.get() == myGen
 
     private val _state = MutableStateFlow(State.NotStarted)
 
@@ -553,70 +619,177 @@ object MediaSessionWatcher {
      */
     private fun startInternal(context: Context, myGen: Int): Boolean {
         val ctx = context.applicationContext
-        app = ctx
 
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE)
                 as? android.media.session.MediaSessionManager
-        if (msm == null) {
+
+        // ⭐ v1.20.5：**注入了适配层时不需要真实 MediaSessionManager**。
+        //
+        // 在此之前 `msm == null` 会直接 return —— 于是测试注入的 registrar
+        // 永远走不到，竞态修复无法被验证。生产环境 registrar 为 null，
+        // 行为与原来完全一致（msm 缺失即 Failed）。
+        if (msm == null && registrar == null) {
             lastInitError = "MediaSessionManager unavailable"
             Log.w(TAG, "start: MediaSessionManager unavailable; cannot establish link")
-            listenerRegistered = false
-            linked = false
+            synchronized(initLock) {
+                if (!isCurrentLocked(myGen)) return false
+                app = ctx
+                manager = null
+                listenerRegistered = false
+                linked = false
+            }
             publishStateIfCurrent(State.Failed, myGen)
             return false
         }
-        manager = msm
 
-        // 幂等：onListenerConnected 可能因重绑被多次调用。
-        // 先移除旧监听，避免重复注册造成监听泄漏与重复回调
+        // ============================================================
+        // ⭐⭐ v1.20.5（第九轮 P0-1）：**资源所有权**
+        // ============================================================
         //
-        // ⚠️ 这里失败不致命（可能是从未注册过），但仍然记录 —— 静默会让
-        // "监听泄漏"这类问题彻底无法排查。
-        sessionsListener?.let { old ->
-            runCatching { msm.removeOnActiveSessionsChangedListener(old) }
-                .onFailure { Log.w(TAG, "start: failed to remove old listener (may never have been registered)", it) }
-        }
-        sessionsListener = null
-
-        // v1.12.1：与共享容器相关的重置统一进锁
-        synchronized(lock) {
-            lastKey = null
-            current = null
-            // v1.8.2：重建链路时旧缓存全部失效（controller 实例都换了）
-            metaCache.clear()
-        }
+        // ## 修复前的问题（任务书判断正确）
+        //
+        // v1.20.2 只保护了 `publishState`，而 `startInternal` 里的
+        // **资源操作全部裸奔**：
+        //
+        // ```
+        // sessionsListener?.let { msm.removeOnActiveSessionsChangedListener(old) }  // ← 会移除新一代的
+        // sessionsListener = null
+        // synchronized(lock) { metaCache.clear(); current = null; ... }             // ← 会清新一代的缓存
+        // msm.addOnActiveSessionsChangedListener(listener, component, handler)      // ← 过期任务注册了并保留
+        // sessionsListener = listener
+        // listenerRegistered = true; linked = true
+        // refresh()
+        // ```
+        //
+        // 于是 `stop()` 之后，过期任务仍然：
+        // - 移除掉**新一代**刚注册的监听
+        // - 清掉新一代刚填好的 metaCache
+        // - 自己注册一个新监听并**留在字段里**（泄漏）
+        // - 把 `linked/listenerRegistered` 改成 true
+        // - 驱动一次扫描
+        //
+        // 只有最后那个 `publishState` 被拒绝 —— 状态显示正确，**资源是错的**。
+        //
+        // ## 现在：代次是"所有权凭证"
+        //
+        // 每一段资源变更都在 [initLock] 内先校验 `myGen` 是否仍是最新。
+        // 过期就**立刻放弃自己的全部剩余步骤**，不碰任何共享字段。
+        //
+        // 锁顺序：只拿 [initLock]，且**绝不**在其中调用 Binder 或 `refresh()`。
+        // `synchronized(lock)` 只在最内层短暂使用（它不跨 Binder），
+        // 而 `stop()` 也只拿 [initLock] 与 `lock`，两边顺序一致 —— 无死锁。
+        //
+        // ## 过期任务已经注册的监听怎么办
+        //
+        // 若注册成功后才发现过期（`stop()` 恰好插在注册与赋值之间），
+        // 我们**必须自己移除**自己刚注册的那个 —— 那是我们自己创建的资源。
+        // 但不能误删新一代的：判据是 `sessionsListener === 我刚建的那个`。
+        // ============================================================
 
         val component = ComponentName(ctx, MediaNotificationListener::class.java)
+        val listener =
+            // v1.8.2：用轻量版，只做 controller 增删。
+            // 旧版这里调 refresh()，会在每次系统回调（某些 ROM 上很频繁）
+            // 都做一次全量 best() 扫描，与 ticker 重复。
+            android.media.session.MediaSessionManager.OnActiveSessionsChangedListener { refreshSessionsOnly() }
+
+        // ---- 阶段 1：接替所有权（移除旧监听 + 清共享状态）----
+        //
+        // 移除旧监听是 Binder，放在锁外先做 —— 但要**在锁内确认该移除谁**。
+        // `toRemove` 是**局部变量**，不是共享字段 ——
+        // 用共享字段会再多一个竞态点，而且无法表达"这是我的那一份"。
+        val toRemove: android.media.session.MediaSessionManager.OnActiveSessionsChangedListener?
+        synchronized(initLock) {
+            if (!isCurrentLocked(myGen)) {
+                Log.i(TAG, "init-aborted (stage 1): myGen=$myGen current=${initGeneration.get()}")
+                return false
+            }
+            // 只有"当前字段里的监听"才是我们要接替的。
+            // 若字段已被新一代改过，说明我们过期了 —— 上面的检查会先返回。
+            toRemove = sessionsListener
+            app = ctx
+            // 测试注入时 msm 可能为 null —— 保留旧值即可（refresh 会用 scanner）
+            if (msm != null) manager = msm
+            sessionsListener = null
+            listenerRegistered = false
+            linked = false
+        }
+
+        // 解析适配层（生产实现直接转调 MediaSessionManager）
+        val reg = registrar ?: SessionRegistrar.Real(msm!!).also { registrar = it }
+        val scan = scanner ?: RealScanner(msm!!).also { scanner = it }
+
+        // 移除旧监听（Binder，锁外 —— 绝不把 Binder 放进 initLock）
+        toRemove?.let { old ->
+            runCatching { reg.removeListener(old) }
+                .onFailure { Log.w(TAG, "start: failed to remove old listener (may never have been registered)", it) }
+        }
+
+        // 清理共享容器（与 stop() 用同一把 lock，不跨 Binder）
+        synchronized(initLock) {
+            if (!isCurrentLocked(myGen)) {
+                Log.i(TAG, "init-aborted (stage 2): myGen=$myGen current=${initGeneration.get()}")
+                return false
+            }
+            synchronized(lock) {
+                lastKey = null
+                current = null
+                // v1.8.2：重建链路时旧缓存全部失效（controller 实例都换了）
+                metaCache.clear()
+            }
+        }
+
+        // ---- 阶段 2：注册新监听 ----
         return try {
-            val listener =
-                // v1.8.2：用轻量版，只做 controller 增删。
-                // 旧版这里调 refresh()，会在每次系统回调（某些 ROM 上很频繁）
-                // 都做一次全量 best() 扫描，与 ticker 重复。
-                android.media.session.MediaSessionManager.OnActiveSessionsChangedListener { refreshSessionsOnly() }
-
-            Log.i(TAG, "listener-register-started thread=${Thread.currentThread().name}")
+            Log.i(TAG, "listener-register-started thread=${Thread.currentThread().name} gen=$myGen")
             // ⭐ 三参数版本：显式指定回调线程。见本函数 KDoc 的完整推导。
-            msm.addOnActiveSessionsChangedListener(listener, component, callbackHandler)
-            sessionsListener = listener
-            listenerRegistered = true
-            lastListenerRegistrationError = null
-            lastInitError = null
+            reg.addListener(listener, component, callbackHandler)
 
-            // 标记为「链路已就绪」：getActiveSessions 能否工作只取决于通知读取权限是否授予，
-            // 不取决于 NotificationListenerService 是否已回调 onListenerConnected。
-            linked = true
+            // 注册成功 → 在锁内确认是否仍持有所有权。
+            // 若已过期，**自己移除自己刚注册的**（不能留给字段，否则泄漏）。
+            val owned = synchronized(initLock) {
+                if (!isCurrentLocked(myGen)) {
+                    false
+                } else {
+                    sessionsListener = listener
+                    listenerRegistered = true
+                    lastListenerRegistrationError = null
+                    lastInitError = null
+                    // 标记为「链路已就绪」：getActiveSessions 能否工作只取决于
+                    // 通知读取权限是否授予，不取决于 NotificationListenerService
+                    // 是否已回调 onListenerConnected。
+                    linked = true
+                    true
+                }
+            }
+            if (!owned) {
+                Log.i(TAG, "init-aborted (stage 3): removing our own listener, gen=$myGen")
+                runCatching { reg.removeListener(listener) }
+                return false
+            }
+
             publishStateIfCurrent(State.Ready, myGen)
-            Log.i(TAG, "listener-register-success")
+            Log.i(TAG, "listener-register-success gen=$myGen")
 
-            refresh()
+            // ---- 阶段 3：首次扫描 ----
+            // refresh 内部有 Binder，锁外执行；但它会写 lastScanError 等诊断字段。
+            // 过期任务不该驱动扫描 —— refresh 前再校验一次。
+            if (!isCurrent(myGen)) {
+                Log.i(TAG, "init-aborted (stage 4): skip refresh, gen=$myGen")
+                return false
+            }
+            refresh(scan)
             true
         } catch (e: SecurityException) {
             // 通知监听权限未授予：整个抓取链路不可用，交给 UI 引导用户
             Log.w(TAG, "listener-register-failed: SecurityException (notification access not granted)", e)
-            listenerRegistered = false
-            linked = false
-            lastListenerRegistrationError = "SecurityException: ${e.message ?: "no permission"}"
-            lastInitError = lastListenerRegistrationError
+            synchronized(initLock) {
+                if (!isCurrentLocked(myGen)) return false
+                listenerRegistered = false
+                linked = false
+                lastListenerRegistrationError = "SecurityException: ${e.message ?: "no permission"}"
+                lastInitError = lastListenerRegistrationError
+            }
             publishStateIfCurrent(State.PermissionDenied, myGen)
             false
         } catch (e: Throwable) {
@@ -625,14 +798,15 @@ object MediaSessionWatcher {
             // 修复前这里是 `catch (_: Throwable) { /* 个别 ROM 的实现有 bug */ }`。
             // 那句话把一个**我们自己的线程 bug**（无 Looper 注册）误判成了
             // "厂商 ROM 的问题"，因此谁都没往线程方向查。
-            //
-            // 现在记录类型 + 消息 + 堆栈，并把状态置为 Failed 让 UI 能反映真实情况。
             Log.e(TAG, "listener-register-failed: ${e.javaClass.simpleName}", e)
-            listenerRegistered = false
-            linked = false
-            lastListenerRegistrationError =
-                "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
-            lastInitError = lastListenerRegistrationError
+            synchronized(initLock) {
+                if (!isCurrentLocked(myGen)) return false
+                listenerRegistered = false
+                linked = false
+                lastListenerRegistrationError =
+                    "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                lastInitError = lastListenerRegistrationError
+            }
             publishStateIfCurrent(State.Failed, myGen)
             false
         }
@@ -727,16 +901,32 @@ object MediaSessionWatcher {
         // 已经是 Ready 就不必再置 Initializing（避免状态倒退闪烁）。
         if (_state.value != State.Ready) publishState(State.Initializing)
 
+        // ⭐ v1.20.5（任务书 P0-1 第 7 条）：外层兜底也要校验代次。
+        //
+        // 修复前 `onFailure` 里无条件写 `lastInitError` / `listenerRegistered` /
+        // `linked` 并发布 `Failed`。若这次任务已经被 stop 作废，那它会把
+        // **新一代**的状态改成 Failed —— 明明是它自己过期了。
+        //
+        // 注意代次在这里领：`ensureStarted` 是"请求一次初始化"的语义，
+        // 每次请求都该让之前未完成的那次作废（后到的请求代表用户最新的意图）。
+        val myGen = initGeneration.incrementAndGet()
+
         initExecutor.execute {
             runCatching { ensureStartedBlocking(app) }
                 .onFailure { e ->
                     // ensureStartedBlocking 理论上是安全的（内部已 try），
                     // 但这里仍然兜底记录 —— 不允许任何路径静默丢异常。
                     Log.e(TAG, "init-failed: ${e.javaClass.simpleName}", e)
-                    lastInitError = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
-                    listenerRegistered = false
-                    linked = false
-                    publishState(State.Failed)
+                    synchronized(initLock) {
+                        if (!isCurrentLocked(myGen)) {
+                            Log.i(TAG, "init-failed discarded (stale): myGen=$myGen current=${initGeneration.get()}")
+                            return@onFailure
+                        }
+                        lastInitError = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                        listenerRegistered = false
+                        linked = false
+                    }
+                    publishStateIfCurrent(State.Failed, myGen)
                 }
         }
     }
@@ -747,41 +937,79 @@ object MediaSessionWatcher {
      * ⚠️ **不要在主线程调用**。保留它给测试与诊断用，
      * 让测试能确定性地等到"链路已就绪"而不必轮询状态流。
      */
+    /**
+     * 同步版本：调用者线程上完成搭建/刷新。
+     *
+     * ⚠️ **不要在主线程调用**。保留它给测试与诊断用。
+     *
+     * ## v1.20.5（任务书 P0-1 第 8 条）：refresh 路径也要校验竞态
+     *
+     * 修复前这里领了代次却**没有在 `refresh()` 之前校验** ——
+     * `refresh()` 会写 `lastScanError` / `lastSuccessfulScanAt` /
+     * `activeSessionCount`，还会增删 controller。若这次已经被 `stop()` 作废，
+     * 它仍会把新一代的诊断字段覆盖成自己那次扫描的结果。
+     *
+     * 现在：领代次 → 校验 → 才 refresh。过期就什么都不做。
+     *
+     * ## 为什么这里"领新代次"而不是"沿用调用方的"
+     *
+     * 这个方法本身就是一次独立的"请确保链路已启动"请求，
+     * 与 `ensureStarted` 同义 —— 后到的请求应当让在途的旧请求作废。
+     * 调用方（测试/诊断）不持有代次，也无需持有。
+     */
     fun ensureStartedBlocking(context: Context) {
-        if (linked) {
-            // 已建立，只需重新扫一次（会话可能在这期间才出现）。
-            // 不把状态改回 Initializing —— 链路本来就是 Ready。
-            //
-            // ⚠️ v1.20.2：这里也要领代次并校验。虽然只是"重新扫一次"，
-            // 但它同样会 publish Ready —— 若期间有 stop() 在跑，
-            // 这个 Ready 就会把 NotStarted 覆盖掉（与 C-1 是同一个 bug）。
-            val myGen = initGeneration.incrementAndGet()
-            refresh()
-            publishStateIfCurrent(State.Ready, myGen)
+        // ⚠️ 这里**不预先领代次**：走 start() 分支时由 start() 自己领。
+        // 预领会让代次跳 2（我的那份立刻作废，语义混乱），且让
+        // "哪一份代次代表本次请求"变得不可读。
+        //
+        // 只有 refresh-only 分支需要代次（它自己发布 Ready）。
+        val refreshOnly = synchronized(initLock) { linked }
+        if (!refreshOnly) {
+            start(context)
             return
         }
-        start(context)
+
+        val myGen = initGeneration.incrementAndGet()
+        // 领完代次再校验一次：领代次与刚才读 linked 之间可能插进 stop()
+        if (!synchronized(initLock) { isCurrentLocked(myGen) }) {
+            Log.i(TAG, "ensureStartedBlocking: aborted before refresh, gen=$myGen")
+            return
+        }
+
+        // 已建立，只需重新扫一次（会话可能在这期间才出现）。
+        // 不把状态改回 Initializing —— 链路本来就是 Ready。
+        refresh()
+        publishStateIfCurrent(State.Ready, myGen)
     }
 
     /** 抓取链路是否就绪（等价于「权限已授予且监听已注册」）。 */
     val isLinked: Boolean get() = linked
 
     fun stop() {
-        // ⭐ v1.20.2（C-1）：**先推进代次**，让所有在途的 start() 结果作废。
+        // ⭐⭐ v1.20.5（第九轮 P0-1）：**代次推进与资源释放必须在同一把锁内**。
         //
-        // 顺序很重要：必须在移除监听**之前**递增。否则会出现
-        // "移除完成 → 在途 start 发布 Ready → 代次才推进"的窗口，
-        // 那次 Ready 依然是错的。
-        initGeneration.incrementAndGet()
+        // 修复前只是"先递增，再释放"，两步之间仍有窗口：
+        // 一个正在 `startInternal` 里跑的任务可能已经通过了它的代次校验，
+        // 然后在 stop 释放完之后才把 sessionsListener / linked 写回去。
+        //
+        // 现在 stop 拿 [initLock]：任何"校验+变更"要么完整地发生在 stop 之前
+        //（stop 之后会清掉它做的一切），要么发生在 stop 之后（校验会失败）。
+        val toRemove: android.media.session.MediaSessionManager.OnActiveSessionsChangedListener?
+        synchronized(initLock) {
+            // 推进代次：让所有在途的 start() 结果作废
+            initGeneration.incrementAndGet()
 
-        sessionsListener?.let { old ->
+            toRemove = sessionsListener
+            sessionsListener = null
+            linked = false
+            // v1.20.1：状态一起重置，否则 stop 后 UI 仍以为 Ready。
+            listenerRegistered = false
+        }
+        // 移除监听是 Binder —— 放在锁外，与 startInternal 保持同一顺序
+        toRemove?.let { old ->
             runCatching { manager?.removeOnActiveSessionsChangedListener(old) }
                 .onFailure { Log.w(TAG, "stop: failed to remove listener", it) }
         }
-        sessionsListener = null
-        linked = false
-        // v1.20.1：状态一起重置，否则 stop 后 UI 仍以为 Ready。
-        listenerRegistered = false
         publishState(State.NotStarted)
         // v1.12.1：**不再 recycle 封面位图**，只清引用，交给 GC。
         //
@@ -815,13 +1043,23 @@ object MediaSessionWatcher {
     }
 
     /** 重新扫描活跃会话，增新注册/注销回调。 */
-    fun refresh() {
-        val msm = manager ?: return
+    /**
+     * 重新扫描活跃会话，增新注册/注销回调。
+     *
+     * @param scanOverride 测试注入的扫描实现；生产传 null（用 `scanner` 或真实实现）
+     */
+    fun refresh(scanOverride: SessionScanner? = null) {
         val ctx = app ?: return
+        // 测试注入了 scanner 时不需要真实 manager
+        val msm = manager
+        if (msm == null && scanOverride == null && scanner == null) return
+        val scan: SessionScanner = scanOverride
+            ?: scanner
+            ?: RealScanner(msm!!).also { scanner = it }
         // getActiveSessions 与下面 new MediaController / registerCallback
         // 都是跨进程 Binder，必须在锁外做。
         val tokens = try {
-            msm.getActiveSessions(ComponentName(ctx, MediaNotificationListener::class.java))
+            scan.activeControllers(ComponentName(ctx, MediaNotificationListener::class.java))
         } catch (t: Throwable) {
             // v1.19.69：保留原因再 early-return。控制流不变（保持现状最安全），
             // 但诊断页能看出是哪个异常导致这次扫描失败。

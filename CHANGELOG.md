@@ -29,6 +29,103 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.108 · build186
+
+### 🔧 A cancelled initialisation could still register a listener, and a wrong-typed response was recorded as "no lyrics" / 被取消的初始化仍会注册监听；结构异常的响应被记成「没有歌词」
+
+**English**
+
+No new features. Six corrections from the third review.
+
+**The generation check only guarded the visible result, not the work.** v1.19.103 added a
+generation counter so that a stale initialisation could not publish `Ready`. But it still ran:
+it removed the previous listener, cleared the shared metadata cache, registered a *new*
+listener, wrote `sessionsListener` / `listenerRegistered` / `linked`, and drove a scan. Only the
+final state publish was rejected. So after `stop()`, an in-flight setup could delete the next
+generation's listener, wipe its cache, register one of its own and leave it there, and mark the
+link as ready — with the displayed state correctly saying "stopped". Resources and state had
+drifted apart.
+
+Registration and teardown now share one lock, and every resource step re-checks its generation
+while holding it. A stale task abandons its remaining steps, and if it had already registered
+before noticing, it removes **its own** listener — identified by identity, never the current
+one.
+
+Making that verifiable required a seam: registration and scanning are now two small interfaces,
+with production implementations that forward straight to `MediaSessionManager`. Tests inject
+fakes that record calls and block at a chosen point, so "stale setup keeps no listener" is an
+assertion about real behaviour rather than about an `AtomicInteger`.
+
+**A malformed response from the plain-text channel was treated as "this song has no lyrics".**
+The word-by-word channel already reported structural problems as failures; the plain channel
+did not. A missing `req_0` or `data` meant "no lyrics" and a three-day negative cache entry,
+even though the cause was our parser falling behind a shape change. Both channels now agree:
+only an empty `lyric` field — the server's explicit answer — counts as absent, and everything
+else is a failure that will be retried.
+
+**A lyric line that parses as JSON but has no text is no longer counted as a lyric line.** Such
+rows (`"c": []`, or words whose text is empty) used to inflate the "parsed" count, so a file of
+purely decorative rows reported success while producing no displayable lines. They are now
+counted separately, and the corruption ratio only considers genuine parse failures — a file of
+empty rows is empty, not broken, and must not trigger a fallback that loses the word-by-word
+timing.
+
+Statistics are returned with each parse rather than read from a shared field, so a concurrent
+parse can no longer be reported as belonging to the wrong request.
+
+**Cancellation inside the audio analysis loop was being swallowed.** The loop is cancelled by
+`captureLoop.cancel()`, and the analysis call was wrapped in `runCatching` — which catches
+`CancellationException` too. The cancellation became an `ANALYSIS_FAILED` status and the loop
+simply continued. Turning the feature off could leave analysis running while the UI said it had
+failed.
+
+**Two CI gaps.** The tag check began with `git fetch --tags ... || true`, so a fetch failure
+looked like "tag does not exist" and the release proceeded — the two are now told apart, and an
+unconfirmed tag blocks a real release instead of passing it. And the size check picked its
+target with `find | head -1`, which silently chooses one file when several are present; it now
+requires exactly one of each and lists the candidates otherwise.
+
+**中文**
+
+本版**不含新功能**。六处修正来自第三轮复审。
+
+**代次校验只保护了可见结果，没保护实际动作。** v1.19.103 加了代次计数器，让过期的初始化
+无法发布 `Ready`。但它**照常执行**：移除上一个监听、清空共享元数据缓存、注册一个**新**监听、
+写入 `sessionsListener` / `listenerRegistered` / `linked`，并驱动一次扫描。只有最后那次
+状态发布被拒绝。于是 `stop()` 之后，一个在途的初始化可能删掉下一代刚注册的监听、清掉它的
+缓存、注册自己那份并把它留在那里、还把链路标成就绪 —— 而显示的状态正确地说着"已停止"。
+资源与状态脱节了。
+
+注册与拆除现在共用一把锁，每个资源步骤都在锁内重新校验自己的代次。过期任务放弃剩余步骤；
+若它是在注册之后才发现过期，就移除**它自己**那个监听 —— 靠实例身份判断，绝不碰当前那个。
+
+要让这件事可验证，需要一个接缝：注册与扫描现在各是一个小接口，生产实现直接转发给
+`MediaSessionManager`。测试注入假实现，记录调用并能在指定点阻塞，于是"过期初始化不留下
+监听"成为对真实行为的断言，而不是对 `AtomicInteger` 的断言。
+
+**明文通道把结构异常的响应当成了「这首歌没有歌词」。** 逐字通道早已把结构问题报为失败，
+明文通道没有。缺 `req_0` 或 `data` 意味着"没有歌词"并写入三天负缓存，即便真正的原因是我们
+的解析跟不上格式变化。两条通道现在一致：只有 `lyric` 字段为空 —— 服务端的明确答复 ——
+才算不存在，其余都是会被重试的失败。
+
+**能按 JSON 解析但没有文本的歌词行，不再被算作歌词行。** 这类行（`"c": []`，或所有字的
+文本都为空）以前会虚增"已解析"计数，于是一份全是装饰行的文件报着成功、却产生零条可显示
+的行。现在它们单独计数，而损坏率只考虑真正的解析失败 —— 全是空行的文件是空的，不是坏的，
+不能被判定成需要回退从而丢掉逐字时间轴。
+
+统计随每次解析一起返回，而不是从共享字段读，于是并发解析不会再被归到错误的请求上。
+
+**音频分析循环里的取消被吞掉了。** 该循环由 `captureLoop.cancel()` 取消，而分析调用被包在
+`runCatching` 里 —— 它连 `CancellationException` 一起捕获。取消变成了 `ANALYSIS_FAILED`
+状态，循环则继续跑。关掉这个功能可能让分析仍在运行，而界面显示的是"分析失败"。
+
+**两处 CI 缺口。** tag 检查以 `git fetch --tags ... || true` 开头，于是 fetch 失败看起来
+就像"tag 不存在"，发布照常继续 —— 现在两者被区分开，无法确认时阻断正式发布而不是放行。
+体积核对用 `find | head -1` 取目标，多个文件时会静默挑一个；现在要求各恰好一个，
+否则列出全部候选并失败。
+
+---
+
 ## v1.19.107 · build185
 
 ### 🛠 The version checker could pass while the numbers it checked were wrong / 校验器给绿灯，而它校验的数字是错的
