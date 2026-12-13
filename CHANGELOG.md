@@ -29,6 +29,56 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.113 · build191
+
+### 🔬 An audit harness for candidate matching, and no change to it / 候选匹配的量化审计工具，以及零改动
+
+**English**
+
+This release adds tests and nothing else. `CandidateMatcher.score()` is untouched.
+
+Comparing a playing track against a lyrics candidate is the step that decides whether the right
+lyrics appear. It had never been measured — the scoring formula was reviewed by reading it, which
+is how a claim like "an empty artist still scores 0.80" survived in an earlier report when the
+real value is 1.00.
+
+The new audit test runs 35 fixed samples through the **production** scoring code and prints each
+one's title, artist and duration contribution, the total, and whether it clears the threshold on
+the first rung. It also prints the confusion matrix. The samples cover both-empty artists, only
+one side empty, covers, same-title-different-artist, artist aliases, `feat.`, and duration gaps
+of 2, 5, 10 and 11 seconds.
+
+Two findings worth naming. **Both artists empty with unknown duration scores exactly 1.00** — it
+wins on the first and strictest rung, not on a later one. And **the duration score is not
+monotonic**: a 10-second difference scores 0.55, an 11-second difference scores 0.82, because the
+short gaps use fixed steps while the rest fall onto a gentle linear ramp. Being *more* different
+scores *better*.
+
+Nothing here changes behaviour. Choosing a fix needs the numbers first, and the numbers are
+reproducible now. The dataset's "expected" column is my own annotation, not ground truth, and the
+test says so.
+
+**中文**
+
+本版只加测试，别的什么都没动。`CandidateMatcher.score()` 一行未改。
+
+把正在播放的曲目与歌词候选比对，是决定"歌词对不对"的那一步。它此前从未被量化 ——
+评分公式是靠读代码评审的，于是上一份报告里出现了"歌手为空仍得 0.80"这种说法，
+而真实值是 1.00。
+
+新的审计测试用 **35 条固定样本**跑**生产**评分代码，逐条打印标题、歌手、时长的分项贡献、
+总分，以及是否在首轮就过线；同时打印混淆矩阵。样本覆盖双方歌手皆空、仅一方空、翻唱、
+同名不同歌手、歌手别名、`feat.`，以及 2/5/10/11 秒的时长差。
+
+有两点值得点名。**双方歌手皆空且时长未知时，得分恰好 1.00** —— 它在首轮、也就是最严的
+那一档就命中了，不是靠后面的档位。以及**时长得分不是单调的**：差 10 秒得 0.55，差 11 秒
+得 0.82，因为小差距走固定台阶，其余落到一条平缓的线性段上。**差得越多，分反而越高。**
+
+本版不改任何行为。要先有数字才能选方案，而数字现在可复现了。样本集的"期望"列是我的标注，
+不是标准答案 —— 测试文件里写明了这一点。
+
+---
+
 ## v1.19.112 · build190
 
 ### 🛠 One artifact upload still ran on the deprecated Node 20 / 有一处产物上传仍在已弃用的 Node 20 上
