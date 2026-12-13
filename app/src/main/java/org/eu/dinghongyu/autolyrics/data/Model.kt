@@ -119,6 +119,10 @@ enum class PrecisionMode(
     private val descZh: String,
     private val labelEn: String,
     private val descEn: String,
+    /** 繁体中文标签（v1.21.2 补：原实现缺此参数，繁体下漏出简体）。 */
+    private val labelZhTw: String,
+    /** 繁体中文说明。 */
+    private val descZhTw: String,
     /** 是否启用低通平滑滤波 */
     val smoothing: Boolean,
 ) {
@@ -128,6 +132,8 @@ enum class PrecisionMode(
         descZh = "200ms 刷新，够用且最省电，适合整行歌词",
         labelEn = "Power saving",
         descEn = "200 ms refresh; adequate and cheapest, good for line-level lyrics",
+        labelZhTw = "流暢省電",
+        descZhTw = "200ms 刷新，夠用且最省電，適合整行歌詞",
         smoothing = false,
     ),
     STANDARD(
@@ -136,6 +142,8 @@ enum class PrecisionMode(
         descZh = "100ms 刷新 + 时间插值，逐字级准确",
         labelEn = "Standard",
         descEn = "100 ms refresh with interpolation; accurate to the word",
+        labelZhTw = "標準",
+        descZhTw = "100ms 刷新 + 時間插值，逐字級準確",
         smoothing = false,
     ),
     PRECISE(
@@ -144,6 +152,8 @@ enum class PrecisionMode(
         descZh = "50ms 刷新 + 插值 + 平滑滤波，逐字最贴合，耗电较高",
         labelEn = "Maximum precision",
         descEn = "50 ms refresh with interpolation and smoothing; tightest sync, higher battery use",
+        labelZhTw = "極致精準",
+        descZhTw = "50ms 刷新 + 插值 + 平滑濾波，逐字最貼合，耗電較高",
         smoothing = true,
     ),
     ;
@@ -157,8 +167,8 @@ enum class PrecisionMode(
      *
      * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
      */
-    val label: String get() = tr(labelZh, labelEn)
-    val desc: String get() = tr(descZh, descEn)
+    val label: String get() = tr(labelZh, labelEn, labelZhTw)
+    val desc: String get() = tr(descZh, descEn, descZhTw)
 }
 
 /** 播放器支持的传输控制能力（来自 PlaybackState.actions）。 */

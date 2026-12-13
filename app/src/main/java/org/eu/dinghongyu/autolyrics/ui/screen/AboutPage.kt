@@ -795,7 +795,13 @@ private fun AppFooter() {
         Text(
             text = tr("基于 GNU GPL v3 开源", "Open source under GNU GPL v3", "以 GNU GPL v3 開源"),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            // v1.21.2：0.45 → 0.75。
+            //
+            // 0.45 在夜间模式下几乎看不清（onSurfaceVariant 本身已经是次要色，
+            // 再乘 0.45 后与背景的对比度不足）。这是**版权说明**，
+            // 属于用户会主动去读的合法信息，不该低到不可读。
+            // 0.75 仍明显弱于正文，保持层级差别。
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
         )
     }
 }

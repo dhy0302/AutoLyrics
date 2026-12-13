@@ -330,16 +330,28 @@ fun DebugScreen(modifier: Modifier = Modifier) {
             )
         }
         if (attemptsExpanded) {
+            // v1.21.2：改用 Surface —— 它同时设定背景与 contentColor，
+            // 避免"背景换了但前景色还是主题默认"导致夜间对比不足。
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 180.dp)
                     .verticalScroll(rememberScrollState())
-                    .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small)
                     .padding(8.dp)
             ) {
                 if (state.attempts.isEmpty()) {
-                    Text("—", fontSize = 11.sp)
+                    // v1.21.2：显式给 color。背景是 surfaceVariant，
+                    // 未指定 color 时会用主题默认前景 —— 夜间模式下与这块底色对比不足。
+                    Text(
+                        "—",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
                     state.attempts.forEach { attempt ->
                         Text(
@@ -350,6 +362,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -512,13 +525,31 @@ private fun KaraokeTimelineDiagnosticsCard() {
     var copiedLog by remember { mutableStateOf(false) }
     var savedPath by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(12.dp)
+    // ⚠️ v1.21.2：**必须用 Surface，不能用 background()**。
+    //
+    // ## 修复前的问题（用户真机截图确认）
+    //
+    // 原写法是 `Column(... .background(surfaceVariant.copy(alpha=0.5f)) ...)`。
+    // `background()` 只画一块底色，**不改变 `LocalContentColor`** ——
+    // 里面的 `Text` 未显式指定 color 时，用的是主题默认前景色（深色主题下接近白）。
+    //
+    // 于是：接近白的文字画在"半透明浅灰叠深色底"上 ——
+    // 夜间模式下这块底色偏亮、文字也偏亮，对比度不足，几乎看不清。
+    // 截图里「逐字时间轴诊断」「时钟」「行与字」三处标题都是这个问题。
+    //
+    // `Surface` 会同时设置**背景色与配套的 contentColor**（`contentColorFor()`），
+    // 保证前后景成对。这是 Material3 的标准做法，也是这次该用它的理由。
+    //
+    // 半透明改为不透明：`alpha=0.5f` 会让实际底色取决于下层，
+    // 在 OLED 纯黑下与普通夜间下呈现不同结果 —— 两套主题都要可靠，
+    // 就不能让"最终颜色"成为下层的函数。
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
+    Column(Modifier.padding(12.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -874,6 +905,7 @@ private fun KaraokeTimelineDiagnosticsCard() {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
     }
 }
 

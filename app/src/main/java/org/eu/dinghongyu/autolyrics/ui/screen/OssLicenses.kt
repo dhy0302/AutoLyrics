@@ -71,10 +71,17 @@ internal data class OssLib(
      * 目前所有条目都已补齐。
      */
     val usageEn: String? = null,
+    /**
+     * 繁体中文说明（v1.21.2 补）。
+     *
+     * 同样可空：缺失时 [displayUsage] 回退简体，界面上这一条仍是中文，
+     * 而不是空白行。
+     */
+    val usageZhTw: String? = null,
 ) {
-    /** 按当前语言取说明；英文缺失时回退中文，避免出现空白行。 */
+    /** 按当前语言取说明；缺失时逐级回退，避免出现空白行。 */
     val displayUsage: String
-        get() = tr(usage, usageEn)
+        get() = tr(usage, usageEn, usageZhTw)
 }
 
 /**
@@ -101,7 +108,8 @@ private val OSS_LIBS: List<OssLib> = listOf(
         version = "2.0.10",
         license = "Apache License 2.0",
         url = "https://github.com/Moriafly/SaltUI",
-        usage = "应用主题容器（SaltTheme）与歌词页组件的设计语言来源；" +
+        usage = "应用主题容器（SaltTheme）与歌词页组件的设计语言来源；",
+        usageZhTw = "應用主題容器（SaltTheme）與歌詞頁元件的設計語言來源；" +
             "流光背景的合成管线也是对 SaltPlayer 的逆向复刻",
         usageEn = "Design language for the theme container (SaltTheme) and lyrics-page components; the flowing-background pipeline is also a reverse-engineered reproduction of SaltPlayer",
     ),
@@ -112,6 +120,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/compose-miuix-ui/miuix",
         usage = "「Miuix 风格」界面风格的卡片、开关与主题配色（MIUI/HyperOS 观感）",
+        usageZhTw = "「Miuix 風格」介面風格的卡片、開關與主題配色（MIUI/HyperOS 觀感）",
         usageEn = "Cards, switches and theme colours for the \"Miuix style\" interface style (MIUI/HyperOS look)",
     ),
     OssLib(
@@ -121,6 +130,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/compose",
         usage = "全部界面基于它构建，版本由 Compose BOM 2026.09.00 统一管理",
+        usageZhTw = "全部介面基於它建構，版本由 Compose BOM 2026.09.00 統一管理",
         usageEn = "Every screen is built on it; the version is unified by Compose BOM 2026.09.00",
     ),
     OssLib(
@@ -129,7 +139,8 @@ private val OSS_LIBS: List<OssLib> = listOf(
         version = "1.4.0",
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/compose/designsystems/material3",
-        usage = "设置页与歌词页的 Material 3 主题、控件与对话框实现；" +
+        usage = "设置页与歌词页的 Material 3 主题、控件与对话框实现；",
+        usageZhTw = "設定頁與歌詞頁的 Material 3 主題、控件與對話框實作；" +
             "「Material 3 Expressive」风格的动效参数取自其 expressive 规范",
         usageEn = "Material 3 theming, controls and dialogs for the settings and lyrics pages; the \"Material 3 Expressive\" motion parameters come from its expressive spec",
     ),
@@ -140,6 +151,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/JetBrains/compose-multiplatform",
         usage = "SaltUI 依赖链引入的 JetBrains 版 Compose 产物，本项目未直接声明",
+        usageZhTw = "SaltUI 依賴鏈引入的 JetBrains 版 Compose 產物，本專案未直接宣告",
         usageEn = "The JetBrains build of Compose pulled in via the SaltUI dependency chain; not declared directly by this project",
     ),
     OssLib(
@@ -149,6 +161,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/core",
         usage = "Kotlin 扩展函数与向后兼容的系统 API（版本随 activity-compose 1.13.0 的要求提升）",
+        usageZhTw = "Kotlin 擴充函式與向後相容的系統 API（版本隨 activity-compose 1.13.0 的要求提升）",
         usageEn = "Kotlin extension helpers and backward-compatible platform APIs (version raised to meet activity-compose 1.13.0)",
     ),
     OssLib(
@@ -158,6 +171,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/lifecycle",
         usage = "生命周期感知的状态与协程作用域，界面状态按生命周期启停订阅",
+        usageZhTw = "生命週期感知的狀態與協程作用域，介面狀態按生命週期啟停訂閱",
         usageEn = "Lifecycle-aware state and coroutine scopes; UI subscriptions start and stop with the lifecycle",
     ),
     OssLib(
@@ -167,6 +181,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/activity",
         usage = "Activity 与 Compose 的桥接；预测性返回手势的进度回调也由它提供",
+        usageZhTw = "Activity 與 Compose 的橋接；預測性返回手勢的進度回呼也由它提供",
         usageEn = "Bridges Activity and Compose; also provides the predictive-back gesture progress callback",
     ),
     OssLib(
@@ -176,6 +191,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/savedstate",
         usage = "界面状态在进程被系统回收重建后的恢复",
+        usageZhTw = "介面狀態在行程被系統回收重建後的復原",
         usageEn = "Restores UI state after the process is reclaimed and recreated by the system",
     ),
     OssLib(
@@ -185,6 +201,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://developer.android.com/jetpack/androidx/releases/palette",
         usage = "从专辑封面提取主色，用于歌词高亮与背景基调",
+        usageZhTw = "從專輯封面擷取主色，用於歌詞高亮與背景基調",
         usageEn = "Extracts dominant colours from album art for lyric highlighting and the background base tone",
     ),
     OssLib(
@@ -194,6 +211,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/square/okhttp",
         usage = "向酷狗、网易云、Lrclib、酷我、QQ 音乐请求歌词与专辑封面",
+        usageZhTw = "向酷狗、網易雲、Lrclib、酷我、QQ 音樂請求歌詞與專輯封面",
         usageEn = "Requests lyrics and album art from Kugou, NetEase, Lrclib, Kuwo and QQ Music",
     ),
     OssLib(
@@ -203,6 +221,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/coil-kt/coil",
         usage = "专辑封面的异步加载与磁盘缓存",
+        usageZhTw = "專輯封面的非同步載入與磁碟快取",
         usageEn = "Asynchronous loading and disk caching of album art",
     ),
     OssLib(
@@ -212,6 +231,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/material-components/material-components-android",
         usage = "Material3 主题与部分控件的基础实现（随 SaltUI 依赖链引入）",
+        usageZhTw = "Material3 主題與部分控件的基礎實作（隨 SaltUI 依賴鏈引入）",
         usageEn = "Base implementation of the Material3 theme and some controls (pulled in via the SaltUI dependency chain)",
     ),
     OssLib(
@@ -221,6 +241,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/Kotlin/kotlinx.coroutines",
         usage = "歌词抓取、播放状态轮询、逐字动画时钟的异步调度",
+        usageZhTw = "歌詞抓取、播放狀態輪詢、逐字動畫時鐘的非同步排程",
         usageEn = "Scheduling for lyric fetching, playback polling and the word-by-word animation clock",
     ),
     OssLib(
@@ -230,6 +251,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/JetBrains/kotlin",
         usage = "语言运行时",
+        usageZhTw = "語言執行階段",
         usageEn = "Language runtime",
     ),
     OssLib(
@@ -239,6 +261,7 @@ private val OSS_LIBS: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/google/guava",
         usage = "OkHttp 依赖链带入的占位接口，本项目未直接调用",
+        usageZhTw = "OkHttp 依賴鏈帶入的佔位介面，本專案未直接呼叫",
         usageEn = "Placeholder interfaces dragged in by the OkHttp dependency chain; not called directly here",
     ),
 )
@@ -267,6 +290,7 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         license = "Apache License 2.0",
         url = "https://github.com/lyswhut/lx-music-desktop",
         usage = "KRC 解密流程参考：base64 → 去 krc1 头 → 16 字节密钥循环异或 → zlib",
+        usageZhTw = "KRC 解密流程參考：base64 → 去 krc1 頭 → 16 位元組密鑰循環互斥或 → zlib",
         usageEn = "Reference for the KRC decryption flow: base64 → strip the krc1 header → 16-byte key cyclic XOR → zlib",
     ),
     OssLib(
@@ -276,6 +300,7 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         license = "GNU General Public License v3.0",
         url = "https://github.com/Robotxm/ESLyric-LyricsSource",
         usage = "KRC 解密的交叉验证，以及 YRC 逐字格式的参考",
+        usageZhTw = "KRC 解密的交叉驗證，以及 YRC 逐字格式的參考",
         usageEn = "Cross-check for KRC decryption and reference for the YRC word-level format",
     ),
     OssLib(
@@ -285,6 +310,7 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         license = "GNU General Public License v3.0",
         url = "https://github.com/jsososo/QQMusicApi",
         usage = "第三方歌词网关的接口契约参考",
+        usageZhTw = "第三方歌詞閘道的介面契約參考",
         usageEn = "Interface-contract reference for third-party lyric gateways",
     ),
     OssLib(
@@ -293,7 +319,8 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         version = null,
         license = "GNU General Public License v3.0",
         url = "https://github.com/MetrolistGroup/Metrolist",
-        usage = "播放器流动背景的形态参考：模糊封面 + 暗色蒙层；" +
+        usage = "播放器流动背景的形态参考：模糊封面 + 暗色蒙层；",
+        usageZhTw = "播放器流動背景的形態參考：模糊封面 + 暗色遮罩；" +
             "本项目采用网格扭曲 + 平移缩放的独立实现",
         usageEn = "Shape reference for the player's flowing background: blurred cover plus dark overlay; this project uses its own implementation based on mesh warping with pan and zoom",
     ),
@@ -303,7 +330,8 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         version = null,
         license = "GNU General Public License v3.0",
         url = "https://github.com/chenmozhijin/LDDC",
-        usage = "酷我歌词加密协议与 `[kuwo:xxx]` 逐字换算的协议参考；" +
+        usage = "酷我歌词加密协议与 `[kuwo:xxx]` 逐字换算的协议参考；",
+        usageZhTw = "酷我歌詞加密協定與 `[kuwo:xxx]` 逐字換算的協定參考；" +
             "其 `tripledes.py` 亦为 QQ QRC 解密的同族实现",
         usageEn = "Protocol reference for Kuwo's lyric encryption and the `[kuwo:xxx]` word-level conversion rule; its `tripledes.py` is the same family of implementation as the QQ QRC decryption",
     ),
@@ -314,6 +342,7 @@ private val OSS_REFERENCES: List<OssLib> = listOf(
         license = tr("上游未声明许可证（仅作协议参考）", "No upstream license declared (protocol reference only)", "上游未聲明授權（僅供協定參考）"),
         url = "https://github.com/Replica0110/Lyrico-Plugins",
         usage = "酷我加密通道与 QQ QRC 解密的协议参考（酷我协议上游注明源自 LDDC 的 KwApi.kt）；本项目为 Kotlin 重写，未复制其代码",
+        usageZhTw = "酷我加密通道與 QQ QRC 解密的協定參考（酷我協定上游註明源自 LDDC 的 KwApi.kt）；本專案為 Kotlin 重寫，未複製其程式碼",
         usageEn = "Protocol reference for Kuwo's encrypted channel and QQ QRC decryption (the Kuwo protocol notes upstream that it derives from LDDC's KwApi.kt); this project is a Kotlin rewrite and copies no code",
     ),
 )

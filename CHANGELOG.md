@@ -29,6 +29,56 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.146 · build224
+
+### 🌓 Text you could not read at night, and four lists that forgot traditional Chinese / 夜间看不清的字，和四张忘了繁体中文的表
+
+**English**
+
+Two separate problems.
+
+**The unreadable headings.** The diagnostics card drew a `surfaceVariant` background with
+`background()` and left the text colour alone. `background()` paints a colour and changes nothing
+else — the text kept the theme's default foreground, so in dark mode light text sat on a lightish
+translucent panel. The card uses `Surface` now, which sets a background and its matching content
+colour together. The translucency is gone as well: at 50% alpha the final colour depends on whatever
+is underneath, which is exactly how it ends up looking different in ordinary dark mode and in OLED
+black. Two fixed themes need a fixed colour.
+
+The copyright line in About was at 45% opacity on an already-secondary colour — technically present,
+practically invisible. It is 75% now.
+
+**The missing traditional Chinese.** `tr(zh, en, zhTw)` accepts the last two as optional and falls
+back to the simplified string when they are absent. That made a class of gap invisible to
+`check_i18n.py`: it verifies that a string is wrapped in `tr()`, not that all three arguments were
+supplied. Three enums and the open-source list were passing two arguments, so traditional Chinese
+users saw simplified text in the precision mode picker, the player theme picker, the UI style picker,
+and all 22 licence descriptions.
+
+A script now counts the arguments on every `tr()` call in the tree; the count is zero missing.
+
+**中文**
+
+两个独立的问题。
+
+**读不清的标题。** 诊断卡片用 `background()` 画了一块 `surfaceVariant` 底色，却没有动文字颜色。
+`background()` 只画颜色，别的什么都不改 —— 文字仍是主题默认前景，于是深色模式下浅色字落在了
+一块偏亮的半透明面板上。现在改用 `Surface`，它会把背景和配套的内容色一起设定。
+半透明也去掉了：50% 透明度时最终颜色取决于下面垫的是什么，这正是在普通夜间和 OLED 纯黑下
+看起来不一样的原因。两套固定主题就该配固定颜色。
+
+关于页的版权行原本是 45% 透明度叠在已经是次要色的前景上 —— 技术上存在，实际上看不见。
+现在是 75%。
+
+**缺失的繁体中文。** `tr(zh, en, zhTw)` 的后两个参数是可选的，缺省时回退到简体字符串。
+这让 `check_i18n.py` 看不见一类缺口：它验证字符串有没有被 `tr()` 包住，而不是三个参数有没有给全。
+三个枚举和开源许可表都只给了两个参数，于是繁体用户在精度档位、歌词页主题、界面风格三个选择器
+以及全部 22 条许可说明里看到的都是简体。
+
+现在有一个脚本统计每次 `tr()` 调用的实参个数；缺失数为零。
+
+---
+
 ## v1.19.145 · build223
 
 ### 📋 The regression pass, written down / 把这次回归写下来

@@ -34,18 +34,24 @@ enum class UiStyle(
     private val labelEn: String,
     private val descZh: String,
     private val descEn: String,
+    /** 繁体中文标签（v1.21.2 补：原实现缺此参数，繁体下漏出简体）。 */
+    private val labelZhTw: String,
+    /** 繁体中文说明。 */
+    private val descZhTw: String,
 ) {
     M3E(
         "m3e",
         "Material 3 Expressive", "Material 3 Expressive",
         "官方 expressive 弹簧动效 + 20dp 大圆角卡片",
         "Official expressive springs + 20dp rounded cards",
+        "Material 3 Expressive", "官方 expressive 彈簧動效 + 20dp 大圓角卡片",
     ),
     MIUIX(
         "miuix",
         "Miuix 风格", "Miuix style",
         "MIUI/HyperOS 卡片与开关观感 + 弹性按压反馈",
         "MIUI/HyperOS cards and switches with springy press feedback",
+        "Miuix 風格", "MIUI/HyperOS 卡片與開關觀感 + 彈性按壓回饋",
     ),
     ;
 
@@ -56,8 +62,8 @@ enum class UiStyle(
      *
      * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
      */
-    val label: String get() = tr(labelZh, labelEn)
-    val description: String get() = tr(descZh, descEn)
+    val label: String get() = tr(labelZh, labelEn, labelZhTw)
+    val description: String get() = tr(descZh, descEn, descZhTw)
 
     companion object {
         /**

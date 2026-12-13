@@ -130,23 +130,30 @@ enum class PlayerThemeMode(
     private val descZh: String,
     private val labelEn: String,
     private val descEn: String,
+    /** 繁体中文标签（v1.21.2 补：原实现缺此参数，繁体下漏出简体）。 */
+    private val labelZhTw: String,
+    /** 繁体中文说明。 */
+    private val descZhTw: String,
 ) {
     /** 跟随全局：白天→浅色流光，夜间→深色流光。 */
     FOLLOW_GLOBAL(
         "跟随全局", "白天模式用浅色流光，夜间模式用深色流光",
         "Follow global", "Light flowing in day mode, dark flowing at night",
+        "跟隨全域", "白天模式用淺色流光，夜間模式用深色流光",
     ),
 
     /** 强制深色流光。 */
     DARK(
         "深色流光", "始终压暗封面，用浅色歌词",
         "Dark flowing", "Always darken the cover and use light lyrics",
+        "深色流光", "始終壓暗封面，用淺色歌詞",
     ),
 
     /** 强制浅色流光。 */
     LIGHT(
         "浅色流光", "始终提亮封面，用深色歌词",
         "Light flowing", "Always brighten the cover and use dark lyrics",
+        "淺色流光", "始終提亮封面，用深色歌詞",
     );
 
     /**
@@ -162,8 +169,8 @@ enum class PlayerThemeMode(
      * 先于成员声明，写在前面会报 "Expecting ';' after the last enum entry"
      * （v1.19.54 第二次 CI 就是这么挂的）。
      */
-    val label: String get() = tr(labelZh, labelEn)
-    val desc: String get() = tr(descZh, descEn)
+    val label: String get() = tr(labelZh, labelEn, labelZhTw)
+    val desc: String get() = tr(descZh, descEn, descZhTw)
 
     /** 按全局深浅求出实际生效的主题。 */
     fun resolve(globalDark: Boolean): PlayerTheme = when (this) {
