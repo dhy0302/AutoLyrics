@@ -116,6 +116,24 @@ object PlaybackMonitor {
     private var rawPosition: Long = 0L
 
     /**
+     * 上一次 `_positionMs` 被写入的时刻（`SystemClock.elapsedRealtime()`，诊断用）。
+     *
+     * ## 它回答什么问题
+     *
+     * 轮询是**离散**的：STANDARD 档每 100ms 写一次 `_positionMs`，
+     * 两次之间该值**冻结**。而逐字动画每帧都读它 ——
+     * 于是 100ms 里有 80% 的帧在用同一个旧值。
+     *
+     * `now - positionUpdatedAt` 就是"当前这个位置值有多旧"。
+     * 若它长期接近 pollMs，说明冻结窗口确实是滞后来源；
+     * 若远小于 pollMs，说明轮询跑得比配置更勤，冻结不是问题。
+     *
+     * ⚠️ 只用于诊断，不参与任何生产计算。
+     */
+    @Volatile
+    private var positionUpdatedAt: Long = 0L
+
+    /**
      * 启动轮询；用户在设置里切换精度档位时会自动重建内部循环。
      *
      * ## v1.8.2：整个 ticker 搬到 IO 线程
@@ -536,8 +554,9 @@ object PlaybackMonitor {
         if (duration > 0) position = position.coerceIn(0, duration)
 
         _durationMs.value = duration
-        // 诊断用：先记下平滑前的原始值（零成本，只是一个字段赋值）
+        // 诊断用：先记下平滑前的原始值与本次写入时刻（都是字段赋值，零成本）
         rawPosition = position
+        positionUpdatedAt = SystemClock.elapsedRealtime()
         _positionMs.value = if (mode.smoothing) smooth(position) else position
         _isPlaying.value = snapshot.state == PlaybackState.STATE_PLAYING
         _capabilities.value = snapshot.capabilities
@@ -707,6 +726,17 @@ object PlaybackMonitor {
      * 生产代码**不应**读它 —— 动画应当跟随平滑后的值，否则会抖。
      */
     fun rawPositionSample(): Long = rawPosition
+
+    /**
+     * 当前 `_positionMs` 的**年龄**（毫秒，诊断用）。
+     *
+     * 0 表示刚写入；接近 `pollMs` 表示这一轮快到期了。
+     * 明显大于 `pollMs` 说明轮询没跑满（可能是主线程被占用或 doze）。
+     */
+    fun positionAgeMs(): Long {
+        val at = positionUpdatedAt
+        return if (at <= 0L) -1L else (SystemClock.elapsedRealtime() - at).coerceAtLeast(0L)
+    }
 
     fun seek(positionMs: Long) = MediaSessionWatcher.seek(positionMs)
     fun skipToPrevious() = MediaSessionWatcher.skipToPrevious()

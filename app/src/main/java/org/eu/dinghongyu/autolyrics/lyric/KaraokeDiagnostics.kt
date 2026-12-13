@@ -178,6 +178,15 @@ data class KaraokeSnapshot(
      * `positionMs - rawPositionMs` 就是**平滑引入的滞后**，可直接测出来。
      */
     val rawPositionMs: Long = 0L,
+
+    /**
+     * 当前播放位置值的**年龄**（毫秒）。
+     *
+     * 轮询是离散的：两次写入之间 `_positionMs` 冻结。
+     * 这个数回答"我现在读到位置有多旧"。
+     * -1 = 从未更新。
+     */
+    val positionAgeMs: Long = -1L,
     /** 是否正在播放。 */
     val playing: Boolean,
     /**
@@ -329,6 +338,23 @@ data class KaraokeSnapshot(
      */
     val smoothingLagMs: Long get() = positionMs - rawPositionMs
 
+    /**
+     * 行声明时长是否**可疑**。
+     *
+     * ## 真实数据发现
+     *
+     * 酷狗末行实测 `lineStart=199275ms`、`lineDur=231836ms` →
+     * 行声明结束 431111ms（7 分 11 秒），而整首歌只有 3~4 分钟。
+     *
+     * 那是**上游数据噪音**（酷狗对末行填了无效时长），不是我们的解析错误。
+     * 但诊断里若照原样显示，读者会以为"字累计超出声明 22 万毫秒"是真实现象。
+     *
+     * 判据：行声明结束 > 位置 + 10 分钟 —— 保守阈值，
+     * 正常歌曲不可能有单行跨 10 分钟的余量。
+     */
+    fun lineDurationSuspicious(): Boolean =
+        lineDurationMs > 0 && lineTimeMs + lineDurationMs > positionMs + 600_000L
+
     /** 年龄超过它就标为"已过期"（秒级，够宽松；正常采样约 100ms 一次）。 */
     fun isStale(nowNanos: Long): Boolean = ageMs(nowNanos) > STALE_AFTER_MS
 
@@ -413,6 +439,7 @@ class DefaultKaraokeProbe : KaraokeProbe {
                 pollMs = mode.pollMs,
                 smoothing = mode.smoothing,
                 rawPositionMs = PlaybackMonitor.rawPositionSample(),
+                positionAgeMs = PlaybackMonitor.positionAgeMs(),
 
                 lineIndex = idx,
                 lineTimeMs = line?.timeMs ?: -1L,

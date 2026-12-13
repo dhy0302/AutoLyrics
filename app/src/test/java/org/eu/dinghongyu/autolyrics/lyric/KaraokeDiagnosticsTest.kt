@@ -386,4 +386,59 @@ class KaraokeDiagnosticsTest {
     fun rawPositionDefaultsToZero() {
         assertEquals("默认值应为 0", 0L, snap().rawPositionMs)
     }
+
+    // ============ v1.20.4：位置新鲜度 + 可疑 lineDuration ============
+
+    /**
+     * ⭐ 轮询是离散的：两次写入之间 `_positionMs` 冻结。
+     * `positionAgeMs` 度量"当前值有多旧"。
+     */
+    @Test
+    fun positionAgeIsReported() {
+        val s = snap().copy(positionAgeMs = 37L)
+        assertEquals("应原样保留", 37L, s.positionAgeMs)
+    }
+
+    /** 从未更新时报 -1，不能报 0（0 会被读成"刚更新过"）。 */
+    @Test
+    fun positionAgeDefaultsToMinusOne() {
+        assertEquals("默认 -1 = 从未更新", -1L, snap().positionAgeMs)
+    }
+
+    /**
+     * ⭐⭐ **酷狗末行的 `lineDuration` 是垃圾值**（真实数据）：
+     * `lineStart=199275`、`lineDur=231836` → 结束于 431111ms（7 分 11 秒），
+     * 而整首歌只有 3~4 分钟。
+     *
+     * 必须能被识别出来，否则诊断里会显示
+     * 「字累计超出声明 −221397ms」这种荒谬结论。
+     */
+    @Test
+    fun suspiciousLineDurationIsDetected() {
+        val s = snap(
+            position = 204_658,
+            lineTime = 199_275,
+            lineDur = 231_836,
+        )
+        assertTrue(
+            "行声明结束 431111ms 远超位置 204658+600000，应判可疑",
+            s.lineDurationSuspicious(),
+        )
+    }
+
+    /** 正常行不该被误判为可疑。 */
+    @Test
+    fun normalLineDurationIsNotSuspicious() {
+        val s = snap(position = 124_140, lineTime = 123_615, lineDur = 2_818)
+        assertFalse(
+            "行声明结束 126433，位置 124140 —— 正常范围",
+            s.lineDurationSuspicious(),
+        )
+    }
+
+    /** 未声明时长（0）不算可疑 —— 那是"没说"，不是"说错了"。 */
+    @Test
+    fun zeroLineDurationIsNotSuspicious() {
+        assertFalse("0 = 未声明，不是可疑", snap(lineDur = 0).lineDurationSuspicious())
+    }
 }

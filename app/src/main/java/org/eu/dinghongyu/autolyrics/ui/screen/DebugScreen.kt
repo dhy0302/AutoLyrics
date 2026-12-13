@@ -646,7 +646,19 @@ private fun KaraokeTimelineDiagnosticsCard() {
         )
         DiagRow(
             tr("行声明时长", "line duration", "行宣告時長"),
-            if (s.lineDurationMs <= 0) "—" else "${s.lineDurationMs}ms",
+            if (s.lineDurationMs <= 0) {
+                "—"
+            } else if (s.lineDurationSuspicious()) {
+                "${s.lineDurationMs}ms ⚠️"
+            } else {
+                "${s.lineDurationMs}ms"
+            },
+            note = if (s.lineDurationSuspicious()) {
+                tr("上游填了可疑值（超出歌曲时长）", "suspicious value from source", "上游填了可疑值（超出歌曲時長）")
+            } else {
+                null
+            },
+            warn = s.lineDurationSuspicious(),
         )
         DiagRow(
             tr("下一行起始", "next line start", "下一行起始"),
@@ -693,6 +705,17 @@ private fun KaraokeTimelineDiagnosticsCard() {
         // ---- 播放与来源 ----
         Text(tr("播放与来源", "Playback and source", "播放與來源"), style = MaterialTheme.typography.labelLarge)
         DiagRow(tr("播放位置", "position", "播放位置"), "${s.positionMs}ms")
+        // 轮询是离散的：两次写入之间位置冻结。这个数显示当前值有多旧。
+        DiagRow(
+            tr("位置新鲜度", "position age", "位置新鮮度"),
+            if (s.positionAgeMs < 0) "—" else "${s.positionAgeMs}ms",
+            note = tr(
+                "越小越新；接近轮询间隔说明快更新了",
+                "lower is fresher; near pollMs means about to refresh",
+                "越小越新；接近輪詢間隔說明快更新了",
+            ),
+            warn = s.positionAgeMs > s.pollMs * 3 / 2,
+        )
         DiagRow(tr("播放中", "playing", "播放中"), if (s.playing) tr("是", "是", "is") else tr("否", "no", "否"))
         DiagRow(tr("原始位置（平滑前）", "raw position", "原始位置（平滑前）"), "${s.rawPositionMs}ms")
         // ⭐ 这一行是"整体慢"的直接度量：平滑把位置拖后了多少。
@@ -797,6 +820,8 @@ private fun buildDiagnosticsText(
     appendLine("position=${s.positionMs}ms")
     appendLine("precisionMode=${s.precisionMode} pollMs=${s.pollMs} smoothing=${s.smoothing}")
     appendLine("rawPosition=${s.rawPositionMs}ms smoothingLag=${s.smoothingLagMs}ms (positive = smoothing lag)")
+    appendLine("positionAge=${s.positionAgeMs}ms (lower is fresher)")
+    appendLine("lineDurationSuspicious=${s.lineDurationSuspicious()}")
     appendLine("clock-position=${s.clockMinusPositionMs}ms (positive = wipe ahead)")
     appendLine("lastResyncDelta=${s.lastResyncDeltaMs}ms (positive = clock behind)")
     appendLine("framesSinceResync=${s.framesSinceResync}")

@@ -29,6 +29,78 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.126 · build204
+
+### 📋 Four hypotheses eliminated, and one of my conclusions retracted / 排除了四个假设，并撤回我的一个结论
+
+**English**
+
+Diagnostics only. Nothing in the clock, the parsers or the line switching changed.
+
+Four captures — QQ and Kugou, in both PRECISE and STANDARD — settled several questions and
+overturned one of my own claims.
+
+**Retracted: I said the playback position was not extrapolated.** It is. `estimatePosition` adds
+the time elapsed since the player's last report, and the snapshot's own comment says so. I read the
+consumer and stopped there instead of following the value to where it was computed. The "add
+extrapolation" fix I proposed last round was therefore addressing something that already exists.
+
+**Eliminated by measurement:**
+
+- *A constant clock offset.* The clock tracked the position to within −60…+78ms across all four
+  samples, in both directions. The 80ms resync threshold means it is *supposed* to drift inside that
+  band, not hold a fixed offset.
+- *Accumulated drift in the word timestamps.* In every sample, each word's start equals the previous
+  word's start plus its duration exactly. Total drift across a line: zero milliseconds. Both
+  sources.
+- *Lost line-end information in the parsers.* The line's declared end lands within 0–5ms of the last
+  word's end.
+- *Smoothing outside PRECISE.* STANDARD reported a smoothing lag of exactly 0ms, matching how the
+  mode is defined.
+
+**What the data also showed:** one Kugou line declared a duration of 231 seconds, putting its end
+seven minutes past the start of a four-minute song. That is a bad value in the upstream data, not a
+parsing error — so the panel now flags it instead of printing "words exceed header by 221397ms" as
+if that were a real finding.
+
+**And what remains unexplained:** the wipe still reads late, and none of the four captures accounts
+for it. The clock follows the position; the word times are exact. Reporting that honestly is more
+useful than picking a cause.
+
+Two measurements were added to narrow it: how old the current position value is (polling is
+discrete, so it freezes between updates), and the line-duration sanity flag.
+
+**中文**
+
+仅诊断。时钟、解析器、行切换均未改动。
+
+四次采样 —— QQ 与酷狗，PRECISE 与 STANDARD 都覆盖 —— 定下了几个问题，也推翻了我自己的一个说法。
+
+**撤回：我说过播放位置没有做外推。** 它做了。`estimatePosition` 会把播放器上次上报之后经过的时间
+加上去，快照自己的注释也写明了这一点。我只读了消费方就停在那里，没有顺着这个值追到它被算出来的
+地方。所以上一轮我提的"加外推"方案，补的是一个本来就存在的东西。
+
+**被实测排除的四条：**
+
+- *时钟存在恒定偏移。* 四次采样里时钟对位置的跟踪误差在 −60…+78ms 之间，两个方向都有。
+  80ms 的重同步阈值意味着它**本该**在这个带内漂移，而不是保持一个固定偏移。
+- *字时间戳存在累加漂移。* 每一份样本里，每个字的起始都精确等于前一个字的起始加时长。
+  整行累计漂移：零毫秒。两个源都是。
+- *解析器丢失了行尾信息。* 行声明结束与末字结束相差 0~5ms。
+- *PRECISE 之外也有平滑。* STANDARD 实测平滑滞后恰为 0ms，与该模式的定义一致。
+
+**数据还显示了另一件事：** 酷狗有一行声明了 231 秒的时长，于是这一行的结束落在四分钟歌曲开头
+之后七分钟。那是上游数据里的坏值，不是解析错误 —— 所以面板现在会把它标出来，而不是把
+「字累计超出声明 221397 毫秒」当成一个真实发现打印出去。
+
+**以及仍然无法解释的：** 羽化看起来依然是晚的，四次采样都没能解释这一点。时钟跟着位置走，
+字时间是精确的。如实报告这件事，比随便挑一个原因有用。
+
+为了收窄范围又加了两项测量：当前位置值有多旧（轮询是离散的，两次更新之间会冻结），
+以及行声明时长的可信度标记。
+
+---
+
 ## v1.19.125 · build203
 
 ### 🔬 The lag is upstream of the clock, and the copy button was off-screen / 滞后发生在时钟之前；复制键跑到了屏幕外
