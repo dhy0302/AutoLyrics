@@ -29,6 +29,36 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.118 · build196
+
+### Fixes: the count read zero because the filename has a space in it / 因为文件名里有空格，计数读成了 0
+
+**English**
+
+CI only. The app is unchanged.
+
+The previous build began reporting how many tests actually ran, and immediately failed itself: it
+reported "0 executed" while the report XML said 49 passed. The counting loop used
+`for f in $(find …)`, which splits on whitespace — and the result file is named
+`TEST-test(AVD) - 11.xml`. Each path was cut into three pieces, none of which existed, so every
+`grep` failed and the total stayed at zero.
+
+The loop now reads paths line by line so spaces survive. Verified against the real filename: the
+old form yields three fragments, the new one yields the path.
+
+**中文**
+
+仅 CI。应用未改动。
+
+上一版开始报告"实际跑了多少条测试"，然后立刻把自己判失败：报告说"执行 0 条"，
+而结果 XML 写的是 49 条通过。计数循环用的是 `for f in $(find …)`，它按空白分词 ——
+而结果文件叫 `TEST-test(AVD) - 11.xml`。每个路径被切成三段，三段都不存在，
+于是所有 `grep` 失败、总数停在 0。
+
+循环改成按行读取，空格得以保留。用真实文件名验证过：旧写法得到三段碎片，新写法得到完整路径。
+
+---
+
 ## v1.19.117 · build195
 
 ### 🛠 The test report said "passed" without saying how many ran / 测试报告说「通过」，却没说自己跑了几条

@@ -298,6 +298,8 @@ jobs:
           fi
           # 用 grep/sed 累加，避免 python 多行破坏 YAML 块
           T=0; F=0; E=0; S=0
+          # glob 不会把文件名按空格拆分（`"$DIR"/*.xml` 是 shell 自身展开），
+          # 所以这里是安全的 —— 但为了一致性仍加 `[ -e ]` 守卫。
           for f in "$DIR"/*.xml; do
             [ -e "$f" ] || continue
             t=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
@@ -312,7 +314,9 @@ jobs:
           # 条件跳过的具体用例（Assume.assumeTrue 会让 skipped 增加）
           if [ "$S" -gt 0 ]; then
             echo "--- 跳过的用例 ---"
-            grep -l 'skipped' "$DIR"/*.xml 2>/dev/null | while read -r f; do
+            for f in "$DIR"/*.xml; do
+              [ -e "$f" ] || continue
+              grep -q 'skipped' "$f" 2>/dev/null || continue
               grep -o 'testcase name="[^"]*"[^/]*>[[:space:]]*<skipped' "$f" 2>/dev/null | head -20
             done
           fi
@@ -472,14 +476,25 @@ jobs:
           DIR=app/build/outputs/androidTest-results/connected
           T=0; F=0; E=0; S=0
           if [ -d "$DIR" ]; then
-            for f in $(find "$DIR" -name "TEST-*.xml" 2>/dev/null); do
+            # ⚠️ 必须用 `while read` 而不是 `for f in $(find ...)`。
+            #
+            # 报告文件名是 `TEST-test(AVD) - 11.xml` —— **含空格**。
+            # 用 for 循环会按空白分词，把它拆成
+            # `TEST-test(AVD)`、`-`、`11.xml` 三段，每个都不存在，
+            # 于是 `grep` 全部失败、T 恒为 0，最终误判为"零执行"。
+            #
+            # 这个 bug 是我自己引入的（v1.19.117 首版），被 CI 当场抓到：
+            # 49 条测试全部通过，却报"实际执行 0 条"。
+            # 教训：凡是用 shell 处理 find 的输出，一律走 -print0 / while read。
+            while IFS= read -r f; do
+              [ -e "$f" ] || continue
               t=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
               fa=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
               er=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
               sk=$(grep -o 'skipped="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
               T=$((T + ${t:-0})); F=$((F + ${fa:-0}))
               E=$((E + ${er:-0})); S=$((S + ${sk:-0}))
-            done
+            done < <(find "$DIR" -name "TEST-*.xml" 2>/dev/null)
           fi
           EXEC=$((T - S))
 
