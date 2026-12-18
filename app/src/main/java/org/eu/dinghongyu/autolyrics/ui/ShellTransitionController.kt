@@ -42,13 +42,20 @@ import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
  * # 语义
  *
  * ```
- * sep = 0   旧页完全就位（静止态 / 没有转场）
- * sep = 1   旧页完全离开（新页就位）
+ * sep = 1   静止态：当前页在 0，右侧无内容
+ * sep = 0   转场终点/起点：当前页已滑到 +W（屏外），新页到 0
  * ```
  *
- * 这个方向的选择很关键：**静止态是 0，不是 1**。
- * 因为「没有转场」和「转场被取消、退回原处」是同一个状态，
- * 用 0 表示它，取消时就只是「回 0」，不需要额外换页面。
+ * 公式（见 `ShellTransitionHost`）：
+ *   当前页 x = +W·(1-sep)
+ *   新页   x = -W·sep
+ * 新页右边缘 `-W·sep + W` 恒等于当前页左边缘 `W·(1-sep)` → 无缝。
+ *
+ * ⚠️ **静止态必须是 1，不能是 0。**
+ *
+ * 第一版把静止态设为 0，结果是：没有转场时当前页停在 `x = +W`
+ *（完全在屏幕外），整个界面看不见也点不到 —— 9 项 instrumented
+ * 测试当场全红（clicks 为空）。这是本次重构最严重的自我打脸。
  *
  * # 谁在写
  *
@@ -69,7 +76,7 @@ class ShellTransitionController {
      * 那是绘制阶段读取，值变化只重绘不重组 —— 手势期间能保持满帧。
      * 在组合作用域里读它会让整棵转场树每帧重组。
      */
-    private var _sep by mutableFloatStateOf(0f)
+    private var _sep by mutableFloatStateOf(1f)
 
     /** 供 `graphicsLayer` 使用的读取器。 */
     val sep: Float get() = _sep
@@ -94,7 +101,7 @@ class ShellTransitionController {
     private var job: Job? = null
 
     /** 动画载体：`Animatable` 负责插值，每帧回写到 [_sep]。 */
-    private val anim = Animatable(0f)
+    private val anim = Animatable(1f)
 
     // ---------------- 手势 ----------------
 
@@ -118,8 +125,8 @@ class ShellTransitionController {
         isBusy = isGestureDriven
 
         if (!isGestureDriven) {
-            // 返回键：没有跟手过程，确保停在 0
-            _sep = 0f
+            // 返回键：没有跟手过程，确保停在静止态
+            _sep = 1f
         }
         return isGestureDriven
     }
@@ -135,7 +142,8 @@ class ShellTransitionController {
      */
     fun onGestureProgress(raw: Float) {
         if (!isGestureDriven) return
-        _sep = StyleTokens.BackEase.transform(raw.coerceIn(0f, 1f))
+        // 手指划过比例越大 → 当前页离开越多 → sep 从 1 减到 0
+        _sep = 1f - StyleTokens.BackEase.transform(raw.coerceIn(0f, 1f))
     }
 
     // ---------------- 收敛 ----------------
@@ -145,26 +153,36 @@ class ShellTransitionController {
         isSettling = true
         isBusy = true
         job = scope.launch {
-            animateTo(1f)
+            // 走到 0：当前页完全离场（x=+W）、新页完全就位（x=0）
+            animateTo(0f)
+            // 此刻画面 = 新页在 0，与「换页后的静止态」像素一致，
+            // 所以接下来换页 + 把 sep 复位到 1 都不可见。
             onSettled()
-            // ⚠️ 切换页面后必须**立刻**把 sep 归 0。
-            // 因为新画面在 sep=1 时与 sep=0 时像素一致
-            //（旧页已完全离屏），所以这个跳变是看不到的。
-            _sep = 0f
+            _sep = 1f
             isSettling = false
             isBusy = false
             isGestureDriven = false
         }
     }
 
-    /** 松手取消：从当前 sep 弹回 0（不切换页面）。 */
+    /**
+     * 松手取消：把旧页弹回原位（不切换页面）。
+     *
+     * ## 为什么目标是 0 而不是 1
+     *
+     * 公式是 `旧页 x = +sep·W`、`新页 x = -W + sep·W`：
+     *
+     * 取消意味着"留在当前页"，而 `ShellTransitionHost` 在取消时
+     * **不会换页**（`currentKey` 没变，`displayed` 仍是当前页）。
+     * 所以要让它回到原位 x=0，即 sep 回到静止态 **1**。
+     */
     fun cancel(scope: CoroutineScope) {
         isSettling = false
         isBusy = true
         job = scope.launch {
-            // 取消用轻微欠阻尼的弹簧：像被"拉回去"，比线性回退自然
+            // 轻微欠阻尼的弹簧：像被"拉回去"，比线性回退自然
             animateTo(
-                target = 0f,
+                target = 1f,
                 spec = spring(dampingRatio = 0.9f, stiffness = 400f),
             )
             isBusy = false
@@ -176,11 +194,11 @@ class ShellTransitionController {
     fun playEnter(scope: CoroutineScope, onSettled: () -> Unit) {
         job?.cancel()
         isBusy = true
-        _sep = 0f
+        _sep = 1f          // 起点：当前页在 0
         job = scope.launch {
-            animateTo(1f)
-            onSettled()
-            _sep = 0f
+            animateTo(0f)   // 当前页滑走、新页进来
+            onSettled()     // 换页（此刻旧页已在屏外，跳变不可见）
+            _sep = 1f       // 复位到静止态
             isBusy = false
         }
     }
@@ -188,7 +206,10 @@ class ShellTransitionController {
     /** 立即结束（手势提交后的瞬时切换用）。 */
     fun finishImmediately() {
         job?.cancel()
-        _sep = 0f
+        // ⚠️ 必须是 1（静止态 = 新页就位），不能是 0。
+        // 第一版写成 0，导致没有转场时新页停在 x=-W（屏幕外），
+        // 整个界面看不见也点不到 —— 9 项 instrumented 测试当场全红。
+        _sep = 1f
         isBusy = false
         isSettling = false
         isGestureDriven = false

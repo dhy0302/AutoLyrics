@@ -47,19 +47,19 @@ import androidx.compose.ui.zIndex
  * # 布局模型
  *
  * ```
- * 旧页: x = +sep · W        (0 → +W，整屏右移离开)
- * 新页: x = -W + sep · W    (-W → 0，从左侧整屏进入)
+ * 当前页: x = +W · (1-sep)     sep=1 → 0（静止）    sep=0 → +W（离场）
+ * 新页  : x = -W · sep         sep=1 → -W（未进）   sep=0 → 0（就位）
  * ```
  *
- * 新页的右边缘恒等于旧页的左边缘 `sep·W` → **无缝相接**，
+ * 新页右边缘 `-W·sep + W` 恒等于当前页左边缘 `W·(1-sep)` → **无缝相接**，
  * 并集恒覆盖整屏 → 数学上不可能露出底下的歌词页。
  *
  * 两层都不做 alpha 动画（双边半透明会让底板透出，前几轮踩过）。
  *
  * # z 序
  *
- * 旧页 `zIndex = 1f` 在上，新页 `0f` 在下。
- * 返回时看到的是「旧页像纸一样被推走、新页在下面被露出来」。
+ * 当前页（正在离开的那张）`zIndex = 1f` 在上，新页 `0f` 在下。
+ * 看到的是「当前页像纸一样被推走、新页在下面被露出来」。
  * `AnimatedContent` 默认相反，那是之前"跳"的根因。
  */
 @Composable
@@ -70,6 +70,17 @@ internal fun <T> ShellTransitionHost(
     transitionKey: (T) -> String,
     /** 层级深度（保留给将来按方向区分缓动；当前两方向共用一套）。 */
     depth: (T) -> Int = { 0 },
+    /**
+     * v1.22.1：**手势期间的预览层**。
+     *
+     * 手指拖动时还没提交，`target` 没变，所以 `displayed` 仍是当前页。
+     * 但用户拖开当前页时，底下应该露出「返回后将要到的那一层」——
+     * 从二级页拖动应看到设置一级页，而不是歌词页。
+     *
+     * 调用方在手势开始时传入 `nav.peekBack()`，松手后清空。
+     * 为 null 时不做预览（底下就是常驻的歌词页底板）。
+     */
+    previewTarget: T? = null,
     /** 测试用：屏蔽层的语义标记。 */
     blockerTestTag: String = "transition_blocker",
     content: @Composable (T) -> Unit,
@@ -115,37 +126,48 @@ internal fun <T> ShellTransitionHost(
 
     Box(modifier.fillMaxSize().clipToBounds()) {
 
-        // ---- 底层：新页 ----
+        // ---- 底层：正在进入的那一页 ----
+        //
+        // 两种来源：
+        //  - 已提交的转场：outgoing 是被换下的旧页 ⇒ 底层画它
+        //  - 手势拖动中（未提交）：previewTarget 是"将会到的那一层"
+        //    ⇒ 底层画 preview，上层画 displayed（当前页）
+        val under: T? = outgoing ?: previewTarget
+        val underKey = under?.let { transitionKey(it) }
+
         Box(
             Modifier
                 .fillMaxSize()
                 .zIndex(0f)
                 .graphicsLayer {
-                    translationX = -size.width * (1f - controller.sep)
+                    // 底层：sep=1 时在 -W（未进），sep=0 时到 0（就位）
+                    translationX = -size.width * controller.sep
                 },
         ) {
-            stateHolder.SaveableStateProvider(CUR_PREFIX + currentKey) {
-                content(displayed)
-            }
-        }
-
-        // ---- 上层：旧页（zIndex 更高，永远在上） ----
-        val leaving = outgoing
-        if (leaving != null) {
-            val leavingKey = transitionKey(leaving)
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .zIndex(1f)
-                    .graphicsLayer {
-                        translationX = size.width * controller.sep
-                    },
-            ) {
-                stateHolder.SaveableStateProvider(OUT_PREFIX + leavingKey) {
-                    content(leaving)
+            if (under != null && underKey != null) {
+                stateHolder.SaveableStateProvider(CUR_PREFIX + underKey) {
+                    content(under)
                 }
             }
         }
+
+        // ---- 上层：当前页（zIndex 更高，永远在上） ----
+        val top: T = outgoing ?: displayed
+        val topKey = if (outgoing != null) transitionKey(outgoing!!) else currentKey
+        Box(
+            Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .graphicsLayer {
+                    // 当前页：sep=1 时在 0（静止），sep=0 时滑到 +W（离场）
+                    translationX = size.width * (1f - controller.sep)
+                },
+        ) {
+            stateHolder.SaveableStateProvider(OUT_PREFIX + topKey) {
+                content(top)
+            }
+        }
+
 
         // ---- 交互屏蔽层 ----
         if (controller.isBusy) {

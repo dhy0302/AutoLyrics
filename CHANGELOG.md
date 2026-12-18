@@ -29,6 +29,34 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.156 · build234
+
+### Fixing what the rewrite got wrong / 修正重写中的方向错误
+
+**English**
+
+The previous rewrite had the resting state inverted: with no transition
+running, the page was positioned a full screen off to the side, so the app
+appeared blank and nothing was tappable. All nine transition tests caught it
+immediately. The resting position is now correct, and every path — dragging,
+releasing to go back, releasing to cancel, tapping to navigate — moves the
+same two layers in the same direction.
+
+The swipe also now shows the page you are actually going back to while you
+drag, instead of the lyrics page underneath.
+
+**中文**
+
+上一次重写把静止状态设反了：没有转场时页面被摆在屏幕外一整屏的位置，
+界面看起来是空白、什么都点不到。九项转场测试当场全部报了错。现在静止位置
+是正确的，拖动、松手返回、松手取消、点击导航这四条路径也都朝同一个方向
+移动同样两层。
+
+滑动时底下露出的，现在是你真正要返回的那一层，而不是歌词页。
+
+---
+
+
 ## v1.19.155 · build233
 
 ### One progress value now drives swipes and transitions / 手势与转场合并为单一进度

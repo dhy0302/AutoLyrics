@@ -372,6 +372,41 @@ private class NavState {
      *
      * v1.19.54：返回二级页时先看 [subPageOrigin]，「从哪来的回哪去」。
      */
+    /**
+     * v1.22.1：**预览**返回后会落在哪一层，但不修改状态。
+     *
+     * ## 为什么需要它
+     *
+     * 返回手势拖动时，用户已经能看到「下面那一层」被拉出来。
+     * 但我们还没提交，`back()` 不能调（那会立刻改状态）。
+     *
+     * 没有这个预览，手势期间底下只能是歌词页（常驻底板），
+     * 从二级页拖动时就会看到"露出了歌词页"——层级是错的。
+     *
+     * ## 逻辑必须与 [back] 严格一致
+     *
+     * 这里是把 `back()` 的分支抄了一遍，只返回结果不改状态。
+     * ⚠️ 两处若有分歧，手势预览的落点就会与实际返回不一致
+     *（表现为松手后"跳"一下）。改动任一方法时必须同步另一个。
+     */
+    fun peekBack(): ShellTarget? {
+        val sub = subPage
+        if (sub != null) {
+            val origin = subPageOrigin
+            return if (origin != null && origin != sub) {
+                ShellTarget.Sub(origin)
+            } else if (overlay == Overlay.SETTINGS) {
+                ShellTarget.SettingsHome
+            } else if (overlay == Overlay.SOURCES) {
+                ShellTarget.Sources
+            } else {
+                ShellTarget.None
+            }
+        }
+        if (overlay != null) return ShellTarget.None
+        return null
+    }
+
     fun back(): Boolean {
         val sub = subPage
         if (sub != null) {
@@ -484,6 +519,10 @@ private fun MainScaffold(
     // 阈值触觉的边沿状态（只在"跨过 50%"那一刻震一次）
     var wasPastThreshold by remember { mutableStateOf(false) }
 
+    // v1.22.1：手势期间"底下将露出的那一层"。
+    // 拖动时用户已经能看到它，所以必须是真的下一层，不能是歌词页。
+    var gesturePreview by remember { mutableStateOf<ShellTarget?>(null) }
+
     // 手势进度 → 状态。用 `progress` 读取器，**不在组合期读值**（见类注释）。
     // ⚠️ `uiHaptics` 必须在 key 里：回调对象捕获了它，
 // 若不在 key 里，用户改了开关后捕获的仍是旧值（改了设置手感不变）。
@@ -492,7 +531,10 @@ private fun MainScaffold(
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
                 // 可打断：若上一次 settle 还在收敛，这里会从当前值续拖。
-                transitionCtl.beginGesture(backEvent.swipeEdge)
+                if (transitionCtl.beginGesture(backEvent.swipeEdge)) {
+                    // 手势开始：把"返回后会到的那一层"作为预览层
+                    gesturePreview = nav.peekBack()
+                }
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
@@ -523,6 +565,7 @@ private fun MainScaffold(
             override fun handleOnBackCancelled() {
                 // 手势取消：带惯性弹回，而不是瞬间清零。
                 transitionCtl.cancel(scope)
+                gesturePreview = null
             }
 
             override fun handleOnBackPressed() {
@@ -534,6 +577,7 @@ private fun MainScaffold(
                 // 非手势来源（返回键 / EDGE_NONE）：不该播跟手动画，
                 // 直接同步返回，保持原有「按一下就走」的行为。
                 if (!predictiveBack || !transitionCtl.isGestureDriven) {
+                    gesturePreview = null
                     nav.back()
                     return
                 }
@@ -557,6 +601,7 @@ private fun MainScaffold(
                 // 切换时 ShellTransitionHost 看到 isSettling 会直接换页，
                 // 不再播第二遍动画（sep=1 时旧页已完全离屏，跳变不可见）。
                 transitionCtl.commit(scope) { nav.back() }
+                gesturePreview = null
             }
         }
         backDispatcher?.addCallback(callback)
@@ -700,6 +745,8 @@ private fun MainScaffold(
             target = target,
             // v1.22.1：转场与手势共用的**唯一**进度源。
             controller = transitionCtl,
+            // 手势期间底下要露出真正的下一层（不是歌词页）
+            previewTarget = gesturePreview,
             // 层级深度：保留给将来按方向区分缓动。
             depth = { it.depth },
             transitionKey = { t ->
