@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.155 · build233
+
+### One progress value now drives swipes and transitions / 手势与转场合并为单一进度
+
+**English**
+
+The transition and the back swipe were two separate systems, each moving the
+same page. During a swipe the content was pushed inward once by the gesture and
+again by the transition, so the movement doubled up and the two halves drifted
+out of step. This is what made every previous attempt at tuning feel wrong no
+matter what the numbers were.
+
+There is now a single value that both of them write. Dragging writes it directly
+so the page tracks your finger exactly; releasing either settles it forward or
+springs it back; tapping to navigate plays it once. Only one place reads that
+value to position the two pages.
+
+The two secondary transforms that were layered on top of the content are gone.
+
+**中文**
+
+转场和返回手势原本是两套独立系统，各自移动同一张页面。滑动时页面被手势往里推
+一次、又被转场推一次，位移因此叠加成双份，两半还走不到一块去。这就是之前无论
+参数怎么调都觉得不对的原因。
+
+现在只有一个值，两边都写它。拖动时直接写这个值，页面精确跟随手指；松手后要么
+继续走到位、要么弹回原处；点击导航则播一次。只有一处读这个值来摆放两层页面。
+
+原先叠加在内容上的另外两层位移已经全部删除。
+
+---
+
+
 ## v1.19.154 · build232
 
 ### Page transitions rewritten from scratch / 转场动画完全重写

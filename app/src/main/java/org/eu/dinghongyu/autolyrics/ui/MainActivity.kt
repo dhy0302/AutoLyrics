@@ -468,7 +468,8 @@ private fun MainScaffold(
     //
     // d=1 时底页正好在 0 位、压暗正好 0 → 提交后切换页面在数学上不可见。
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    val backState = rememberPredictiveBackState()
+    // v1.22.1：转场与手势的**唯一**进度来源（见 ShellTransitionController 的说明）。
+    val transitionCtl = remember { ShellTransitionController() }
     val scope = rememberCoroutineScope()
 
     // v1.21.4：阈值触觉。
@@ -480,6 +481,9 @@ private fun MainScaffold(
     val backHaptic = rememberUiHaptics()
     val uiHaptics = SettingsStore.settings.collectAsState().value.uiHapticsEnabled
 
+    // 阈值触觉的边沿状态（只在"跨过 50%"那一刻震一次）
+    var wasPastThreshold by remember { mutableStateOf(false) }
+
     // 手势进度 → 状态。用 `progress` 读取器，**不在组合期读值**（见类注释）。
     // ⚠️ `uiHaptics` 必须在 key 里：回调对象捕获了它，
 // 若不在 key 里，用户改了开关后捕获的仍是旧值（改了设置手感不变）。
@@ -488,23 +492,15 @@ private fun MainScaffold(
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
                 // 可打断：若上一次 settle 还在收敛，这里会从当前值续拖。
-                backState.begin(backEvent.swipeEdge)
+                transitionCtl.beginGesture(backEvent.swipeEdge)
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
-                // v1.21.2：额外传 touchX / frameTimeMs 用于速度预测。
-                // 缺省时（老版本 Compat）不影响跟手，只是没有 flick 判定。
-                runCatching {
-                    backState.update(
-                        raw = backEvent.progress,
-                        touchX = backEvent.touchX,
-                        frameTimeMs = backEvent.frameTimeMillis,
-                    )
-                }.onFailure {
-                    // 某些 ROM 的 BackEventCompat 构造异常会抛，退化为纯跟手。
-                    backState.update(backEvent.progress)
-                }
+                // v1.22.1：只写 controller 这一个进度源。
+                // 之前这里是 backState.update(...)，同时外面还有一层
+                // predictiveBackLayer 也在推 —— 两套位移叠加，怎么调都不对。
+                transitionCtl.onGestureProgress(backEvent.progress)
 
                 // v1.21.4：跨过提交阈值时给一次轻震。
                 //
@@ -514,14 +510,19 @@ private fun MainScaffold(
                 // ⚠️ 受用户开关控制：`uiHapticsEnabled` 默认关闭，
                 // 与「界面点击触觉」共用同一个偏好 —— 因为对用户而言
                 // "要不要震动"是一个整体偏好，拆成两个开关只会让人困惑。
-                if (uiHaptics && backState.consumeThresholdCrossed()) {
+                // 跨过一半时轻震一次（只在前半段触发）
+                val nowPast = transitionCtl.currentSep() >= 0.5f
+                if (uiHaptics && nowPast && !wasPastThreshold) {
+                    wasPastThreshold = true
                     backHaptic()
+                } else if (!nowPast) {
+                    wasPastThreshold = false
                 }
             }
 
             override fun handleOnBackCancelled() {
                 // 手势取消：带惯性弹回，而不是瞬间清零。
-                backState.cancel(scope)
+                transitionCtl.cancel(scope)
             }
 
             override fun handleOnBackPressed() {
@@ -532,7 +533,7 @@ private fun MainScaffold(
                 //
                 // 非手势来源（返回键 / EDGE_NONE）：不该播跟手动画，
                 // 直接同步返回，保持原有「按一下就走」的行为。
-                if (!predictiveBack || !backState.isGestureDriven) {
+                if (!predictiveBack || !transitionCtl.isGestureDriven) {
                     nav.back()
                     return
                 }
@@ -552,60 +553,28 @@ private fun MainScaffold(
                 // 根本不会调用 handleOnBackPressed，而是走 handleOnBackCancelled。
                 // 因此这里的 false 分支只覆盖"系统已判提交、但用户其实是往回甩"的
                 // 补偿场景，属于增强而非替代。
-                when (backState.decideByVelocity()) {
-                    false -> {
-                        // 往回甩：撤销本次返回。系统已判提交，我们主动回弹。
-                        backState.cancel(scope)
-                    }
-                    else -> {
-                        backState.commit(scope) { nav.back() }
-                    }
-                }
+                // v1.22.1：controller 负责"从当前 sep 收敛到 1，然后切换"。
+                // 切换时 ShellTransitionHost 看到 isSettling 会直接换页，
+                // 不再播第二遍动画（sep=1 时旧页已完全离屏，跳变不可见）。
+                transitionCtl.commit(scope) { nav.back() }
             }
         }
         backDispatcher?.addCallback(callback)
         onDispose { callback.remove() }
     }
 
-    /**
-     * 顶页的进度驱动变换。
-     *
-     * 全部在 `graphicsLayer` 的 lambda 里读 [PredictiveBackState.progress] ——
-     * 那是**绘制阶段读取**，不触发重组。这是跟手流畅的关键。
-     */
-    val predictiveBackLayer = Modifier.graphicsLayer {
-        val d = backState.progress
-        // ⚠️ 必须**无条件**写全部属性：graphicsLayer 的 lambda 每帧整段执行，
-        // 但如果我们只在 `d > 0` 时赋值，那么 d 回到 0 之后
-        // `shape`/`clip`/`shadowElevation` 会**停留在上一次的值** ——
-        // 表现为「返回完成后覆盖页仍是圆角、还被裁切」。
-        // 这类"残留属性"是最难查的一类 bug（静止帧看不出，重启后才消失）。
-        translationX = backState.edgeSign * size.width * d
-        // 圆弧随位移增长：纸张离开原位时的边缘提示（iOS 语义）。
-        // `RoundedCornerShape(Float)` 的单位是 **px**，所以先用 dp 转 px 再乘进度。
-        shape = RoundedCornerShape(20.dp.toPx() * d)
-        clip = d > 0f
-        alpha = 1f - 0.15f * d
-        // 投影只在真的离开时出现；静止时归零，避免长期占用合成层。
-        shadowElevation = 16.dp.toPx() * d
-    }
-
-    /**
-     * 底页（歌词页）的视差层。
-     *
-     * 静止时停在 -25%（被顶页挡住看不见），顶页离开时归位到 0。
-     *
-     * ⚠️ 只在**有覆盖页**时才施加（调用点用的是 `if (nav.hasOverlay)`）：
-     * 歌词页自己作为主界面时必须停在 0，否则会整体偏左 25%。
-     *
-     * 这里的 `if (d > 0f)` 是安全的 —— 因为 `translationX` 在 d=0 时
-     * 计算出来正好是 0，与"不赋值"等价，不存在残留问题。
-     * 但为了与上面保持一致的写法（少一个思考负担），仍显式写全。
-     */
-    val lyricsParallaxLayer = Modifier.graphicsLayer {
-        val d = backState.progress
-        translationX = -backState.edgeSign * size.width * 0.25f * (1f - d)
-    }
+    // ⚠️ v1.22.1：**这里原本有两层位移，已全部删除**。
+    //
+    // 之前的结构是：
+    //   1. `predictiveBackLayer` —— 手势驱动，加在每个 content 内部
+    //   2. `lyricsParallaxLayer` —— 手势驱动，加在歌词页上
+    //   3. 而 `ShellTransitionHost` 内部还有一层动画驱动的位移
+    //
+    // 三者叠加：同一个页面被推 2~3 次，位移翻倍、相位不同。
+    // 这是「怎么调都不对」的真正根因，也是这次重写要解决的核心问题。
+    //
+    // 现在位移**只在** `ShellTransitionHost` 里做（按 controller.sep 摆放两层），
+    // 这里不再有任何 graphicsLayer。
 
     // ---- v1.8.3：把「歌词页是否在前台」同步给悬浮窗控制器 ----
     //
@@ -663,8 +632,6 @@ private fun MainScaffold(
             // 右下角「设置」→「歌词页」进入。
             onOpenSources = { nav.openSources() },
             onOpenSettings = { nav.openSettingsDirectory() },
-            // v1.21.1：底页视差。只在有覆盖页时才生效（见该 modifier 的注释）。
-            modifier = if (nav.hasOverlay) lyricsParallaxLayer else Modifier,
         )
 
         val sub = nav.subPage
@@ -731,10 +698,9 @@ private fun MainScaffold(
         // instrumented 测试没法干净启动整个 MainActivity。
         ShellTransitionHost(
             target = target,
-            // v1.21.5：注入层级深度，让转场能区分「进入」与「返回」。
-            //
-            // ⚠️ 不传这个参数会退化为"永远走 push 分支"—— 也就是修复前的行为：
-            // 返回时旧页只左退 30%，露出底下的歌词页，看起来像"跳回上一级"。
+            // v1.22.1：转场与手势共用的**唯一**进度源。
+            controller = transitionCtl,
+            // 层级深度：保留给将来按方向区分缓动。
             depth = { it.depth },
             transitionKey = { t ->
                 when (t) {
@@ -744,19 +710,12 @@ private fun MainScaffold(
                     ShellTarget.None -> "none"
                 }
             },
-            // v1.21.1：手势提交后页面已被拖到 d=1（完全离屏），
-            // 此时再播一遍 spring 转场就是"两套动画"。
-            // 因为 d=1 的画面与新页面像素级一致，硬切不可见。
-            //
-            // 只在 `isSettling`（手势提交收尾）时为 true；
-            // 普通点击导航仍走完整转场。
-            instant = backState.isSettling,
         ) { t ->
             when (t) {
                 // v1.19.53：三个覆盖页内容都挂预测性返回进度层——
                 // 返回手势进行中页面跟手平移，None（歌词页）不动。
                 is ShellTarget.Sub -> Box(
-                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                    Modifier.fillMaxSize()
                         .testTag("shell_sub_" + t.page.name)
                 ) {
                     SettingsShell(
@@ -791,7 +750,7 @@ private fun MainScaffold(
                 }
 
                 ShellTarget.SettingsHome -> Box(
-                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                    Modifier.fillMaxSize()
                         .testTag("shell_settings_home")
                 ) {
                     SettingsShell(title = null, onBack = { nav.back() }) { pad ->
@@ -804,7 +763,7 @@ private fun MainScaffold(
                 }
 
                 ShellTarget.Sources -> Box(
-                    Modifier.fillMaxSize().then(predictiveBackLayer)
+                    Modifier.fillMaxSize()
                         .testTag("shell_sources")
                 ) {
                     SourcesShell(onBack = { nav.back() })
