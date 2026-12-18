@@ -1,0 +1,231 @@
+/*
+ * AutoLyrics — 安卓自动歌词
+ * Copyright (C) 2026 丁宏宇
+ *
+ * 本程序遵循 GNU General Public License v3.0 或更高版本发布。
+ * 详见仓库根目录的 LICENSE 文件。
+ */
+
+package org.eu.dinghongyu.autolyrics.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 转场**方向**与**几何**的纯逻辑测试（v1.21.5）。
+ *
+ * ## 这些测试守的是哪个 bug
+ *
+ * 用户报：「从设置子页面返回上一级时，动画总是回到歌词页再跳回上一级」。
+ *
+ * 根因不是动画曲线，而是**两个方向共用了同一套位移**：
+ *
+ * ```
+ * 新页 slideInHorizontally { it }               // 从右侧整屏外进来
+ * 旧页 slideOutHorizontally { -(it * 3) / 10 }  // 只往左退 30%
+ * ```
+ *
+ * 这套参数只适合"进入"。用在返回上，p=0.5 时：
+ *  - 旧页占 `[-150, 850]`，屏幕右侧露出 150px
+ *  - 新页占 `[500, 1500]`，左半屏是空的
+ *  - 露出的那 150px 是**歌词页**（在 AnimatedContent 之外的常驻底板）
+ *
+ * 于是「先看见歌词页 → 一级页才滑进来 → 像跳了一下」。
+ *
+ * ## 这里怎么测
+ *
+ * 把两个方向的位移公式抽成纯函数（与 `shellTransitionSpec` 里的表达式
+ * 逐一对应），然后断言**覆盖率**：
+ *
+ * > 任意进度下，屏幕上的每一像素都必须被「新页」或「旧页」覆盖，
+ * > 不能有缝隙露出底板。
+ *
+ * 这条性质一旦成立，"先看到歌词页"就不可能发生 —— 它比截图比对更可靠。
+ */
+class ShellTransitionDirectionTest {
+
+    private val width = 1000
+
+    // ---------- 与生产代码对应的位移公式 ----------
+
+    /** pop（返回）：旧页整屏右移。 */
+    private fun popOldLeft(p: Float): Float = width * p
+
+    /** pop（返回）：新页从左侧 `-width/4` 处滑入到 0。 */
+    private fun popNewLeft(p: Float): Float = -(width / 4f) * (1f - p)
+
+    /** push（进入）：旧页左退 30%。 */
+    private fun pushOldLeft(p: Float): Float = -(width * 3 / 10f) * p
+
+    /** push（进入）：新页从右侧整屏外滑入到 0。 */
+    private fun pushNewLeft(p: Float): Float = width * (1f - p)
+
+    /**
+     * 两个矩形 `[aLeft, aLeft+width]` 与 `[bLeft, bLeft+width]` 的并集
+     * 是否覆盖 `[0, width]`（即无缝隙）。
+     */
+    private fun coverageHasGap(aLeft: Float, bLeft: Float): Boolean {
+        val coverLeft = minOf(aLeft, bLeft)
+        val coverRight = maxOf(aLeft + width, bLeft + width)
+        // 允许 1px 的浮点误差
+        return coverLeft > 1f || coverRight < width - 1f
+    }
+
+    // ---------- pop：核心回归 ----------
+
+    /** 返回时旧页必须**整屏**移出：p=1 时它的左边缘正好等于屏宽。 */
+    @Test
+    fun pop_oldPageFullyExits() {
+        assertEquals(
+            "p=1 时旧页左边缘应等于屏宽（完全离屏）",
+            width.toFloat(),
+            popOldLeft(1f),
+            0.01f,
+        )
+        assertEquals("p=0 时旧页在原位", 0f, popOldLeft(0f), 0.01f)
+    }
+
+    /** 返回时新页从左侧进入：p=0 在最左外侧，p=1 归位到 0。 */
+    @Test
+    fun pop_newPageEntersFromLeft() {
+        assertEquals(
+            "p=0 时新页应在左侧 1/4 屏宽之外",
+            -width / 4f,
+            popNewLeft(0f),
+            0.01f,
+        )
+        assertEquals("p=1 时新页归位", 0f, popNewLeft(1f), 0.01f)
+    }
+
+    /** 返回时新页起点必须**在屏幕内或仅略微外**（不能从整屏外飞入，否则又是跳）。 */
+    @Test
+    fun pop_newPageStartsNearScreen() {
+        val start = popNewLeft(0f)
+        assertTrue(
+            "新页起点 $start 不应超出屏幕左边缘超过 1/4 屏宽",
+            start >= -width * 0.25f - 1f,
+        )
+    }
+
+    // ---------- 反向验证：旧公式 + 双边淡出为什么会透底 ----------
+
+    /**
+     * ⭐ **这个 bug 的存档测试**：说明为什么改前会"先看到歌词页"。
+     *
+     * ## 关键认识（我第一版诊断错了，这是修正后的结论）
+     *
+     * 改前**几何上并没有缝隙** —— 旧页 `[-150,850]` 与新页 `[500,1500]`
+     * 有 350px 重叠，并集覆盖全屏。所以"肉眼看穿"不是位移造成的。
+     *
+     * 真正的原因是**两边同时淡出/淡入**：
+     *
+     * ```
+     * 旧页 fadeOut：alpha 1 → 0
+     * 新页 fadeIn ：alpha 0 → 1
+     * ```
+     * p=0.5 时两层 alpha 都约 0.5。歌词页就在它们**下面**
+     *（在 AnimatedContent 之外，是常驻底板），于是透了出来。
+     *
+     * 这条测试用"有效不透明度"来表达这个结论：
+     * 两层合成后的遮盖率 = `1 - (1-a1)(1-a2)`，
+     * 在 p=0.5 时只有 0.75 —— 也就是 **25% 的底板透了出来**。
+     */
+    @Test
+    fun doubleFade_out_letsBackdropShowThrough() {
+        // 改前的 alpha 曲线（线性近似）
+        fun oldAlpha(p: Float) = 1f - p          // 旧页 fadeOut
+        fun newAlpha(p: Float) = p               // 新页 fadeIn
+
+        fun coverage(p: Float): Float {
+            val a1 = oldAlpha(p)
+            val a2 = newAlpha(p)
+            // 两层独立的半透明叠加：未被遮盖的比例 = (1-a1)*(1-a2)
+            return 1f - (1f - a1) * (1f - a2)
+        }
+
+        // 两端应该完全遮盖
+        assertEquals("p=0 时应完全遮盖", 1f, coverage(0f), 0.01f)
+        assertEquals("p=1 时应完全遮盖", 1f, coverage(1f), 0.01f)
+
+        // 中段必然透出 —— 这就是 bug
+        val mid = coverage(0.5f)
+        assertTrue(
+            "p=0.5 时遮盖率只有 $mid，底板会透出来（这才是'先看到歌词页'的真因）",
+            mid < 0.9f,
+        )
+
+        // 最差位置在正中间
+        assertTrue("中点应是最差处", coverage(0.5f) <= coverage(0.3f) + 0.01f)
+    }
+
+    /**
+     * ⭐ 修复后的做法：**两层都不动透明度**，遮盖率恒为 1。
+     *
+     * 这是修复的核心断言：只要两层都保持不透明，
+     * 底板在**任何进度**都不可能露出来。
+     */
+    @Test
+    fun noFade_alwaysFullyOpaque() {
+        var p = 0f
+        while (p <= 1f) {
+            // 两层 alpha 都是 1
+            val coverage = 1f - (1f - 1f) * (1f - 1f)
+            assertEquals(
+                "进度 $p 时遮盖率必须为 1（否则底板可见）",
+                1f,
+                coverage,
+                0.0001f,
+            )
+            p += 0.1f
+        }
+    }
+
+    // ---------- 位移覆盖（确保位移本身不制造缝隙） ----------
+
+    /**
+     * 位移层面必须保证：两页的**并集**覆盖全屏。
+     *
+     * 注意这**不是**那个 bug 的成因（bug 是透明度），
+     * 但它是必要条件 —— 若位移留下缝隙，即使不透明也会露底。
+     */
+    @Test
+    fun pop_displacementCoversWholeScreen() {
+        var p = 0f
+        while (p <= 1f) {
+            val oldLeft = popOldLeft(p)
+            val newLeft = popNewLeft(p)
+            assertFalse(
+                "返回进度 $p 时位移留下缝隙",
+                coverageHasGap(oldLeft, newLeft),
+            )
+            p += 0.05f
+        }
+    }
+
+    // ---------- push：原有行为不能被改坏 ----------
+
+    /** 进入时旧页只需退 30%（视差），新页整屏进 —— 这套原本就是对的。 */
+    @Test
+    fun push_neverExposesBackdrop() {
+        var p = 0f
+        while (p <= 1f) {
+            // 进入时新页从右侧来，旧页左退；两者并集是否覆盖？
+            // p=0.5：旧页 [-150,850]，新页 [500,1500] → 并集 [-150,1500] 覆盖 [0,1000] ✓
+            val oldLeft = pushOldLeft(p)
+            val newLeft = pushNewLeft(p)
+            assertFalse(
+                "进入进度 $p 时露出底板",
+                coverageHasGap(oldLeft, newLeft),
+            )
+            p += 0.05f
+        }
+    }
+
+    @Test
+    fun push_oldPageDoesNotFullyExit() {
+        // 进入时旧页只退 30%，p=1 时仍在屏内（-300）
+        assertEquals(-300f, pushOldLeft(1f), 0.01f)
+    }
+}

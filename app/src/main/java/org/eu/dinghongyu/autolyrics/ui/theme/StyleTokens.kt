@@ -11,6 +11,7 @@ package org.eu.dinghongyu.autolyrics.ui.theme
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.IntOffset
 
@@ -113,7 +114,11 @@ object StyleTokens {
         stiffness = 700f,
     )
 
-    /** [pageSpring] 的 IntOffset 版：位移与占位动画必须**同一条曲线**，否则屏蔽层会与真实动画错位。 */
+    /** [pageSpring] 的 IntOffset 版：位移与占位动画必须**同一条曲线**，否则屏蔽层会与真实动画错位。
+     *
+     * ⚠️ v1.21.5 起**无调用点** —— 页面转场已改为时间驱动的 `tween`
+     * （见 [pageTweenOffset]），因为用户明确要求「不要弹簧效果」。
+     * 保留它只作为"若要回退到弹簧"的参考实现，可随时删除。 */
     fun pageSpringOffset() = spring<IntOffset>(
         dampingRatio = 1f,
         stiffness = 700f,
@@ -135,6 +140,10 @@ object StyleTokens {
      *
      * effects 弹簧用 dampingRatio = 1 且刚度更高（收敛更快），
      * 与位移的 212ms / 300ms 错开也正是 M3 的设计（先淡入、后到位）。
+     *
+     * ⚠️ v1.21.5 起**无调用点** —— 转场的透明度已改用 `tween`
+     * （见 [pageTweenFloat]），与位移共享同一条时间轴。
+     * 保留作为参考实现，可随时删除。
      */
     fun pageFadeSpring() = spring<Float>(
         dampingRatio = 1f,
@@ -164,4 +173,53 @@ object StyleTokens {
      * 后者是 `(0.4, 0, 0.2, 1)`，起步不如它灵敏。
      */
     val BackEase: CubicBezierEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
+
+    /* ---------------------- 页面转场：平滑 tween（v1.21.5） ---------------------- */
+
+    /**
+     * 页面转场的时长（毫秒）。
+     *
+     * 300ms 是用户明确选定的值。参照：iOS `UINavigationController` 的
+     * push/pop 约 0.35s；本值略快一档，在"干净利落"和"看得清"之间。
+     */
+    const val PAGE_TRANSITION_MS = 300
+
+    /**
+     * 页面转场的缓动：`STANDARD_DECELERATE` 语义（先快后慢，收尾平顺）。
+     *
+     * ## 为什么位移不再用 `spring`
+     *
+     * 用户反馈很明确：「不要现在的弹簧效果」。
+     *
+     * 之前用的是 `spring(dampingRatio = 1f, stiffness = 700f)`。
+     * 临界阻尼确实**不过冲**，但弹簧的位移-时间曲线在前段偏缓、
+     * 且**由物理参数决定时长**（≈344ms），无法精确对齐；
+     * 更关键的是 push 与 pop 两页的位移距离不同（30% vs 100%）时，
+     * 同一条弹簧会让两页速度差 3 倍 —— 观感就是"弹"和"不同步"。
+     *
+     * `tween` 是**时间驱动**：两页共享同一条时间轴，无论距离多远都在
+     * 同一时刻到达，因此永远同步。这正是"平滑"的来源。
+     *
+     * ## 为什么用 `(0.2, 0, 0, 1)` 而不是 `(0, 0, 0, 1)`
+     *
+     * `(0,0,0,1)` 是给**手势跟手**用的（`BackEase`）—— 它起步极快，
+     * 因为手指起初的有效位移小，需要放大。但对**自动播放的转场**，
+     * 起步过快会显得"窜"。
+     *
+     * `(0.2, 0, 0, 1)` 就是 Material 的 `LinearOutSlowInEasing` 的邻域，
+     * 起步有一点点加速、末段长距离减速，是最常见的"页面推入"手感。
+     */
+    val PageEase: CubicBezierEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    /** 位移用的 tween 规格（IntOffset）。 */
+    fun pageTweenOffset() = tween<IntOffset>(
+        durationMillis = PAGE_TRANSITION_MS,
+        easing = PageEase,
+    )
+
+    /** 透明度用的 tween 规格（Float）。与位移同源，保证同时结束。 */
+    fun pageTweenFloat() = tween<Float>(
+        durationMillis = PAGE_TRANSITION_MS,
+        easing = PageEase,
+    )
 }

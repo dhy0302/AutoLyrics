@@ -122,6 +122,25 @@ internal fun <T> ShellTransitionHost(
     target: T,
     modifier: Modifier = Modifier,
     transitionKey: (T) -> String,
+    /**
+     * v1.21.5：**层级深度**。数值越大表示层级越深（越"里面"）。
+     *
+     * 用于判断转场方向：`target` 深度 < `initial` 深度 ⇒ 这是「返回」，
+     * 要走 [shellTransitionSpec] 的 pop 分支（旧页整屏右移）。
+     *
+     * ## 为什么必须由调用方注入
+     *
+     * 本组件是泛型的（`<T>`），不该认识 `ShellTarget` 这类具体页面类型。
+     * 让调用方给一个 `depth: (T) -> Int` 是最小的耦合面。
+     *
+     * ## 默认实现为什么是"恒返回 0"
+     *
+     * 恒为 0 意味着"永远判不出返回" → 所有转场都走 push 分支。
+     * 这与改造前的行为**完全一致**，所以旧调用点（和测试）不必改就能编译。
+     *
+     * ⚠️ 但那样 pop 的 bug 依旧存在。生产调用点**必须**传入真实深度。
+     */
+    depth: (T) -> Int = { 0 },
     /** 测试用：屏蔽层的语义标记，便于断言"动画结束后它不存在"。 */
     blockerTestTag: String = "transition_blocker",
     /**
@@ -178,17 +197,14 @@ internal fun <T> ShellTransitionHost(
         // 一定触发动画；同一 target 恒得同值 → 不会因重组重启动画。
         //
         // ⚠️ 取值 lambda 必须**纯**（每帧都会执行），不能在里面改状态。
-        // ⭐ v1.21.0：**必须与 [shellTransitionSpec] 用同一条弹簧**。
+        // ⭐ v1.21.5：**必须与 [shellTransitionSpec] 用同一条曲线**。
         //
-        // 改前这里跟着风格分派走（m3eSpring / styleSpring），因为那时
-        // 真实转场也是这两条。现在真实转场统一改成 [StyleTokens.pageSpring]
-        // （临界阻尼 1f/700，settle≈300ms），这条兜底动画若还留在
-        // 0.8/380（≈436ms），会比真实动画**多跑 136ms** ——
-        // 后果是屏蔽层比动画晚撤，用户会觉得"动画结束了但点不动"。
+        // 历史教训：改前这里跟着风格分派走，后来真实转场换成 pageSpring
+        // 而这里没同步，屏蔽层就比动画多锁 136ms（"动画结束了但点不动"）。
         //
-        // 反方向（兜底比真实短）更糟：会漏屏蔽 → 串页复活。
-        // 所以两者必须共用同一个来源，这里不能留独立分支。
-        val runningSpec = StyleTokens.pageSpring()
+        // 现在真实转场是 `tween(300ms)`，所以这里也必须用同参数的 tween。
+        // 若留 spring（≈344ms）会多锁 44ms，虽比 136ms 轻，但仍是错的。
+        val runningSpec = StyleTokens.pageTweenFloat()
         transition.animateFloat(
             transitionSpec = { runningSpec },
             label = "shellRunningTick",
@@ -203,7 +219,18 @@ internal fun <T> ShellTransitionHost(
                 if (instant) {
                     (fadeIn(tween(0)) togetherWith fadeOut(tween(0)))
                 } else {
-                    shellTransitionSpec()
+                    // v1.21.5：区分「进入」与「返回」。
+                    //
+                    // 判据是**层级深度**：target 比 initial 浅 ⇒ 返回。
+                    // 用调用方注入的 [depth] 而不是让本组件认识具体页面类型 ——
+                    // 本组件是泛型的，不该知道 `ShellTarget` 长什么样。
+                    //
+                    // ⚠️ 不要用 `target == None` 判断：从"歌词源"返回歌词页
+                    // 确实是 None，但从二级页返回一级页 target 是 SettingsHome，
+                    // 那也是返回。层级深度是唯一正确的判据。
+                    shellTransitionSpec(
+                        isPop = depth(targetState) < depth(initialState),
+                    )
                 }
             },
             contentKey = transitionKey,
@@ -344,20 +371,66 @@ internal fun <T> ShellTransitionHost(
  * （那两处仍走 [StyleTokens.m3eSpring] / [StyleTokens.styleSpring]）。
  * 若将来要让 MIUIX 略慢一点，**只能调 stiffness，dampingRatio 必须保持 1f**。
  */
-private fun shellTransitionSpec(): ContentTransform {
-    val offsetSpec = StyleTokens.pageSpringOffset()
-    val fadeSpec = StyleTokens.pageFadeSpring()
-    return (
-        // 新页：整屏宽滑入（从右侧 -width 处到达 0）
-        slideInHorizontally(offsetSpec) { it } + fadeIn(fadeSpec)
-    ) togetherWith (
-        // 旧页：反向只退 30% 并淡出（iOS 视差退场）
+private fun shellTransitionSpec(
+    /** `true` = 返回（层级变浅）；`false` = 进入（层级变深）。 */
+    isPop: Boolean,
+): ContentTransform {
+    val offsetSpec = StyleTokens.pageTweenOffset()
+    val fadeSpec = StyleTokens.pageTweenFloat()
+
+    return if (isPop) {
+        // ---------------- 返回：层级变浅 ----------------
         //
-        // 写成 `-(it * 3) / 10` 而不是 `-it * 3 / 10`：两者结果相同（都是 -30%），
-        // 但前者的意图在阅读时不必先做一次符号推演。
-        // `it` 是整屏宽度（像素），Int 运算足够，不会溢出。
-        slideOutHorizontally(offsetSpec) { -(it * 3) / 10 } + fadeOut(fadeSpec)
-    )
+        // ⭐ v1.21.5：修「返回时先看到歌词页，再跳回上一级」。
+        //
+        // ## 真正的成因（我第一版诊断错了，这里是修正后的结论）
+        //
+        // 几何上两页**一直覆盖全屏**（没有缝隙）。问题出在**透明度**：
+        //
+        // ```
+        // 改前：新页 fadeIn(0→1) + 旧页 fadeOut(1→0)
+        // ```
+        // p=0.5 时两页 alpha 都约 0.5，而歌词页就在它们**下面**
+        //（它在 AnimatedContent 之外，是常驻底板）——
+        // 于是两张半透明的纸叠在一起，底下第三层**透出来**。
+        // 观感就是「先看到歌词页 → 一级页才浮现 → 像跳了一下」。
+        //
+        // 叠加旧页只退 30%、新页从右边来的错位，中间区域糊成一片。
+        //
+        // ## 现在的做法
+        //
+        // | 层 | 位移 | 透明度 |
+        // | --- | --- | --- |
+        // | 旧页 | 整屏右移 `it` | **保持 1.0（完全不淡出）** |
+        // | 新页 | 从左侧 `-it/4` 滑入 | **不淡入（保持 1.0）** |
+        //
+        // **两层都不动透明度是关键。**
+        //
+        // 纸片模型：旧页是一张纸，整张移走，不该变透明；
+        // 新页从左边推上来，本来就该是实的。
+        // 只要两层都不透明，底层歌词页在**任何进度**都被完全遮住 ——
+        // 「先看到歌词页」从物理上不可能发生。
+        //
+        // ⚠️ 不要在这里加 `fadeOut` / `fadeIn`。它们正是这个 bug 的成因：
+        // 两张半透明的纸叠在一起，底下的第三层就透出来了。
+        (
+            slideInHorizontally(offsetSpec) { -it / 4 }
+        ) togetherWith (
+            slideOutHorizontally(offsetSpec) { it }
+        )
+    } else {
+        // ---------------- 进入：层级变深 ----------------
+        //
+        // 新页从右侧整屏滑入，旧页左退 30% 作视差。
+        //
+        // 这里**可以**淡出旧页：新页从右侧整屏盖过来，旧页退到左后方，
+        // 即使旧页变透明，露出的也是新页（z 序更高），不是底板。
+        (
+            slideInHorizontally(offsetSpec) { it } + fadeIn(fadeSpec)
+        ) togetherWith (
+            slideOutHorizontally(offsetSpec) { -(it * 3) / 10 } + fadeOut(fadeSpec)
+        )
+    }
 }
 
 /**

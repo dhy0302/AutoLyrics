@@ -29,6 +29,39 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.152 · build230
+
+### Back navigation no longer shows the lyrics page / 返回时不再先闪出歌词页
+
+**English**
+
+Going back from a settings subpage used to look like it dropped to the lyrics
+page first and then jumped up a level. The cause was transparency, not
+position: both pages faded at the same time, so at the midpoint each was about
+half transparent and the lyrics page sitting underneath showed through.
+
+Both layers now stay fully opaque and only move — the leaving page slides a
+full screen to the right, the arriving page slides in from the left. Since
+nothing fades, the lyrics page cannot appear at any point during the transition.
+
+Springs are also gone from page transitions. They are now a fixed 300 ms with a
+deceleration curve, so the two layers travel on one shared timeline and arrive
+together regardless of how far each has to go.
+
+**中文**
+
+从设置子页返回时，过去看起来像先掉回歌词页、再跳上一层。原因在透明度而不是
+位置：两页同时淡入淡出，到中点时各自只剩一半不透明，压在下面的歌词页就透了出来。
+
+现在两层都保持完全不透明、只做位移——离开的页整屏右移，进入的页从左侧滑入。
+因为完全不淡，歌词页在转场的任何时刻都不可能露出来。
+
+页面转场也不再使用弹簧，改成固定 300ms 的减速曲线。两层共用一条时间轴，
+无论各自要走多远，都在同一刻到位。
+
+---
+
+
 ## v1.19.151 · build229
 
 ### Predictive back: interruptible, edge swipes pass the lock / 预测性返回：可打断、边缘滑动穿透交互锁

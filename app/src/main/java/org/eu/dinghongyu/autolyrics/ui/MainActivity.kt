@@ -731,6 +731,11 @@ private fun MainScaffold(
         // instrumented 测试没法干净启动整个 MainActivity。
         ShellTransitionHost(
             target = target,
+            // v1.21.5：注入层级深度，让转场能区分「进入」与「返回」。
+            //
+            // ⚠️ 不传这个参数会退化为"永远走 push 分支"—— 也就是修复前的行为：
+            // 返回时旧页只左退 30%，露出底下的歌词页，看起来像"跳回上一级"。
+            depth = { it.depth },
             transitionKey = { t ->
                 when (t) {
                     is ShellTarget.Sub -> "sub:" + t.page.name
@@ -820,6 +825,26 @@ private sealed interface ShellTarget {
     data object SettingsHome : ShellTarget
     data object Sources : ShellTarget
     data object None : ShellTarget
+
+    /**
+     * v1.21.5：层级深度，用于判断转场方向（见 `ShellTransitionHost` 的 `depth` 参数）。
+     *
+     * | 层 | 深度 | 说明 |
+     * | --- | --- | --- |
+     * | `None` | 0 | 歌词页（最底） |
+     * | `SettingsHome` / `Sources` | 1 | 覆盖页（设置一级 / 歌词源） |
+     * | `Sub` | 2 | 设置二级页 |
+     *
+     * ⚠️ 为什么不能只看"是不是 None"：从二级页返回一级页时
+     * target 是 `SettingsHome`（不是 None），但语义上仍是「返回」。
+     * 只有比较两个深度的大小才能正确区分方向。
+     */
+    val depth: Int
+        get() = when (this) {
+            None -> 0
+            SettingsHome, Sources -> 1
+            is Sub -> 2
+        }
 }
 
 /**
