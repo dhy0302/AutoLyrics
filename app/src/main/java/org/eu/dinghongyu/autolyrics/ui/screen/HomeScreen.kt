@@ -166,6 +166,17 @@ fun HomeScreen(
     onOpenSources: () -> Unit,
     /** v1.8.2：右下角「设置」图标 */
     onOpenSettings: () -> Unit,
+    /**
+     * v1.21.1：外部施加的变换（预测性返回的底页视差）。
+     *
+     * 加这个参数而不是让 HomeScreen 自己读手势状态：歌词页不该知道
+     * 「返回手势」这件事，它只负责把自己画出来。变换由 MainActivity
+     * 用 `graphicsLayer` 拼在 modifier 上。
+     *
+     * ⚠️ 必须是**最后一个**参数且带默认值：现有调用点（MainActivity）
+     * 与任何测试都不必改。
+     */
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     // permTick 变化即重新判定：用户从系统设置返回时要立刻刷新
@@ -353,7 +364,9 @@ fun HomeScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // v1.21.1：接上外部 modifier（预测性返回的底页视差）。
+    // 放在最外层 Box 上，于是整页（含流体背景、歌词、播放条）一起变换。
+    Box(Modifier.fillMaxSize().then(modifier)) {
         if (settings.fluidBackground) {
         // v1.19.42：修复「暂停时冻结背景动画」开关失效。
         //

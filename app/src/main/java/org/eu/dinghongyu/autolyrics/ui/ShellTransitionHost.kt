@@ -11,6 +11,7 @@ package org.eu.dinghongyu.autolyrics.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -123,6 +124,23 @@ internal fun <T> ShellTransitionHost(
     transitionKey: (T) -> String,
     /** 测试用：屏蔽层的语义标记，便于断言"动画结束后它不存在"。 */
     blockerTestTag: String = "transition_blocker",
+    /**
+     * v1.21.1：**瞬时切换**（不播转场动画）。
+     *
+     * ## 什么时候必须为 true
+     *
+     * 预测性返回手势提交后，页面已经被手势拖到 `d = 1`（完全离屏），
+     * 此刻切换页面如果再播一遍 spring 转场，就会出现"两套动画"：
+     * 手势已经把页拖走了，转场又把它滑一次 —— 观感是重复且卡顿。
+     *
+     * 因为 `d = 1` 时画面与新页面像素级一致，直接硬切是**不可见**的。
+     *
+     * ## 为什么用参数而不是让上层直接改 target
+     *
+     * 无动画切换需要 `EnterTransition.None + ExitTransition.None`，
+     * 那是 `transitionSpec` 的职责，只能在这里做。
+     */
+    instant: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
     // 唯一的一条 transition —— 内容动画与屏蔽层判据共用。
@@ -177,7 +195,17 @@ internal fun <T> ShellTransitionHost(
         ) { state -> ordinalNormalized(state) }
 
         transition.AnimatedContent(
-            transitionSpec = { shellTransitionSpec() },
+            transitionSpec = {
+                // v1.21.1：手势提交后的切换必须硬切（见 [instant] 的说明）。
+                // 用一个零时长 tween 而不是 EnterTransition.None：
+                // None 在某些版本下仍会让 AnimatedContent 走一遍尺寸动画，
+                // 而 tween(0) 是明确的"立即到位"。
+                if (instant) {
+                    (fadeIn(tween(0)) togetherWith fadeOut(tween(0)))
+                } else {
+                    shellTransitionSpec()
+                }
+            },
             contentKey = transitionKey,
         ) { t ->
             content(t)

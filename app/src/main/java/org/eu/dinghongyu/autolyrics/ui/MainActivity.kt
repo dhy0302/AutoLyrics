@@ -67,7 +67,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -447,59 +447,106 @@ private fun MainScaffold(
 
     // ---- v1.19.53：覆盖页的「App 内预测性返回」（官方文档对齐）----
     //
-    // 官方文档（developer.android.google.cn/guide/navigation/custom-back/
-    // predictive-back-gesture）：App 内的预测性返回 = 用 OnBackPressedCallback 的
-    // handleOnBackStarted / handleOnBackProgressed / handleOnBackCancelled
-    // 三段回调拿到**手势进度**，让页面内容跟着手指走——
-    // v1.19.51 只做了 manifest opt-in，页面在返回时仍是瞬间关闭，
-    // 这不是官方定义的预测性返回。
+    // v1.21.1：**改为单一 d 驱动的 iOS 式双层联动**。
     //
-    // 进度驱动的变换用官方示例的公式：页面按手势起始边缘的方向平移
-    // translationX = ±width × progress（从左边缘滑入 → 页面向左退，
-    // 从右边缘 → 向右退）。用 graphicsLayer 的 lambda 读进度状态：
-    // 只重绘图层不重组，跟手不卡。
+    // ## 改造前的三个硬伤（用户原话：「根本没有什么交互性跟手性」）
+    //
+    // ```kotlin
+    // override fun handleOnBackPressed() {
+    //     backProgress = 0f      // ① 手指在 40% 松手 → 瞬间弹回起点
+    //     nav.back()             // ② 再播一套独立的弹簧 → 两套动画交接
+    // }
+    // ```
+    // ③ 进度线性映射到 translationX，没过官方要求的减速插值（起步黏）。
+    // ④ 底页（歌词页）在 AnimatedContent 之外、**完全不参与变换**，
+    //    所以手势拖动时底下是一片静止 —— 没有「两层在动」的层次感。
+    //
+    // ## 现在：一个 d 驱动两层
+    //
+    //   顶页：translationX = edgeSign × width × d，圆角 20dp × d，投影 16dp × d
+    //   底页：translationX = -edgeSign × width × 0.25 × (1-d)，压暗 0.10 × (1-d)
+    //
+    // d=1 时底页正好在 0 位、压暗正好 0 → 提交后切换页面在数学上不可见。
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    var backEdgeSign by remember { mutableFloatStateOf(-1f) }
+    val backState = rememberPredictiveBackState()
+    val scope = rememberCoroutineScope()
+
+    // 手势进度 → 状态。用 `progress` 读取器，**不在组合期读值**（见类注释）。
     DisposableEffect(backDispatcher, nav.hasOverlay, predictiveBack) {
         val callback = object : OnBackPressedCallback(nav.hasOverlay) {
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                // 开关关闭 = 彻底旧版行为：不跟踪进度，返回瞬间完成。
                 if (!predictiveBack) return
-                // ⚠️ 属性名是 swipeEdge（不是 touchEdge），且是 Int 而非枚举。
-                // 官方文档的示例代码用的是 BackEvent.touchEdge 的 object 形式，
-                // 而 androidx 的兼容层 BackEventCompat 把两者拆开：
-                // 边缘叫 swipeEdge，值仍是 BackEventCompat.EDGE_LEFT / EDGE_RIGHT。
-                backEdgeSign = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) 1f else -1f
-                backProgress = 0f
+                // 可打断：若上一次 settle 还在收敛，这里会从当前值续拖。
+                backState.begin(backEvent.swipeEdge)
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
-                backProgress = backEvent.progress
+                backState.update(backEvent.progress)
             }
 
             override fun handleOnBackCancelled() {
-                // 手势取消（没滑过阈值）：页面弹回原位。
-                backProgress = 0f
+                // 手势取消：带惯性弹回，而不是瞬间清零。
+                backState.cancel(scope)
             }
 
             override fun handleOnBackPressed() {
-                // 手势提交：复位进度，交给 AnimatedContent 的弹簧退出动画。
-                backProgress = 0f
-                nav.back()
+                // ⭐ 关键：先让 d 收敛到 1，**再**切换页面。
+                //
+                // 因为 d=1 时覆盖页已离屏、底页视差归零，所以 onSettled 里的
+                // `nav.back()` 触发的转场与当前画面像素级一致 → 无跳变。
+                //
+                // 非手势来源（返回键 / EDGE_NONE）：不该播跟手动画，
+                // 直接同步返回，保持原有「按一下就走」的行为。
+                if (!predictiveBack || !backState.isGestureDriven) {
+                    nav.back()
+                    return
+                }
+                backState.commit(scope) { nav.back() }
             }
         }
         backDispatcher?.addCallback(callback)
         onDispose { callback.remove() }
     }
 
-    /** 预测性返回进度驱动的变换层（挂在覆盖页内容上，见上面的说明）。 */
+    /**
+     * 顶页的进度驱动变换。
+     *
+     * 全部在 `graphicsLayer` 的 lambda 里读 [PredictiveBackState.progress] ——
+     * 那是**绘制阶段读取**，不触发重组。这是跟手流畅的关键。
+     */
     val predictiveBackLayer = Modifier.graphicsLayer {
-        if (backProgress > 0f) {
-            translationX = backEdgeSign * size.width * backProgress
-            alpha = 1f - 0.25f * backProgress
-        }
+        val d = backState.progress
+        // ⚠️ 必须**无条件**写全部属性：graphicsLayer 的 lambda 每帧整段执行，
+        // 但如果我们只在 `d > 0` 时赋值，那么 d 回到 0 之后
+        // `shape`/`clip`/`shadowElevation` 会**停留在上一次的值** ——
+        // 表现为「返回完成后覆盖页仍是圆角、还被裁切」。
+        // 这类"残留属性"是最难查的一类 bug（静止帧看不出，重启后才消失）。
+        translationX = backState.edgeSign * size.width * d
+        // 圆弧随位移增长：纸张离开原位时的边缘提示（iOS 语义）。
+        // `RoundedCornerShape(Float)` 的单位是 **px**，所以先用 dp 转 px 再乘进度。
+        shape = RoundedCornerShape(20.dp.toPx() * d)
+        clip = d > 0f
+        alpha = 1f - 0.15f * d
+        // 投影只在真的离开时出现；静止时归零，避免长期占用合成层。
+        shadowElevation = 16.dp.toPx() * d
+    }
+
+    /**
+     * 底页（歌词页）的视差层。
+     *
+     * 静止时停在 -25%（被顶页挡住看不见），顶页离开时归位到 0。
+     *
+     * ⚠️ 只在**有覆盖页**时才施加（调用点用的是 `if (nav.hasOverlay)`）：
+     * 歌词页自己作为主界面时必须停在 0，否则会整体偏左 25%。
+     *
+     * 这里的 `if (d > 0f)` 是安全的 —— 因为 `translationX` 在 d=0 时
+     * 计算出来正好是 0，与"不赋值"等价，不存在残留问题。
+     * 但为了与上面保持一致的写法（少一个思考负担），仍显式写全。
+     */
+    val lyricsParallaxLayer = Modifier.graphicsLayer {
+        val d = backState.progress
+        translationX = -backState.edgeSign * size.width * 0.25f * (1f - d)
     }
 
     // ---- v1.8.3：把「歌词页是否在前台」同步给悬浮窗控制器 ----
@@ -558,6 +605,8 @@ private fun MainScaffold(
             // 右下角「设置」→「歌词页」进入。
             onOpenSources = { nav.openSources() },
             onOpenSettings = { nav.openSettingsDirectory() },
+            // v1.21.1：底页视差。只在有覆盖页时才生效（见该 modifier 的注释）。
+            modifier = if (nav.hasOverlay) lyricsParallaxLayer else Modifier,
         )
 
         val sub = nav.subPage
@@ -632,6 +681,13 @@ private fun MainScaffold(
                     ShellTarget.None -> "none"
                 }
             },
+            // v1.21.1：手势提交后页面已被拖到 d=1（完全离屏），
+            // 此时再播一遍 spring 转场就是"两套动画"。
+            // 因为 d=1 的画面与新页面像素级一致，硬切不可见。
+            //
+            // 只在 `isSettling`（手势提交收尾）时为 true；
+            // 普通点击导航仍走完整转场。
+            instant = backState.isSettling,
         ) { t ->
             when (t) {
                 // v1.19.53：三个覆盖页内容都挂预测性返回进度层——

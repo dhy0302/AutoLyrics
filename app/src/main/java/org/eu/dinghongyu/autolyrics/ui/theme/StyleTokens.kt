@@ -8,6 +8,7 @@
 
 package org.eu.dinghongyu.autolyrics.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Stable
@@ -139,4 +140,28 @@ object StyleTokens {
         dampingRatio = 1f,
         stiffness = 1600f,
     )
+
+    /* ---------------------- 预测性返回手势（v1.21.1） ---------------------- */
+
+    /**
+     * 预测性返回的手势缓动：`PathInterpolator(0, 0, 0, 1)`。
+     *
+     * ## 为什么手势进度不能直接线性使用
+     *
+     * Android 官方《预测性返回设计》明确要求：
+     *
+     * > 线性进度值可以从用户的手势导出，但**不应该直接用于预览动画**……
+     * > 使用 `STANDARD_DECELERATE` 令牌或 `PathInterpolator(0f, 0f, 0f, 1f)`
+     * > 为进度值提供数据。
+     *
+     * 原因：手指在起始阶段的有效位移很小（系统要判定方向），
+     * 若线性映射，页面在前 20% 的手势里几乎不动 —— 主观感受就是「黏」、
+     * 「拖不动」。这条曲线让起步更跟手、末段减速收尾。
+     *
+     * ## 为什么用 `CubicBezierEasing(0,0,0,1)` 而不是 `FastOutSlowInEasing`
+     *
+     * 前者正是官方给出的 `PathInterpolator(0,0,0,1)` 的等价表达。
+     * 后者是 `(0.4, 0, 0.2, 1)`，起步不如它灵敏。
+     */
+    val BackEase: CubicBezierEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
 }
