@@ -105,8 +105,12 @@ class ShellTransitionController {
      */
     fun beginGesture(swipeEdge: Int): Boolean {
         // 可打断：停掉可能还在跑的动画，但**保留当前 sep**。
+        //
+        // ⚠️ 只 cancel 协程，**不要**调 `anim.stop()` —— 那是 suspend 函数，
+        // 而本方法是从 `handleOnBackStarted`（同步回调）调用的，编译不过。
+        // cancel 掉 job 后动画就不再回写 _sep，效果等同于停下。
         job?.cancel()
-        anim.stop()
+        job = null
 
         isGestureDriven = swipeEdge != EDGE_NONE
         edgeSign = if (swipeEdge == EDGE_RIGHT) 1f else -1f
