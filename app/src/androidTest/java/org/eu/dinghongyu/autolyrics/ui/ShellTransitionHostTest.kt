@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,6 +158,7 @@ class ShellTransitionHostTest {
         compose.setContent {
             ShellTransitionHost(
                 target = target,
+                controller = remember { ShellTransitionController() },
                 transitionKey = { it },
             ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
@@ -212,7 +214,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -235,7 +241,11 @@ class ShellTransitionHostTest {
     @Test
     fun noBlocker_onFirstComposition() {
         compose.setContent {
-            ShellTransitionHost(target = "A", transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = "A",
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 Box(Modifier.fillMaxSize().testTag("page_$t"))
             }
         }
@@ -254,7 +264,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -298,7 +312,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -338,7 +356,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -384,7 +406,11 @@ class ShellTransitionHostTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CompositionLocalProvider(LocalUiStyle provides UiStyle.MIUIX) {
-                ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                     FakePage(tag = "page_$t", label = t, clicks = clicks)
                 }
             }
@@ -422,7 +448,11 @@ class ShellTransitionHostTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CompositionLocalProvider(LocalUiStyle provides UiStyle.MIUIX) {
-                ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+                ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                     FakePage(tag = "page_$t", label = t, clicks = clicks)
                 }
             }
@@ -463,7 +493,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -493,7 +527,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
@@ -520,7 +558,11 @@ class ShellTransitionHostTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ShellTransitionHost(target = target, transitionKey = { it }) { t ->
+            ShellTransitionHost(
+                target = target,
+                controller = remember { ShellTransitionController() },
+                transitionKey = { it },
+            ) { t ->
                 FakePage(tag = "page_$t", label = t, clicks = clicks)
             }
         }
