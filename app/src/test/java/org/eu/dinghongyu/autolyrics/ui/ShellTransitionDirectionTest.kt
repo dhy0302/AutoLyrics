@@ -54,7 +54,7 @@ class ShellTransitionDirectionTest {
     private fun popOldLeft(p: Float): Float = width * p
 
     /** pop（返回）：新页从**整屏外**（`-width`）滑入到 0。v1.21.6 由 `-width/4` 改来。 */
-    private fun popNewLeft(p: Float): Float = -width.toFloat() * (1f - p)
+    private fun popNewLeft(p: Float): Float = -width.toFloat() + width * p
 
     /** push（进入）：旧页左退 30%。 */
     private fun pushOldLeft(p: Float): Float = -(width * 3 / 10f) * p

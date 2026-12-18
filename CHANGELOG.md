@@ -29,6 +29,48 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.154 · build232
+
+### Page transitions rewritten from scratch / 转场动画完全重写
+
+**English**
+
+The transitions are no longer built on `AnimatedContent`. It had three
+behaviours we could not control from outside — a size animation that also
+clipped the container, a stacking order that could only be set for the incoming
+page, and default top-start alignment — and together they kept dragging the
+animation out of shape no matter how the parameters were tuned.
+
+The two pages are now positioned directly: the outgoing page moves a full
+screen to the right, the incoming page arrives from a full screen to the left,
+on a single shared 300 ms timeline. Their edges meet exactly at every point, so
+there is no possible gap, and neither page changes opacity — the lyrics page
+underneath cannot show through.
+
+The outgoing page is now drawn on top. That is the order you actually want when
+going back: the page you are leaving should be the one you see sliding away.
+
+Page state is preserved across transitions, so scroll positions and expanded
+sections survive.
+
+**中文**
+
+转场不再建立在 `AnimatedContent` 上。它有三个无法从外部控制的行为——会额外裁剪
+容器的尺寸动画、只能为进入页设置层叠顺序、以及默认的左上对齐——参数怎么调都会被
+它们带偏。
+
+现在两页是直接定位的：离开的页整屏右移，进入的页从整屏之外由左侧进来，共用一条
+300ms 时间轴。两页边缘在每一刻都恰好相接，因此不可能出现缝隙；两层也都不改变
+不透明度，底下的歌词页透不出来。
+
+离开的那一页现在画在上面。返回时本来就该是这个顺序：你正离开的那一页才是你应该
+看着它滑走的那一张。
+
+页面状态在转场之间会保留，滚动位置和展开状态不会丢失。
+
+---
+
+
 ## v1.19.153 · build231
 
 ### Page transitions rebuilt to match standard implementations / 页面转场按标准做法重写
