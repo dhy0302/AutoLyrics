@@ -29,6 +29,34 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.151 · build229
+
+### Predictive back: interruptible, edge swipes pass the lock / 预测性返回：可打断、边缘滑动穿透交互锁
+
+**English**
+
+You can now grab the back gesture again while the page is still sliding away.
+Before, the whole closing animation locked the screen, so a second swipe did
+nothing until it finished.
+
+The lock still blocks taps during that window, because that is exactly how the
+wrong page used to get opened — tapping the corner buttons mid-transition used
+to hit the page underneath. Edge swipes are let through; taps are not. A finger
+that starts at the screen edge is by definition starting a back gesture, not
+pressing a button, so allowing it cannot bring that bug back.
+
+**中文**
+
+页面还在滑走的过程中，现在可以再次抓住返回手势继续拖。之前整段收起动画会把
+屏幕锁住，第二次滑动要等它结束才有反应。
+
+这段时间里点击仍然被拦住，因为那正是过去「点错页」的成因——转场中途点右下角
+按钮会点到下面那一页。边缘滑动放行，点击不放行。手指从屏幕边缘起手，按定义
+是在开始返回手势而不是在按按钮，所以放行它不会让那个 bug 回来。
+
+---
+
+
 ## v1.19.150 · build228
 
 ### Predictive back: flick detection / 预测性返回：快速甩动判定

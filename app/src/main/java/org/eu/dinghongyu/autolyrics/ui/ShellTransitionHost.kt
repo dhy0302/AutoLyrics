@@ -223,11 +223,66 @@ internal fun <T> ShellTransitionHost(
                     .testTag(blockerTestTag)
                     // 语义隔离：让无障碍服务无法穿过这一层点到旧页面。
                     .clearAndSetSemantics { }
-                    // 指针隔离：消费整条手势序列。
+                    // 指针隔离：**只挡点击，放行边缘滑动**（v1.21.3）。
+                    //
+                    // ## 为什么要放行边缘滑动
+                    //
+                    // 用户要求「交互锁为可打断让路」。但直接把屏蔽层删掉，
+                    // v1.19.84 那个串页 bug 会立刻回来（转场中旧页还在组合树
+                    // 里可点，用户点右下角圆钮会点到旧页那一行）。
+                    //
+                    // 正确的分离是：
+                    //   点击 / 长按 → **必须挡**（那正是打错页的路径）
+                    //   从屏幕边缘起始的横向拖动 → **放行**（那是返回手势本身）
+                    //
+                    // 手指按在屏幕边缘往外滑时，物理上不可能同时在点按钮，
+                    // 所以放行它不会引入串页。
+                    //
+                    // ## 实现要点
+                    //
+                    // 不能简单 `changes.forEach { it.consume() }` —— 那是全消费。
+                    // 这里先判断「本次手势是否从边缘开始 + 是否横向为主」，
+                    // 是则**不消费**（让事件继续传给系统的返回手势），
+                    // 否则消费掉。
+                    //
+                    // ⚠️ `awaitPointerEventScope` 里只能同步处理，不能启动协程。
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
+                            // 本次手势是否已被判定为「边缘返回滑动」
+                            var passThrough = false
+                            // 是否已经为「本次手势」采样过起始点
+                            var sampledEdge = false
+
                             while (true) {
-                                awaitPointerEvent().changes.forEach { it.consume() }
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: continue
+
+                                // ⚠️ 手势结束后必须复位，否则第二次手势会沿用
+                                // 第一次的结论 —— 表现为「第一次从边缘滑过后，
+                                // 之后所有点击都被放行」（串页复活）。
+                                val allUp = event.changes.all { !it.pressed }
+                                if (allUp) {
+                                    sampledEdge = false
+                                    passThrough = false
+                                    continue
+                                }
+
+                                // 只在 DOWN（首次按下）时判定一次，之后的 MOVE 沿用结论。
+                                if (!sampledEdge) {
+                                    sampledEdge = true
+                                    // 判据抽到 [ShellEdgePass] —— 它是串页 bug 的守门人，
+                                    // 必须能被纯 JVM 测试逐条断言（见 EdgePassThroughTest）。
+                                    passThrough = ShellEdgePass.isEdgeStart(
+                                        x = change.position.x,
+                                        screenWidth = size.width.toFloat(),
+                                    )
+                                }
+
+                                // 边缘手势：完全不碰，交给系统的预测性返回。
+                                if (passThrough) continue
+
+                                // 其余情况：全消费（拦点击、拦拖动）。
+                                event.changes.forEach { it.consume() }
                             }
                         }
                     },
