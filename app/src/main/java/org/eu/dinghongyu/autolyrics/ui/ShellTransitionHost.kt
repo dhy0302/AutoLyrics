@@ -129,10 +129,17 @@ internal fun <T> ShellTransitionHost(
         // ---- 底层：正在进入的那一页 ----
         //
         // 两种来源：
-        //  - 已提交的转场：outgoing 是被换下的旧页 ⇒ 底层画它
-        //  - 手势拖动中（未提交）：previewTarget 是"将会到的那一层"
-        //    ⇒ 底层画 preview，上层画 displayed（当前页）
-        val under: T? = outgoing ?: previewTarget
+        // ⚠️ 两种状态下「谁在底层」是不同的：
+        //
+        // | 状态 | 上层（滑走） | 底层（进来） |
+        // | --- | --- | --- |
+        // | 转场中（outgoing != null） | outgoing（旧页） | **displayed（新页）** |
+        // | 手势中（outgoing == null） | displayed（当前页） | **previewTarget** |
+        //
+        // 第一版写成 `under = outgoing ?: previewTarget` —— 转场时底层
+        // 取了 outgoing（旧页），于是 displayed（新页）**从未被渲染**，
+        // 5 项测试报"找不到 page_B-button"。
+        val under: T? = if (outgoing != null) displayed else previewTarget
         val underKey = under?.let { transitionKey(it) }
 
         Box(
@@ -153,7 +160,7 @@ internal fun <T> ShellTransitionHost(
 
         // ---- 上层：当前页（zIndex 更高，永远在上） ----
         val top: T = outgoing ?: displayed
-        val topKey = if (outgoing != null) transitionKey(outgoing!!) else currentKey
+        val topKey = if (outgoing != null) transitionKey(top) else currentKey
         Box(
             Modifier
                 .fillMaxSize()
