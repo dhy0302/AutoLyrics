@@ -29,6 +29,54 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.148 · build226
+
+### Interaction polish: transition without bounce, tap haptics, back-stack fix / 交互打磨：转场去回弹、点击触觉、返回层级修复
+
+**English**
+
+Transition. Page transitions no longer bounce. The springs used for navigation
+were under-damped (0.8 / 0.75 ratio), which made the whole page overshoot its
+landing position by 2–4% and spring back. Navigation now uses a critically
+damped spring (ratio 1.0), so the motion settles without ever crossing the
+target. Opacity also got its own spring — fading is an "effects" motion and
+must never overshoot. The displacement was reworked to match iOS: the incoming
+page slides in a full screen width while the outgoing page steps back only 30%
+and fades, instead of both pages travelling at different speeds for the same
+duration. Total duration drops from roughly 436 ms (700 ms on the Miuix style)
+to about 344 ms, so the UI also becomes tappable sooner after going back.
+
+Tap haptics (new, off by default). A light vibration on four discrete actions:
+toggling a switch, picking an option, crossing a slider notch, and tapping the
+overlay toolbar. Sliders only buzz when the value crosses a notch — buzzing on
+every callback would make a single drag rattle continuously and tell you
+nothing. Turn it on in Settings → Appearance → Display & interaction → System
+interaction. This is unrelated to Labs → Music haptics, which follows the music.
+
+Back navigation fix. Returning from a detail page that was opened via Display &
+interaction landed on Appearance one level too high. It now returns to the page
+you actually came from. All other paths behave exactly as before.
+
+**中文**
+
+转场。页面切换不再回弹。原先导航用的弹簧阻尼偏低（0.8 / 0.75），整页落点
+会过冲 2~4% 再弹回。现在改用临界阻尼（1.0），位移单调收敛、不越过目标。
+透明度也换成了它自己的弹簧——淡入淡出属于「效果」类动效，本就不该过冲。
+位移比例同时改成 iOS 的做法：新页整屏滑入，旧页只后退 30% 并淡出，不再是
+两页速度差 4 倍却用同样时长。总时长从约 436ms（Miuix 风格 700ms）降到约
+344ms，返回后也能更早点击。
+
+点击触觉（新增，默认关闭）。四类离散操作给一次轻震：切开关、选选项、
+滑条跨档、点悬浮窗工具栏。滑条只在跨过档位时震——每次回调都震会让一次拖动
+从头麻到尾，且完全无法判断移动了几档。开关在 设置 → 外观 → 显示与交互 →
+系统交互。与「实验室 → 音乐触感」无关，那套是跟随音乐节奏的。
+
+返回层级修复。从「显示与交互」进入的详细页，返回时会错误地跳到「外观」
+（跳过一层）。现在回到实际来源页。其余路径行为完全不变。
+
+---
+
+
 ## v1.19.147 · build225
 
 ### Fixes: missing import for Surface / Surface 少了 import
