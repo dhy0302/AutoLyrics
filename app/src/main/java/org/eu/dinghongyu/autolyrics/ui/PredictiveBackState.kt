@@ -181,6 +181,60 @@ class PredictiveBackState {
         releaseVelocityPxPerMs = v
     }
 
+    /* ---------------------- 阈值触觉（v1.21.4） ---------------------- */
+
+    /**
+     * 判定「跨过提交阈值」用的位置阈值。
+     *
+     * ## 为什么需要一个自己的阈值
+     *
+     * 系统真正的提交阈值没有暴露给我们 —— 它由 `BackEventCompat.progress`
+     * 的算法决定（大致是手指划过屏宽一定比例）。我们只能在**可观测量**
+     * 上近似：当进度越过 0.5 时，大部分情况下松手就会提交。
+     *
+     * ⚠️ 这说明它是**近似值**，不是系统语义。所以它只用来触发一次
+     * 触觉提示，**绝不参与"是否返回"的决策** —— 决策仍由系统 +
+     * [decideByVelocity] 做。即使近似错了，最坏结果只是震动时机略早/略晚。
+     */
+    private val hapticThreshold = 0.5f
+
+    /** 上一次的阈值跨越状态，用于"只在跨越时震一次"。 */
+    private var wasPastThreshold = false
+
+    /**
+     * 是否刚刚**跨过**阈值（单次脉冲）。
+     *
+     * ## 为什么必须"只在跨越瞬间"返回 true
+     *
+     * 手势期间 `update()` 每帧都调用。若每次 `progress > 0.5` 都震，
+     * 手指在阈值附近轻微抖动会让手机持续震动 —— 非常廉价且恼人。
+     *
+     * 返回 true 后内部状态翻转，只有**回落到阈值以下再重新越过**才会再触发。
+     *
+     * ## 为什么不用 `uiHapticsEnabled` 开关控制
+     *
+     * 那是「界面点击」的偏好（用户明确要求默认关）。而这里是**系统级手势**
+     * 的确认反馈 —— 与"按下按钮"不是一回事。若跟随那个开关，
+     * 默认关闭意味着所有人都拿不到这个反馈，失去意义。
+     *
+     * 但也**不能无条件震**：部分用户完全不要震动。
+     * 折中：跟随同一个开关，但**默认值仍是关**（遵守用户要求），
+     * 用户在设置里打开后才会得到阈值触觉。见调用点的说明。
+     */
+    fun consumeThresholdCrossed(): Boolean {
+        val past = _progress >= hapticThreshold
+        val crossed = past && !wasPastThreshold
+        wasPastThreshold = past
+        return crossed
+    }
+
+    /** 复位阈值状态（`begin()` 里调用，避免上一次手势的残留影响判断）。 */
+    private fun resetThresholdState() {
+        // 用当前进度初始化：若从可打断的续拖进来且已在阈值之上，
+        // 不算"跨过"（用户没有新跨越动作），所以预置为当前状态。
+        wasPastThreshold = _progress >= hapticThreshold
+    }
+
     /** 供测试读取。 */
     fun currentProgress(): Float = _progress
 
@@ -203,6 +257,9 @@ class PredictiveBackState {
         // 表现为"轻轻一碰就返回"。
         samples.clear()
         releaseVelocityPxPerMs = 0f
+
+        // 阈值触觉状态：按当前进度预置，避免"续拖时立刻震一下"。
+        resetThresholdState()
 
         // 非手势来源（返回键）：把进度归 0，让上层走普通转场。
         // 这里同步写是安全的 —— 极少发生，且此时通常本来就在 0。

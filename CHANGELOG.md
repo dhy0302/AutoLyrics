@@ -54,6 +54,24 @@ pressing a button, so allowing it cannot bring that bug back.
 按钮会点到下面那一页。边缘滑动放行，点击不放行。手指从屏幕边缘起手，按定义
 是在开始返回手势而不是在按按钮，所以放行它不会让那个 bug 回来。
 
+
+### Threshold haptic / 跨过阈值时轻震
+
+**English**
+
+There is now a single short vibration the moment a back swipe passes the point
+where releasing will go back. It fires once per crossing — not continuously —
+so resting a finger near that point does not make the phone buzz.
+
+This follows the same "tap haptics" switch in Settings, which is off by default.
+If you never turned that on, nothing changes for you here.
+
+**中文**
+
+返回手势划过「松手即返回」的那个临界点时，现在会有一次很轻的震动。
+每次跨越只震一下、不是持续震动——所以手指停在临界点附近不会让手机一直嗡嗡。
+
+它跟随设置里那个「点击触觉反馈」开关，默认关闭。你若从没打开过，这里不会有任何变化。
 ---
 
 

@@ -50,7 +50,7 @@ class EdgePassThroughTest {
     fun leftEdgeStart_passesThrough() {
         assertTrue("左边缘 0px 应放行", isEdgeStart(0f, screenWidth))
         assertTrue("左边缘 40px 应放行", isEdgeStart(40f, screenWidth))
-        assertTrue("左边缘刚好处在带宽边界应放行", isEdgeStart(72f, screenWidth))
+        assertTrue("左边缘刚好处在带宽边界应放行", isEdgeStart(ShellEdgePass.EDGE_WIDTH_PX, screenWidth))
     }
 
     @Test
@@ -59,7 +59,7 @@ class EdgePassThroughTest {
         assertTrue("右边缘内侧应放行", isEdgeStart(screenWidth - 40f, screenWidth))
         assertTrue(
             "右边缘带宽边界应放行",
-            isEdgeStart(screenWidth - 72f, screenWidth),
+            isEdgeStart(screenWidth - ShellEdgePass.EDGE_WIDTH_PX, screenWidth),
         )
     }
 
@@ -81,10 +81,10 @@ class EdgePassThroughTest {
     /** 刚越过带宽 1px 就应转为拦截，边界不能松。 */
     @Test
     fun justOutsideEdge_isBlocked() {
-        assertFalse("左边缘外 1px 必须拦截", isEdgeStart(73f, screenWidth))
+        assertFalse("左边缘外 1px 必须拦截", isEdgeStart(ShellEdgePass.EDGE_WIDTH_PX + 1f, screenWidth))
         assertFalse(
             "右边缘外 1px 必须拦截",
-            isEdgeStart(screenWidth - 73f, screenWidth),
+            isEdgeStart(screenWidth - ShellEdgePass.EDGE_WIDTH_PX - 1f, screenWidth),
         )
     }
 

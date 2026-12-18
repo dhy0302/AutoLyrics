@@ -345,4 +345,89 @@ class PredictiveBackStateTest {
             0.0001f,
         )
     }
+
+    // ---------------- 阈值触觉（v1.21.4） ----------------
+
+    /**
+     * ⭐ 阈值触觉**只在跨越瞬间**触发一次。
+     *
+     * 手势期间 `update()` 每帧调用。若每次 `progress > 阈值` 都返回 true，
+     * 手指在阈值附近轻微抖动会让手机持续震动 —— 廉价且恼人。
+     */
+    @Test
+    fun threshold_crossesOnlyOnce() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+
+        // 从 0 逐步升到阈值以下：不应触发
+        s.update(0.1f)
+        assertFalse("阈值以下不应触发", s.consumeThresholdCrossed())
+        s.update(0.3f)
+        assertFalse("仍未过阈值", s.consumeThresholdCrossed())
+
+        // 跨过阈值：触发一次
+        s.update(0.9f)
+        assertTrue("首次跨过应触发", s.consumeThresholdCrossed())
+
+        // 继续上升：不应重复触发
+        s.update(0.95f)
+        assertFalse("已在上方，不应重复震", s.consumeThresholdCrossed())
+        s.update(1.0f)
+        assertFalse("仍不应重复震", s.consumeThresholdCrossed())
+    }
+
+    /** 回落到阈值以下再重新越过，应该再次触发（用户确实又跨了一次）。 */
+    @Test
+    fun threshold_reTriggersAfterFallingBack() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+
+        s.update(0.9f)
+        assertTrue("首次跨过", s.consumeThresholdCrossed())
+
+        s.update(0.1f)   // 回到下方
+        assertFalse("回落本身不触发", s.consumeThresholdCrossed())
+
+        s.update(0.9f)   // 再次跨过
+        assertTrue("再次跨过应再触发", s.consumeThresholdCrossed())
+    }
+
+    /**
+     * ⭐ 可打断续拖时，**不应立刻补震一次**。
+     *
+     * 场景：手势拖到 60%（已震过）→ 松手提交 → 中途又按住继续拖。
+     * 此时 `begin()` 里若把 wasPastThreshold 预置成 false，
+     * 第一个 update 就会"跨过阈值"再震一次 —— 用户会觉得莫名多了一下。
+     *
+     * 正确行为：按当前进度预置状态，续拖时已在阈值之上 → 不震。
+     */
+    @Test
+    fun threshold_doesNotFireImmediatelyOnInterruption() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.update(0.9f)
+        assertTrue("首次跨过", s.consumeThresholdCrossed())
+
+        // 可打断：中途再次按下，进度保留在 0.9
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        assertTrue("前置条件：进度应保留", s.currentProgress() > 0.5f)
+
+        // 续拖的第一帧：不应因为"已在阈值上"而补震
+        s.update(0.9f)
+        assertFalse("续拖不应立刻补震一次", s.consumeThresholdCrossed())
+    }
+
+    /**
+     * `EDGE_NONE`（返回键）路径不应产生任何阈值触觉。
+     *
+     * 那种情况没有跟手过程，震一下毫无意义。
+     */
+    @Test
+    fun threshold_notTriggeredForEdgeNone() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_NONE)
+        s.update(0.9f)   // 应被忽略（不在手势中）
+
+        assertFalse("返回键路径不应触发阈值触觉", s.consumeThresholdCrossed())
+    }
 }

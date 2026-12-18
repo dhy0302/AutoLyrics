@@ -471,8 +471,19 @@ private fun MainScaffold(
     val backState = rememberPredictiveBackState()
     val scope = rememberCoroutineScope()
 
+    // v1.21.4：阈值触觉。
+    //
+    // `backHaptic` 是一个 `() -> Unit`，内部已判断用户开关；
+    // 但这里还要单独取一个布尔值，因为回调对象是在 DisposableEffect 里
+    // 捕获的 —— 若直接依赖 lambda，开关变化不会让回调重建，
+    // 会出现"改了设置但手感不变"。
+    val backHaptic = rememberUiHaptics()
+    val uiHaptics = SettingsStore.settings.collectAsState().value.uiHapticsEnabled
+
     // 手势进度 → 状态。用 `progress` 读取器，**不在组合期读值**（见类注释）。
-    DisposableEffect(backDispatcher, nav.hasOverlay, predictiveBack) {
+    // ⚠️ `uiHaptics` 必须在 key 里：回调对象捕获了它，
+// 若不在 key 里，用户改了开关后捕获的仍是旧值（改了设置手感不变）。
+    DisposableEffect(backDispatcher, nav.hasOverlay, predictiveBack, uiHaptics) {
         val callback = object : OnBackPressedCallback(nav.hasOverlay) {
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
@@ -493,6 +504,18 @@ private fun MainScaffold(
                 }.onFailure {
                     // 某些 ROM 的 BackEventCompat 构造异常会抛，退化为纯跟手。
                     backState.update(backEvent.progress)
+                }
+
+                // v1.21.4：跨过提交阈值时给一次轻震。
+                //
+                // 只在**跨越瞬间**触发（consumeThresholdCrossed 内部会翻转状态），
+                // 否则手指在阈值附近抖动会让手机持续震动。
+                //
+                // ⚠️ 受用户开关控制：`uiHapticsEnabled` 默认关闭，
+                // 与「界面点击触觉」共用同一个偏好 —— 因为对用户而言
+                // "要不要震动"是一个整体偏好，拆成两个开关只会让人困惑。
+                if (uiHaptics && backState.consumeThresholdCrossed()) {
+                    backHaptic()
                 }
             }
 
