@@ -29,6 +29,44 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.149 · build227
+
+### Predictive back: real finger tracking, parallax and rounded corners / 预测性返回：真正跟手、底层视差与圆角
+
+**English**
+
+The back gesture now follows your finger instead of jumping. Three separate
+faults made it feel dead: the position was reset to zero the moment you let go
+(so the page snapped back before sliding away), the finger-tracking used a
+different travel ratio than the closing animation, and the raw gesture progress
+was fed straight into the animation without the deceleration curve Android
+asks for — which is why the first stretch of a swipe barely moved anything.
+
+All three are fixed. Releasing mid-swipe now continues from wherever the page
+already is. The page edge also grows rounded corners and a shadow as it leaves,
+and the lyrics page underneath slides in from the side instead of sitting
+still, so there are two layers moving rather than one.
+
+Returning with the three-button navigation bar or a hardware back key
+deliberately does not play the swipe animation — there is no finger to follow,
+and faking one looks wrong.
+
+**中文**
+
+返回手势现在真正跟随手指，不再先弹回再滑走。之前有三处独立的缺陷：松手瞬间
+把进度清零（于是页面先回到起点再往外滑）、跟手与收起动画用了不同的位移比例、
+以及把系统给的原始进度直接喂给动画而没过 Android 要求的减速曲线——最后这条
+正是「刚滑的时候几乎不动」的原因。
+
+三处都已修好。滑到一半松手会从页面当前的位置继续。页面离开时边缘会长出圆角
+和投影，底下的歌词页同时从侧面滑入而不是静止不动，因此是两层在动而不是一层。
+
+用三键导航的返回键或硬件返回键时，故意不播放滑动动画——没有手指可跟，
+硬造一个反而怪。
+
+---
+
+
 ## v1.19.148 · build226
 
 ### Interaction polish: transition without bounce, tap haptics, back-stack fix / 交互打磨：转场去回弹、点击触觉、返回层级修复
