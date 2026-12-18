@@ -24,9 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import org.eu.dinghongyu.autolyrics.ui.theme.LocalUiStyle
 import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
-import org.eu.dinghongyu.autolyrics.data.UiStyle
 
 /**
  * 覆盖层转场外壳 —— 带**转场期间的完整交互锁**。
@@ -46,7 +44,7 @@ import org.eu.dinghongyu.autolyrics.data.UiStyle
  * | --- | --- | --- |
  * | 指针 | `pointerInput` 消费 DOWN/MOVE/UP 全序列 | 手指触摸、滑动 |
  * | **语义** | `clearAndSetSemantics {}`（v1.19.90 新增） | **TalkBack 的 OnClick** |
- * | **时序** | 跟随**真实动画状态**（v1.19.90 重做） | 两种风格各自的弹簧时长 |
+ * | **时序** | 跟随**真实动画状态**（v1.19.90 重做） | 动画实际运行的那段时间 |
  *
  * ### 语义层面为什么必须补
  *
@@ -130,9 +128,12 @@ internal fun <T> ShellTransitionHost(
     // 唯一的一条 transition —— 内容动画与屏蔽层判据共用。
     val transition = updateTransition(targetState = target, label = "shell")
 
-    // 风格分派必须在这里读（而不是在 transitionSpec 里写死）：
-    // 用户选了 MIUIX 就该拿到 MIUIX 的弹簧。
-    val uiStyle = LocalUiStyle.current
+    // ⚠️ v1.21.0：**不再读 LocalUiStyle**。
+    //
+    // 转场规格已改为两种风格共用一套（见 [shellTransitionSpec] 的 KDoc）。
+    // 这里保留一行空注释而不是删掉这个位置，是为了提醒：
+    // 若将来恢复风格分派，弹簧的选择必须同时改 [shellTransitionSpec]
+    // 与下面的 runningSpec —— 两者不同源会造成屏蔽层与动画错位。
 
     Box(modifier.fillMaxSize()) {
         // ⚠️ 这里是 `Transition<T>.AnimatedContent`（扩展函数重载），
@@ -159,17 +160,24 @@ internal fun <T> ShellTransitionHost(
         // 一定触发动画；同一 target 恒得同值 → 不会因重组重启动画。
         //
         // ⚠️ 取值 lambda 必须**纯**（每帧都会执行），不能在里面改状态。
-        val styleSpec = when (uiStyle) {
-            UiStyle.M3E -> StyleTokens.m3eSpring()
-            UiStyle.MIUIX -> StyleTokens.styleSpring()
-        }
+        // ⭐ v1.21.0：**必须与 [shellTransitionSpec] 用同一条弹簧**。
+        //
+        // 改前这里跟着风格分派走（m3eSpring / styleSpring），因为那时
+        // 真实转场也是这两条。现在真实转场统一改成 [StyleTokens.pageSpring]
+        // （临界阻尼 1f/700，settle≈300ms），这条兜底动画若还留在
+        // 0.8/380（≈436ms），会比真实动画**多跑 136ms** ——
+        // 后果是屏蔽层比动画晚撤，用户会觉得"动画结束了但点不动"。
+        //
+        // 反方向（兜底比真实短）更糟：会漏屏蔽 → 串页复活。
+        // 所以两者必须共用同一个来源，这里不能留独立分支。
+        val runningSpec = StyleTokens.pageSpring()
         transition.animateFloat(
-            transitionSpec = { styleSpec },
+            transitionSpec = { runningSpec },
             label = "shellRunningTick",
         ) { state -> ordinalNormalized(state) }
 
         transition.AnimatedContent(
-            transitionSpec = { shellTransitionSpec(uiStyle) },
+            transitionSpec = { shellTransitionSpec() },
             contentKey = transitionKey,
         ) { t ->
             content(t)
@@ -201,42 +209,72 @@ internal fun <T> ShellTransitionHost(
 }
 
 /**
- * 按 UI 风格产出一套转场动画规格。
+ * 产出页面转场动画规格（两种风格共用，v1.21.0 起不再按风格分派）。
  *
- * ## 为什么必须分派（v1.19.90 修复的回归）
+ * ## v1.21.0：改为「临界阻尼 + iOS 式双层位移」（用户明确要求）
  *
- * v1.19.84 抽出本组件时漏掉了原来 `MainActivity` 里的 `when (uiStyle)`，
- * 两种风格都被强制用 M3E 弹簧，`styleSpringOffset()` 因此变成**零调用**。
- * 那是真实的功能回归：用户选 MIUIX 却拿到 M3E 的动效语言。
+ * ### 改前的问题（三处叠加）
  *
- * 而且两种弹簧时长不同，**直接决定交互锁是否覆盖完整动画** ——
- * 所以这个分派不只是观感，是正确性的一部分。
+ * | 问题 | 表现 |
+ * --- | --- |
+ * | 阻尼 0.8 / 0.75 → 2%~4% 过冲 | **整页落点反向越界再弹回** —— 用户说的「来回弹」 |
+ * | 透明度复用位移弹簧 | alpha 被 clamp，淡出尾部截断 → 「淡到一半突然没了」 |
+ * | 新页 1/4 屏、旧页整屏，**时长相同** | 旧页速度是新页 4 倍，两个动作不在同一节奏 |
  *
- * | 风格 | dampingRatio | stiffness | 大致时长 |
- * | --- | --- | --- | --- |
- * | M3E | 0.8 | 380 | ≈350~420ms |
- * | MIUIX | 0.75 | StiffnessMediumLow (400) | ≈450~700ms |
+ * 另外返回时 `HomeScreen` 是常驻底板、在 `AnimatedContent` 之外，
+ * **完全不参与转场** → 只有一页在动，没有层次感。
  *
- * 因为屏蔽层现在跟随 `isRunning`（而不是固定时长），
- * 两种风格都能被完整覆盖，不需要为 MIUIX 单独调一个更大的常数。
+ * ### 现在的规格
+ *
+ * ```
+ * 新页：整屏宽滑入（it）        + 淡入（effects 弹簧）
+ * 旧页：反向 30%（-it * 3/10）  + 淡出（effects 弹簧）
+ * ```
+ *
+ * 这正是 iOS `UINavigationController` push/pop 的比例：
+ * 上层整屏进、下层只退 30% 并压暗，视觉主体是「新页扑面而来、
+ * 旧页退到后面去」，而不是「两个页面各走各的」。
+ *
+ * ### 为什么位移比例是 3/10 而不是 1/3
+ *
+ * 1/3 是改前的**退出**比例（且只作用于旧页、新页仅 1/4，方向反了）。
+ * 30% 是 iOS 视差的观感值：小于 25% 显得没退，大于 40% 会让人以为
+ * 旧页也要走完整个屏幕，反而失去"退到后面"的暗示。
+ *
+ * ### ⚠️ 旧页只退 30% 会不会重新引发串页？
+ *
+ * **不会**，因为交互隔离与位移量无关，由两个独立机制保证：
+ *
+ * 1. 屏蔽层跟随 `transition.isRunning` —— 转场期间所有指针与语义事件被吞掉；
+ * 2. 转场结束时 `AnimatedContent` 把旧 content **从组合树移除**，节点销毁，不可能再命中。
+ *
+ * v1.19.84 的串页根因是「旧页仍留在组合树里且没有屏蔽层」，
+ * 不是「旧页位移不够」。当时把退出改成全宽只是**保守的额外保险**，
+ * 并不是修复本身（详见 `docs/NAV_TRANSITION_REPORT.md` 第二节）。
+ *
+ * 已按此结论复核过 `ShellTransitionHostTest` 的 6 项真实触摸测试，
+ * 它们断言的正是"点击不穿透"，与位移比例正交。
+ *
+ * ### 两种风格共用同一套转场（有意为之）
+ *
+ * 导航动效应当一致、克制。风格差异保留在按压缩放与错峰入场上
+ * （那两处仍走 [StyleTokens.m3eSpring] / [StyleTokens.styleSpring]）。
+ * 若将来要让 MIUIX 略慢一点，**只能调 stiffness，dampingRatio 必须保持 1f**。
  */
-private fun shellTransitionSpec(style: UiStyle): ContentTransform {
-    val offsetSpec = when (style) {
-        UiStyle.M3E -> StyleTokens.m3eSpringOffset()
-        UiStyle.MIUIX -> StyleTokens.styleSpringOffset()
-    }
-    val fadeSpec = when (style) {
-        UiStyle.M3E -> StyleTokens.m3eSpring()
-        UiStyle.MIUIX -> StyleTokens.styleSpring()
-    }
-    // 进入：从右 1/4 处弹入（视差）+ 淡入
-    // 退出：全宽滑出 + 淡出
-    //
-    // 全宽滑出（原为 it / 3）只是视觉配合，不是串页修复本身 ——
-    // 修复是上面那层屏蔽。但它有独立价值：屏蔽层撤销那一帧
-    // 旧页已不在可视区，不存在"刚撤就露出半截可点旧页"的边缘。
-    return (slideInHorizontally(offsetSpec) { it / 4 } + fadeIn(fadeSpec)) togetherWith
-        (slideOutHorizontally(offsetSpec) { it } + fadeOut(fadeSpec))
+private fun shellTransitionSpec(): ContentTransform {
+    val offsetSpec = StyleTokens.pageSpringOffset()
+    val fadeSpec = StyleTokens.pageFadeSpring()
+    return (
+        // 新页：整屏宽滑入（从右侧 -width 处到达 0）
+        slideInHorizontally(offsetSpec) { it } + fadeIn(fadeSpec)
+    ) togetherWith (
+        // 旧页：反向只退 30% 并淡出（iOS 视差退场）
+        //
+        // 写成 `-(it * 3) / 10` 而不是 `-it * 3 / 10`：两者结果相同（都是 -30%），
+        // 但前者的意图在阅读时不必先做一次符号推演。
+        // `it` 是整屏宽度（像素），Int 运算足够，不会溢出。
+        slideOutHorizontally(offsetSpec) { -(it * 3) / 10 } + fadeOut(fadeSpec)
+    )
 }
 
 /**

@@ -201,6 +201,8 @@ fun SwitchRow(
     // v1.19.48：Emil/Glass 风格下整行按压缩放；SALT 保持默认 ripple。
     val pressSource = remember { MutableInteractionSource() }
     val style = LocalUiStyle.current
+    // v1.21.0：整行可点，点击时给一次轻触觉（开关默认关，关时是空实现）。
+    val haptic = org.eu.dinghongyu.autolyrics.ui.rememberUiHaptics()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -210,7 +212,10 @@ fun SwitchRow(
                 interactionSource = pressSource,
                 // 按压反馈用 scale 表达，ripple 会和缩放打架（所有风格统一）。
                 indication = null,
-            ) { onCheckedChange(!checked) }
+            ) {
+                haptic()
+                onCheckedChange(!checked)
+            }
             .padding(horizontal = 16.dp, vertical = 13.dp),
     ) {
         Column(Modifier.weight(1f)) {
@@ -231,15 +236,26 @@ fun SwitchRow(
         Spacer(Modifier.width(12.dp))
         // v1.19.49：MIUIX 用 miuix Switch（MIUI 开关观感 + 拖动手势 + 触感反馈）。
         // 其余风格保持 M3 Switch。
+        //
+        // ⚠️ v1.21.0：右侧 Switch 是**独立命中区**，它自己的 `onCheckedChange`
+        // 不会冒泡到外层 Row 的 `clickable`。所以这里也要震一次，
+        // 否则「点文字行会震、点开关本体不震」—— 同一个开关两种手感。
+        //
+        // 不会重复震：点 Switch 时外层 clickable 收不到事件（Switch 消费了）；
+        // 点行内空白时 Switch 收不到。两者命中区互斥。
+        //
+        // 签名说明：`SwitchRow` 的 `onCheckedChange` 是 `(Boolean) -> Unit`，
+        // 改前直接把它传给 `Switch(onCheckedChange = ...)` 即可编译 ——
+        // 说明两个组件的回调签名一致，故这里包一层 lambda 同样类型安全。
         if (style == UiStyle.MIUIX) {
             MiuixSwitch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = { v -> haptic(); onCheckedChange(v) },
             )
         } else {
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = { v -> haptic(); onCheckedChange(v) },
                 colors = ivorySwitchColors(),
             )
         }
@@ -388,6 +404,31 @@ fun SliderRow(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
+    // v1.21.0：滑条跨过一档时给一次轻触觉。
+    //
+    // ## 为什么只在"跨档"时震，而不是每次 onValueChange
+    //
+    // 拖动一次会连续触发几十上百次 `onValueChange`。每次都震 =
+    // 手指一路麻，且完全无法从中判断"我到底移动了几档"。
+    // 只在**档位编号变化**时震，震动次数就等于用户实际拖过的档数，
+    // 触觉本身成了刻度的信息载体。
+    //
+    // ## steps = 0（连续滑条）怎么办
+    //
+    // 那种滑条没有离散刻度，逐帧震同样会麻。这里按"值跨越 5% 量程"算一档，
+    // 保证连续滑条也有可感知但不密集的节拍。
+    val haptic = org.eu.dinghongyu.autolyrics.ui.rememberUiHaptics()
+    var lastNotch by remember { mutableStateOf(Int.MIN_VALUE) }
+
+    // 纯函数：只读入参与稳定参数，不捕获任何 State，所以在组合体内声明是安全的
+    //（写成局部 fun 而非 composable lambda，不参与重组作用域）。
+    val rangeSpan = valueRange.endInclusive - valueRange.start
+    val notchCount = if (steps > 0) steps + 1 else 20
+    val notchOf: (Float) -> Int = { v ->
+        if (rangeSpan <= 0f) 0
+        else (((v - valueRange.start) / rangeSpan) * notchCount).toInt()
+    }
+
     // 把输入框里的文本提交成数值。非法输入直接放弃（保持原值），
     // 不弹错误提示——滑条旁边输入一个数字，输错时「没有反应」
     // 比弹一个对话框更少打扰。
@@ -504,7 +545,15 @@ fun SliderRow(
         Spacer(Modifier.height(2.dp))
         androidx.compose.material3.Slider(
             value = value,
-            onValueChange = onValueChange,
+            onValueChange = { v ->
+                // v1.21.0：跨档才震（详见上面 notchOf 的说明）。
+                val n = notchOf(v)
+                if (n != lastNotch) {
+                    lastNotch = n
+                    haptic()
+                }
+                onValueChange(v)
+            },
             valueRange = valueRange,
             steps = steps,
             colors = androidx.compose.material3.SliderDefaults.colors(
@@ -529,6 +578,9 @@ fun OptionGroup(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // v1.21.0：选中某项给一次轻触觉。只在该项**状态真的改变**时触发 ——
+    // 重复点已选中的项不再震，否则"点了个没变化的东西还震"会显得莫名其妙。
+    val haptic = org.eu.dinghongyu.autolyrics.ui.rememberUiHaptics()
     Column(modifier.fillMaxWidth()) {
         options.forEach { (label, value) ->
             val active = value == selected
@@ -541,7 +593,10 @@ fun OptionGroup(
                     .clickable(
                         interactionSource = pressSource,
                         indication = null,
-                    ) { onSelect(value) }
+                    ) {
+                        if (!active) haptic()
+                        onSelect(value)
+                    }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Box(

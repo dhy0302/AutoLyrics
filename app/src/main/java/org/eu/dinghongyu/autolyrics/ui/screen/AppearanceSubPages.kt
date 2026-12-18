@@ -410,9 +410,19 @@ fun DisplayAppearanceSettings(onOpenPage: (SettingsPage) -> Unit) {
     )
 
     // ---- 系统交互 ----
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        GroupHeader(tr("系统交互", "System interaction", "系統互動"))
-        SettingCard {
+    //
+    // v1.21.0：「点击触觉反馈」放在这里，而不是「实验室」或「高级」。
+    //
+    // 理由：这一组回答的是"App 怎么跟系统/硬件打交道"（返回手势、
+    // 震动），而触觉正好是硬件反馈；实验室里放的是「音乐触感」
+    // ——那是跟音乐节奏走的另一套，语义上不该混在同一组。
+    //
+    // ⚠️ 这一组原本整体包在 `SDK >= TIRAMISU` 里（因为返回手势要 33+）。
+    // 触觉 API 从 26 就有，**不能跟着那个条件**，否则低版本用户看不到。
+    // 所以改成"卡片里逐项判断"：卡片的显隐由是否有可见项决定。
+    GroupHeader(tr("系统交互", "System interaction", "系統互動"))
+    SettingCard {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             SwitchRow(
                 label = tr("预测性返回手势", "Predictive back gesture", "預測式返回手勢"),
                 subtitle = tr(
@@ -422,8 +432,26 @@ fun DisplayAppearanceSettings(onOpenPage: (SettingsPage) -> Unit) {
                 ),
                 checked = s.predictiveBack,
             ) { v -> SettingsStore.update { it.copy(predictiveBack = v) } }
+            // 分隔线只在两项都显示时才有意义（低版本没有返回手势那一行）
+            SettingDivider()
         }
+        SwitchRow(
+            label = tr("点击触觉反馈", "Tap haptics", "點擊觸覺回饋"),
+            subtitle = tr(
+                "切换开关、选择选项、拖动滑块时轻微震动；默认关闭",
+                "A light tap when toggling switches, picking options or crossing slider notches; off by default",
+                "切換開關、選擇選項、拖曳滑桿時輕微震動；預設關閉",
+            ),
+            checked = s.uiHapticsEnabled,
+        ) { v -> SettingsStore.update { it.copy(uiHapticsEnabled = v) } }
     }
+    HintText(
+        tr(
+            "与「实验室 → 音乐触感」是两套独立功能：这里只响应界面操作，不跟随音乐节奏。",
+            "Separate from Labs → Music haptics: this only responds to interface actions, not to music.",
+            "與「實驗室 → 音樂觸感」是兩套獨立功能：這裡只回應介面操作，不跟隨音樂節奏。",
+        ),
+    )
 
     // ---- 详细设置 ----
     GroupHeader(tr("详细设置", "Details", "詳細設定"))

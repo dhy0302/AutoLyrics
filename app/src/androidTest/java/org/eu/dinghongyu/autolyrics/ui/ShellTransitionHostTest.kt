@@ -171,10 +171,21 @@ class ShellTransitionHostTest {
         target = "B"
         // 推进到"转场中段"。
         //
-        // v1.19.90：屏蔽层现在跟随 `transition.isRunning`（真实动画状态），
-        // 不再有固定时长常量。M3E 弹簧（0.8 / 380）实际约 350~420ms，
-        // 推进 250ms 必定仍在转场中。
-        compose.mainClock.advanceTimeBy(250)
+        // v1.19.90：屏蔽层跟随 `transition.isRunning`（真实动画状态），
+        // 不再有固定时长常量。
+        //
+        // ⭐ v1.21.0：转场弹簧改为**临界阻尼 1f / 700**（`pageSpring`），
+        // Compose 估算 settle ≈ **344ms**；改前是 0.8/380 ≈ 436ms。
+        //
+        // 所以这里的推进量必须**跟着收小**：原来推进 250ms，在新弹簧下
+        // 只剩约 94ms 余量，一旦不同 ROM 的帧时钟略快就会越过动画末尾，
+        // 断言"仍在转场中"就会假失败。
+        //
+        // 取 **120ms**（约为总时长的 35%）：既确实落在转场中段，
+        // 又留 220ms 余量，对帧时钟抖动不敏感。
+        //
+        // ⚠️ 不要为了"看起来更稳妥"改回 250ms，也不要改大到超过 300ms。
+        compose.mainClock.advanceTimeBy(120)
 
         // 此时屏蔽层必须在
         compose.onNodeWithTag("transition_blocker").assertExists()
@@ -339,7 +350,10 @@ class ShellTransitionHostTest {
             // 每次先确认屏蔽层还在（否则后面的断言就没有意义）
             compose.onNodeWithTag("transition_blocker").assertExists()
             touchWhereNodeIs("page_B-button")
-            compose.mainClock.advanceTimeBy(50)   // 累计 40+250=290ms，仍在转场中
+            // v1.21.0：步进由 50 收到 40 —— 新弹簧 settle≈344ms，
+            // 5 次断言分别落在 40/80/120/160/200ms，最紧的一次仍有 144ms 余量。
+            // （原 50ms 步进累计到 240ms，余量只剩约 104ms，偏紧。）
+            compose.mainClock.advanceTimeBy(40)
         }
         // 等动画彻底结束 + 再等一段（若事件被缓存，这段时间会回放）
         compose.mainClock.advanceTimeBy(5_000)
@@ -378,7 +392,13 @@ class ShellTransitionHostTest {
         compose.mainClock.advanceTimeBy(1_000)
 
         target = "B"
-        compose.mainClock.advanceTimeBy(250)   // MIUIX 弹簧更久，250ms 必定还在转场
+        // ⭐ v1.21.0：两种风格已共用同一套转场弹簧（`pageSpring`，settle≈344ms），
+        // 这条测试的性质随之变化 —— 它不再验证"MIUIX 弹簧更久也能被覆盖"，
+        // 而是验证**风格设置不再影响交互锁的正确性**。
+        //
+        // 这条仍然值得保留：它保证了"MIUIX 下界面可用且不串页"这个用户可见结论。
+        // 推进量同步收到 120ms（原因见 clickDuringTransition_doesNotReachOldPage）。
+        compose.mainClock.advanceTimeBy(120)
 
         compose.onNodeWithTag("transition_blocker").assertExists()
         touchWhereNodeIs("page_B-button")
@@ -450,7 +470,7 @@ class ShellTransitionHostTest {
         compose.mainClock.advanceTimeBy(1_000)
 
         target = "B"
-        compose.mainClock.advanceTimeBy(250)
+        compose.mainClock.advanceTimeBy(120)   // v1.21.0：pageSpring settle≈344ms，120ms 稳在转场中
         compose.onNodeWithTag("transition_blocker").assertExists()
 
         // 语义动作点击（模拟 TalkBack）—— 与指针路径完全不同的入口
@@ -512,6 +532,8 @@ class ShellTransitionHostTest {
 
         // 反向：B → A，转场中途点 A 的按钮
         target = "A"
+        // v1.21.0：150ms 在 pageSpring（settle≈344ms）下仍稳在转场中段，
+        // 余量约 194ms，无需随其他用例一起收小。
         compose.mainClock.advanceTimeBy(150)
         compose.onNodeWithTag("transition_blocker").assertExists()
         touchWhereNodeIs("page_A-button")

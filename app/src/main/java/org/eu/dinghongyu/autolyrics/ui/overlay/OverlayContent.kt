@@ -637,6 +637,7 @@ private fun ToolbarRow(
             //
             // 状态改由**字重**承担：开启 Bold、关闭 Normal。
             // 字重在任意底色上都有足够对比度，且不依赖颜色。
+            val hapticWord = org.eu.dinghongyu.autolyrics.ui.rememberUiHaptics()
             Text(
                 text = tr("逐字", "Word", "逐字"),
                 fontSize = 12.sp,
@@ -644,7 +645,10 @@ private fun ToolbarRow(
                 color = if (wordByWord) textColor else textColor.copy(alpha = 0.5f),
                 modifier = Modifier
                     .widthIn(min = 28.dp)
-                    .clickable { onToggleWordByWord() }
+                    .clickable {
+                        hapticWord()
+                        onToggleWordByWord()
+                    }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
@@ -662,6 +666,9 @@ private fun ToolbarRow(
 
 @Composable
 private fun ToolButton(label: String, color: Color, onClick: () -> Unit) {
+    // v1.21.0：悬浮窗是独立 Window，触觉在这里同样有效（走的是 View 的
+    // performHapticFeedback，不需要 Activity 上下文）。
+    val haptic = org.eu.dinghongyu.autolyrics.ui.rememberUiHaptics()
     Text(
         text = label,
         fontSize = 12.sp,
@@ -670,7 +677,10 @@ private fun ToolButton(label: String, color: Color, onClick: () -> Unit) {
         textAlign = TextAlign.Center,
         modifier = Modifier
             .widthIn(min = 28.dp)
-            .clickable { onClick() }
+            .clickable {
+                haptic()
+                onClick()
+            }
             .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }

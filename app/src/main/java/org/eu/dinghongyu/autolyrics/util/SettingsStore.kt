@@ -428,6 +428,28 @@ data class Settings(
      * 应用位置：M3 ColorScheme.primary（开关、标题、选中态等强调处）。
      */
     val accentColor: Int = 0,
+
+    /**
+     * v1.21.0：**界面点击触觉反馈**。默认关闭。
+     *
+     * ## 与「音乐触感」完全无关
+     *
+     * [hapticsEnabled] 那套是跟着音乐节奏输出触感（需要 MediaProjection、
+     * 前台服务、持续读音频）；这里是**点 UI 控件时的一次轻震**。
+     * 两者数据、通道、生命周期都独立，不要互相读取对方的开关。
+     *
+     * ## 为什么默认关闭
+     *
+     * 用户明确要求「默认状态关闭」。这也符合最小惊讶原则——
+     * 震动是少数会被部分人视为干扰的反馈类型，不该替用户默认开启。
+     *
+     * ## 触发范围（有意收窄）
+     *
+     * 只覆盖 4 类「离散、低频、值得确认」的操作：开关切换、单选组选中、
+     * 悬浮窗工具栏按钮、滑条跨过刻度。**不覆盖**滚动、页面转场、
+     * 逐字歌词推进——那些要么高频，要么本身就是视觉反馈。
+     */
+    val uiHapticsEnabled: Boolean = false,
 ) {
     companion object {
         /**
@@ -830,6 +852,9 @@ object SettingsStore {
                 hapticsSensitivity = jo.optInt("hapticsSensitivity", 50),
                 hapticsLyricFallback = jo.optBoolean("hapticsLyricFallback", true),
                 hapticsPowerSaving = jo.optBoolean("hapticsPowerSaving", false),
+                // v1.21.0：界面点击触觉。默认关（缺键时 false，与 Settings 默认一致）。
+                // 键名刻意与 haptics* 区分开：那组是音乐触感，两者语义完全不同。
+                uiHapticsEnabled = jo.optBoolean("uiHapticsEnabled", false),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
                 // 读出来丢掉即可（optInt 不用写，缺字段走默认值 0）。
@@ -903,6 +928,7 @@ object SettingsStore {
         jo.put("hapticsSensitivity", s.hapticsSensitivity)
         jo.put("hapticsLyricFallback", s.hapticsLyricFallback)
         jo.put("hapticsPowerSaving", s.hapticsPowerSaving)
+        jo.put("uiHapticsEnabled", s.uiHapticsEnabled)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
 

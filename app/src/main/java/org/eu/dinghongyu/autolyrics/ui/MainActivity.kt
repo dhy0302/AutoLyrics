@@ -648,7 +648,25 @@ private fun MainScaffold(
                             page = t.page,
                             permTick = permTick,
                             modifier = pad,
-                            onOpenPage = { nav.openSettings(it, from = SettingsPage.APPEARANCE) },
+                            // ⭐ v1.21.0：`from` 改为**当前实际子页**，不再写死 APPEARANCE。
+                            //
+                            // ## 修复前的问题
+                            //
+                            // 原来传的是常量 `SettingsPage.APPEARANCE`，而
+                            // `NavState.openSettings(page, from = subPage)` 的默认值
+                            // 本来就是"当前子页" —— 硬编码反而破坏了这个语义。
+                            //
+                            // 走错的路径只有一条，但很常见：
+                            //   设置 → 外观 → 显示与交互(DISPLAY) → 歌词页
+                            //   期望返回「显示与交互」，实际返回「外观」（跳了一层）
+                            //
+                            // 而从「外观」直接进三个分类子页时，因为
+                            // `t.page` 恰好就是 APPEARANCE，行为与改前完全一致
+                            // —— 所以这条修正是**只修错的那条路径**，不改变已正确的行为。
+                            //
+                            // ⚠️ 不要图省事写成 `from = null`：那表示"来源是一级目录"，
+                            // 会让所有二级页返回时直接跳回设置首页。
+                            onOpenPage = { nav.openSettings(it, from = t.page) },
                         )
                     }
                 }
