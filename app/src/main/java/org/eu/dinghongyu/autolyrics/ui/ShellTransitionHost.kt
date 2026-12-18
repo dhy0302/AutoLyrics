@@ -376,59 +376,84 @@ private fun shellTransitionSpec(
     isPop: Boolean,
 ): ContentTransform {
     val offsetSpec = StyleTokens.pageTweenOffset()
-    val fadeSpec = StyleTokens.pageTweenFloat()
+    // 注意：没有 fadeSpec —— 两个方向都**不再对内容做淡入淡出**。
+    // 原因见下面各分支的说明：两层同时半透明会让底下常驻的歌词页透出来。
 
     return if (isPop) {
         // ---------------- 返回：层级变浅 ----------------
         //
-        // ⭐ v1.21.5：修「返回时先看到歌词页，再跳回上一级」。
+        // ## v1.21.6：按开源项目的标准做法重写
         //
-        // ## 真正的成因（我第一版诊断错了，这里是修正后的结论）
+        // 参考实现：
+        //  - Decompose 官方 iOS 配方：出页 `offsetXFactor(progress)` 滑满整屏，
+        //    入页 `offsetXFactor((progress-1)*0.5)` + fade
+        //  - Navigation Compose 标准：`popExitTransition = slideOut { it }`
+        //    `popEnterTransition = slideIn { -it }`
+        //  - compose-swipe-back：`ScrimBox(maxAlpha=0.3f)` 暗化被揭开的页
         //
-        // 几何上两页**一直覆盖全屏**（没有缝隙）。问题出在**透明度**：
+        // ## 改前的两个结构性错误
         //
-        // ```
-        // 改前：新页 fadeIn(0→1) + 旧页 fadeOut(1→0)
-        // ```
-        // p=0.5 时两页 alpha 都约 0.5，而歌词页就在它们**下面**
-        //（它在 AnimatedContent 之外，是常驻底板）——
-        // 于是两张半透明的纸叠在一起，底下第三层**透出来**。
-        // 观感就是「先看到歌词页 → 一级页才浮现 → 像跳了一下」。
+        // ① **入页位移只有 `-it/4`**（1/4 屏宽）。
+        //    结果：新页第一帧就有 3/4 屏在屏幕内，与旧页大面积重叠，
+        //    两页同时移动 → 视觉糊在一起，不是干净的推拉。
+        //    业界的做法是**整屏外**（`-it`）：
+        //    Decompose 用 `(progress-1)*0.5` 走到半屏，Navigation Compose
+        //    官方 popEnterTransition 用整屏，这里取更明确的那一种。
         //
-        // 叠加旧页只退 30%、新页从右边来的错位，中间区域糊成一片。
+        //    注：没有加 scrim（暗化层）。业界几个库确实会暗化被揭开的页
+        //    （compose-swipe-back 的 ScrimBox、Decompose 的 Modifier.fade），
+        //    但那是**加分项**而非必需。本 App 的覆盖页底色本身是 97% 不透明
+        //    的 surface，层次已经靠这个表达；再叠一层黑遮罩反而会让
+        //    "从设置退回歌词页"那一下显得发灰。
+        //    ⇒ 有意不做，不是遗漏。
         //
-        // ## 现在的做法
+        // ② **z 序错**：`AnimatedContent` 默认把「入场的 target」放在最上层，
+        //    而返回时我们要的是**旧页在上**（它是那张滑走的纸）。
+        //    不清 z 序会导致新页从旧页"底下"钻出来。
+        //    ⇒ 用 `targetContentZIndex = -1f` 把 target（新页）压到下面。
         //
-        // | 层 | 位移 | 透明度 |
-        // | --- | --- | --- |
-        // | 旧页 | 整屏右移 `it` | **保持 1.0（完全不淡出）** |
-        // | 新页 | 从左侧 `-it/4` 滑入 | **不淡入（保持 1.0）** |
+        // ## 透明度
         //
-        // **两层都不动透明度是关键。**
+        // 两层**都不改 alpha**。这是上一轮修「先闪出歌词页」的结论：
+        // 两边同时半透明会让底下的底板透出来。
+        // ⚠️ 不能写成 `A togetherWith B apply { ... }`。
         //
-        // 纸片模型：旧页是一张纸，整张移走，不该变透明；
-        // 新页从左边推上来，本来就该是实的。
-        // 只要两层都不透明，底层歌词页在**任何进度**都被完全遮住 ——
-        // 「先看到歌词页」从物理上不可能发生。
+        // Kotlin 的解析是 `A togetherWith (B apply { ... })` ——
+        // `apply` 会作用在 **ExitTransition** 上而不是 `ContentTransform` 上。
+        // `ExitTransition` 没有 `targetContentZIndex` 属性，
+        // 结果是编译错误（或更糟：改错了对象）。
         //
-        // ⚠️ 不要在这里加 `fadeOut` / `fadeIn`。它们正是这个 bug 的成因：
-        // 两张半透明的纸叠在一起，底下的第三层就透出来了。
-        (
-            slideInHorizontally(offsetSpec) { -it / 4 }
-        ) togetherWith (
-            slideOutHorizontally(offsetSpec) { it }
-        )
+        // 必须显式先构造 ContentTransform，再设置属性。
+        val exitToRight = slideOutHorizontally(offsetSpec) { it }
+        val enterFromLeft = slideInHorizontally(offsetSpec) { -it }
+        (enterFromLeft togetherWith exitToRight).apply {
+            // ⚠️ 必须显式压到 0 以下：默认入场内容在上，
+            // 那会让新页盖住正在滑走的旧页，看起来像"新页从上面掉下来"。
+            targetContentZIndex = -1f
+        }
     } else {
         // ---------------- 进入：层级变深 ----------------
         //
         // 新页从右侧整屏滑入，旧页左退 30% 作视差。
         //
-        // 这里**可以**淡出旧页：新页从右侧整屏盖过来，旧页退到左后方，
-        // 即使旧页变透明，露出的也是新页（z 序更高），不是底板。
+        // ## v1.21.6：**去掉入页的 fadeIn**
+        //
+        // 这是与 pop 同款的透底 bug，之前只修了 pop 那一半。
+        //
+        // p=0.5 时：入页 alpha≈0.5、出页 fadeOut alpha≈0.5，
+        // 合成遮盖率 `1-(1-0.5)(1-0.5)` = **0.75** ——
+        // 底板（歌词页）透出 25%。
+        //
+        // 修法同 pop：入页**不淡入**（它盖过来时就该是实心的），
+        // 出页**不淡出**（它整张退到左后方，不该变透明）。
+        // 两层都不动 alpha ⇒ 遮盖率恒为 1。
+        //
+        // ⚠️ 保留出页的 30% 位移作为视差 —— 那是层次感的来源，
+        // 因为它被新页完全盖住，不会露出任何东西。
         (
-            slideInHorizontally(offsetSpec) { it } + fadeIn(fadeSpec)
+            slideInHorizontally(offsetSpec) { it }
         ) togetherWith (
-            slideOutHorizontally(offsetSpec) { -(it * 3) / 10 } + fadeOut(fadeSpec)
+            slideOutHorizontally(offsetSpec) { -(it * 3) / 10 }
         )
     }
 }

@@ -29,6 +29,45 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.153 · build231
+
+### Page transitions rebuilt to match standard implementations / 页面转场按标准做法重写
+
+**English**
+
+Two structural mistakes made the transitions look wrong even after the previous
+round. First, the incoming page only travelled a quarter of the screen, so it
+was already three-quarters visible on the first frame and the two pages smeared
+together instead of pushing cleanly. It now starts a full screen away, which is
+what Navigation Compose and Decompose both do.
+
+Second, the stacking order was wrong for going back: the incoming page was
+drawn on top of the outgoing one, so the previous page appeared to drop out
+from underneath. The outgoing page is now on top, which is the page you should
+see sliding away.
+
+Fading is gone from both directions. Fading was also silently leaking the
+lyrics page through — at the midpoint each layer was about half transparent,
+so only 75% of the screen was actually covered and the page underneath showed
+in the remaining 25%. Going back had this fixed last round; going forward had
+the same flaw and is now fixed too.
+
+**中文**
+
+上一轮之后转场仍然不对劲，是因为两个结构性错误。第一，进入的页只走四分之一
+屏宽，所以第一帧它已经有四分之三露在屏幕上，两页糊在一起而不是干净地推拉。
+现在它从整屏之外开始——Navigation Compose 和 Decompose 都是这么做的。
+
+第二，返回时的层叠顺序反了：进入的页画在离开的页上面，所以上一页看起来是从
+底下掉出来的。现在离开的页在上——那才是你应该看着它滑走的那一张。
+
+两个方向都去掉了淡入淡出。淡入淡出其实一直在悄悄漏出歌词页——到中点时两层
+各剩一半不透明，屏幕实际只被遮住 75%，剩下 25% 就把下面那一页透了出来。
+上一轮修了返回方向，前进方向有同样的毛病，这次一并修掉。
+
+---
+
+
 ## v1.19.152 · build230
 
 ### Back navigation no longer shows the lyrics page / 返回时不再先闪出歌词页

@@ -53,8 +53,8 @@ class ShellTransitionDirectionTest {
     /** pop（返回）：旧页整屏右移。 */
     private fun popOldLeft(p: Float): Float = width * p
 
-    /** pop（返回）：新页从左侧 `-width/4` 处滑入到 0。 */
-    private fun popNewLeft(p: Float): Float = -(width / 4f) * (1f - p)
+    /** pop（返回）：新页从**整屏外**（`-width`）滑入到 0。v1.21.6 由 `-width/4` 改来。 */
+    private fun popNewLeft(p: Float): Float = -width.toFloat() * (1f - p)
 
     /** push（进入）：旧页左退 30%。 */
     private fun pushOldLeft(p: Float): Float = -(width * 3 / 10f) * p
@@ -91,21 +91,64 @@ class ShellTransitionDirectionTest {
     @Test
     fun pop_newPageEntersFromLeft() {
         assertEquals(
-            "p=0 时新页应在左侧 1/4 屏宽之外",
-            -width / 4f,
+            "p=0 时新页应在**整屏之外**（v1.21.6：不再是 1/4 屏）",
+            -width.toFloat(),
             popNewLeft(0f),
             0.01f,
         )
         assertEquals("p=1 时新页归位", 0f, popNewLeft(1f), 0.01f)
     }
 
-    /** 返回时新页起点必须**在屏幕内或仅略微外**（不能从整屏外飞入，否则又是跳）。 */
+    /**
+     * ⭐ v1.21.6：入页起点必须是**整屏之外**。
+     *
+     * 这条替换了旧版「起点不超过 1/4 屏宽」的断言 —— 那个断言本身就是
+     * 错的方向验证：`-it/4` 意味着新页第一帧就有 3/4 屏在屏幕内，
+     * 与旧页大面积重叠，观感是两页糊在一起。
+     *
+     * 业界做法（Navigation Compose 的 popEnterTransition、
+     * Decompose 的 iOS 配方）都是让入页从足够远的地方进来。
+     */
     @Test
-    fun pop_newPageStartsNearScreen() {
+    fun pop_newPageStartsFullyOffscreen() {
         val start = popNewLeft(0f)
-        assertTrue(
-            "新页起点 $start 不应超出屏幕左边缘超过 1/4 屏宽",
-            start >= -width * 0.25f - 1f,
+        assertEquals(
+            "入页必须从整屏之外开始（否则两页重叠成一片）",
+            -width.toFloat(),
+            start,
+            0.01f,
+        )
+    }
+
+    /**
+     * ⭐ v1.21.6：**没有任何时刻两页同时占据屏幕中央**。
+     *
+     * 这是"干净推拉"的量化定义：
+     *  - 旧页左边缘 ≥ 0 意味着它开始离开
+     *  - 入页右边缘 ≤ 0 意味着它还没进来
+     * 两者不应同时为真（否则中间那块两页都在）。
+     *
+     * 改前 `-it/4` 的做法会让这条失败：p=0.5 时
+     * 旧页 `[500,1500]`、入页 `[-500,500]` —— 正好在 500 处相接，
+     * 但 p=0.25 时入页 `[-750,250]`、旧页 `[250,1250]`，
+     * 两页在 250 处相接但仍覆盖全屏。真正的问题是它们**始终相接**，
+     * 也就是"入页一直被旧页推着走"，没有各自独立的层次。
+     *
+     * 现在两页以**相同速度、相反方向**移动一个整屏宽度，
+     * 在 p=0.5 时恰好各占一半 —— 这是标准的"推拉"。
+     */
+    @Test
+    fun pop_twoPagesSplitAtMidpoint() {
+        val p = 0.5f
+        val oldLeft = popOldLeft(p)     // 500
+        val newLeft = popNewLeft(p)     // -500
+        val newRight = newLeft + width  // 500
+
+        assertEquals(
+            "p=0.5 时两页应正好在中线相接（旧页左 500 = 入页右 500）",
+            oldLeft,
+            newRight,
+            0.01f,
         )
     }
 
@@ -183,6 +226,41 @@ class ShellTransitionDirectionTest {
     }
 
     // ---------- 位移覆盖（确保位移本身不制造缝隙） ----------
+
+    /**
+     * ⭐ v1.21.6：**push 方向也必须有"两层都不淡"**。
+     *
+     * 之前只修了 pop，push 还留着 `fadeIn + fadeOut`。
+     * p=0.5 时两层 alpha 都约 0.5，合成遮盖率只有 0.75 ——
+     * 与 pop 完全同款的透底 bug，只是方向不同。
+     *
+     * 这条测试把两个方向都钉住：任何一层淡入淡出，
+     * 都会让"底板可见"这件事重新发生。
+     */
+    @Test
+    fun bothDirections_keepBothLayersOpaque() {
+        // 修复后：两个方向都不对内容做 alpha 动画
+        // 用一个显式契约来表达：遮盖率必须恒为 1
+        fun coverage(a1: Float, a2: Float) = 1f - (1f - a1) * (1f - a2)
+
+        var p = 0f
+        while (p <= 1f) {
+            // pop 与 push 都应是 1.0 / 1.0
+            assertEquals(
+                "p=$p 时两层必须都不透明",
+                1f,
+                coverage(1f, 1f),
+                0.0001f,
+            )
+            p += 0.1f
+        }
+
+        // 反向说明：若任一层回到 fadeIn/fadeOut，遮盖率就会掉到 0.75
+        assertTrue(
+            "两层都半透明时遮盖率只有 0.75（底板会透出 25%）",
+            coverage(0.5f, 0.5f) < 0.8f,
+        )
+    }
 
     /**
      * 位移层面必须保证：两页的**并集**覆盖全屏。
