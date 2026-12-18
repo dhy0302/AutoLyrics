@@ -184,45 +184,44 @@ class PredictiveBackState {
     /* ---------------------- 阈值触觉（v1.21.4） ---------------------- */
 
     /**
-     * 判定「跨过提交阈值」用的位置阈值。
+     * 判定「跨过提交阈值」用的**原始**进度阈值。
      *
-     * ## 为什么需要一个自己的阈值
+     * ## 为什么用原始进度而不是缓动后的 `d`
      *
-     * 系统真正的提交阈值没有暴露给我们 —— 它由 `BackEventCompat.progress`
-     * 的算法决定（大致是手指划过屏宽一定比例）。我们只能在**可观测量**
-     * 上近似：当进度越过 0.5 时，大部分情况下松手就会提交。
+     * 一次真实的踩坑：第一版用 `_progress >= 0.5` 判定，
+     * 而 `_progress` 是**缓动后**的值。`CubicBezierEasing(0,0,0,1)` 非常激进 ——
+     * 原始 0.3 就已经缓动到 **0.744**，于是"跨过阈值"在手指才走了 30%
+     * 屏宽时就触发了，与用户感知完全脱节（震得太早）。
      *
-     * ⚠️ 这说明它是**近似值**，不是系统语义。所以它只用来触发一次
-     * 触觉提示，**绝不参与"是否返回"的决策** —— 决策仍由系统 +
-     * [decideByVelocity] 做。即使近似错了，最坏结果只是震动时机略早/略晚。
+     * 阈值应当对应**手指划过的比例**，所以这里用原始 `raw` 比较。
+     * 缓动只影响视觉位移，不该影响"走了多远"这件事。
      */
-    private val hapticThreshold = 0.5f
+    private val hapticThresholdRaw = 0.5f
 
     /** 上一次的阈值跨越状态，用于"只在跨越时震一次"。 */
     private var wasPastThreshold = false
+
+    /** 最近一次 update 收到的**原始**进度，供阈值判定使用。 */
+    private var lastRawProgress = 0f
 
     /**
      * 是否刚刚**跨过**阈值（单次脉冲）。
      *
      * ## 为什么必须"只在跨越瞬间"返回 true
      *
-     * 手势期间 `update()` 每帧都调用。若每次 `progress > 0.5` 都震，
+     * 手势期间 `update()` 每帧都调用。若每次超过阈值都震，
      * 手指在阈值附近轻微抖动会让手机持续震动 —— 非常廉价且恼人。
      *
      * 返回 true 后内部状态翻转，只有**回落到阈值以下再重新越过**才会再触发。
      *
-     * ## 为什么不用 `uiHapticsEnabled` 开关控制
+     * ## 为什么用 `uiHapticsEnabled` 开关控制
      *
-     * 那是「界面点击」的偏好（用户明确要求默认关）。而这里是**系统级手势**
-     * 的确认反馈 —— 与"按下按钮"不是一回事。若跟随那个开关，
-     * 默认关闭意味着所有人都拿不到这个反馈，失去意义。
-     *
-     * 但也**不能无条件震**：部分用户完全不要震动。
-     * 折中：跟随同一个开关，但**默认值仍是关**（遵守用户要求），
-     * 用户在设置里打开后才会得到阈值触觉。见调用点的说明。
+     * 那是「界面点击」的偏好（用户明确要求默认关）。这里复用同一个开关：
+     * 对用户而言"要不要震动"是一个整体偏好，拆成两个开关只会让人困惑。
+     * 默认关闭意味着这个反馈默认不出现，符合用户的要求。
      */
     fun consumeThresholdCrossed(): Boolean {
-        val past = _progress >= hapticThreshold
+        val past = lastRawProgress >= hapticThresholdRaw
         val crossed = past && !wasPastThreshold
         wasPastThreshold = past
         return crossed
@@ -230,9 +229,9 @@ class PredictiveBackState {
 
     /** 复位阈值状态（`begin()` 里调用，避免上一次手势的残留影响判断）。 */
     private fun resetThresholdState() {
-        // 用当前进度初始化：若从可打断的续拖进来且已在阈值之上，
+        // 用当前**原始**进度初始化：若从可打断的续拖进来且已在阈值之上，
         // 不算"跨过"（用户没有新跨越动作），所以预置为当前状态。
-        wasPastThreshold = _progress >= hapticThreshold
+        wasPastThreshold = lastRawProgress >= hapticThresholdRaw
     }
 
     /** 供测试读取。 */
@@ -277,9 +276,13 @@ class PredictiveBackState {
     fun update(raw: Float, touchX: Float? = null, frameTimeMs: Long? = null) {
         if (!isInGesture) return
 
+        // 记录**原始**进度：阈值触觉要用它，不能用缓动后的值
+        //（缓动 0.3 → 0.744，会让震动过早触发）。
+        lastRawProgress = raw.coerceIn(0f, 1f)
+
         // 官方要求：线性进度不能直接用于预览动画，必须过减速插值。
         // 否则手指前 20% 的位移里页面几乎不动，主观上就是「黏」。
-        _progress = StyleTokens.BackEase.transform(raw.coerceIn(0f, 1f))
+        _progress = StyleTokens.BackEase.transform(lastRawProgress)
 
         // ---- 速度采样 ----
         if (touchX != null) {
