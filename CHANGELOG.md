@@ -29,6 +29,32 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.150 · build228
+
+### Predictive back: flick detection / 预测性返回：快速甩动判定
+
+**English**
+
+A quick flick now counts as a back gesture even if the page has not travelled
+far. Previously only the distance mattered, so a fast flick released early was
+treated as "not far enough" and the page sprang back — the gesture felt sticky
+no matter how you performed it. A flick in the opposite direction now cancels
+even when the distance alone would have committed.
+
+Releasing with the three-button navigation bar or a hardware back key still
+goes straight back without the swipe animation.
+
+**中文**
+
+快速甩动现在即使页面还没走多远，也算一次返回。之前只看距离，所以提前松手的
+快甩会被判成「不够远」并把页面弹回去——无论怎么操作都觉得手势发涩。
+反方向甩动则即使距离已够也会取消。
+
+用三键导航返回键或硬件返回键松手时，仍然直接返回、不播滑动动画。
+
+---
+
+
 ## v1.19.149 · build227
 
 ### Predictive back: real finger tracking, parallax and rounded corners / 预测性返回：真正跟手、底层视差与圆角

@@ -482,7 +482,18 @@ private fun MainScaffold(
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
                 if (!predictiveBack) return
-                backState.update(backEvent.progress)
+                // v1.21.2：额外传 touchX / frameTimeMs 用于速度预测。
+                // 缺省时（老版本 Compat）不影响跟手，只是没有 flick 判定。
+                runCatching {
+                    backState.update(
+                        raw = backEvent.progress,
+                        touchX = backEvent.touchX,
+                        frameTimeMs = backEvent.frameTimeMillis,
+                    )
+                }.onFailure {
+                    // 某些 ROM 的 BackEventCompat 构造异常会抛，退化为纯跟手。
+                    backState.update(backEvent.progress)
+                }
             }
 
             override fun handleOnBackCancelled() {
@@ -502,7 +513,31 @@ private fun MainScaffold(
                     nav.back()
                     return
                 }
-                backState.commit(scope) { nav.back() }
+
+                // v1.21.2：速度预测。
+                //
+                // 改造前只看位置：快甩到 30% 松手会被判成"未过阈值"而弹回，
+                // 用户明明甩了却被退回 —— 这就是「拖泥带水」。
+                //
+                // decideByVelocity() 返回：
+                //   true  → 明确甩出去了，提交（即使位置不足）
+                //   false → 明确甩回来了，取消（即使位置已过阈值）
+                //   null  → 速度不够快，按位置判定
+                //
+                // ⚠️ 注意：系统自己的提交阈值我们拿不到（官方没暴露），
+                // 所以 `null` 分支的实际行为仍由系统决定 —— 系统认为未提交时
+                // 根本不会调用 handleOnBackPressed，而是走 handleOnBackCancelled。
+                // 因此这里的 false 分支只覆盖"系统已判提交、但用户其实是往回甩"的
+                // 补偿场景，属于增强而非替代。
+                when (backState.decideByVelocity()) {
+                    false -> {
+                        // 往回甩：撤销本次返回。系统已判提交，我们主动回弹。
+                        backState.cancel(scope)
+                    }
+                    else -> {
+                        backState.commit(scope) { nav.back() }
+                    }
+                }
             }
         }
         backDispatcher?.addCallback(callback)

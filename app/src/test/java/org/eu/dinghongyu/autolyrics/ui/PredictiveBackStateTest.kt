@@ -248,4 +248,101 @@ class PredictiveBackStateTest {
             0.0001f,
         )
     }
+
+    // ---------------- 速度预测（v1.21.2） ----------------
+
+    /**
+     * ⭐ 快甩即使位置不足，也应判为提交。
+     *
+     * 改造前只看位置：快甩到 30% 松手会被弹回，用户明明甩了却被退回。
+     */
+    @Test
+    fun decideByVelocity_fastForward_commits() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.setReleaseVelocityForTest(1.2f)   // 明显快于阈值 0.55
+
+        assertEquals("快甩出去应判提交", true, s.decideByVelocity())
+    }
+
+    /** 快甩往回，即使位置已过阈值，也应判取消。 */
+    @Test
+    fun decideByVelocity_fastBackward_cancels() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.setReleaseVelocityForTest(-1.2f)
+
+        assertEquals("往回甩应判取消", false, s.decideByVelocity())
+    }
+
+    /** 慢速拖：不参与速度判定，交给位置（返回 null）。 */
+    @Test
+    fun decideByVelocity_slowDrag_returnsNull() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.setReleaseVelocityForTest(0.1f)   // 远低于 0.55
+
+        assertEquals("慢拖不应由速度决定", null, s.decideByVelocity())
+    }
+
+    /** 正好在阈值边界附近的行为：略低于阈值仍返回 null。 */
+    @Test
+    fun decideByVelocity_nearThreshold_returnsNull() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.setReleaseVelocityForTest(0.54f)
+
+        assertEquals("未达阈值应由位置决定", null, s.decideByVelocity())
+    }
+
+    /**
+     * ⭐ 速度采样必须按边缘方向换算符号。
+     *
+     * 左边缘：touchX 增大 = 往离开方向。
+     * 右边缘：touchX 减小 = 往离开方向（符号要翻）。
+     *
+     * 若忘记翻，右边缘"往外甩"会被判成"往回来"，行为完全反了。
+     */
+    @Test
+    fun velocity_signIsFlippedForRightEdge() {
+        // 左边缘：向右拖（touchX 递增）
+        val left = PredictiveBackState()
+        left.begin(PredictiveBackState.EDGE_LEFT)
+        left.update(0.3f, touchX = 100f, frameTimeMs = 1000L)
+        left.update(0.6f, touchX = 400f, frameTimeMs = 1100L)
+        assertTrue(
+            "左边缘向右拖应得正速度（离开方向），实际 ${left.releaseVelocityPxPerMs}",
+            left.releaseVelocityPxPerMs > 0f,
+        )
+
+        // 右边缘：向左拖（touchX 递减）——同样是"离开方向"，应为正
+        val right = PredictiveBackState()
+        right.begin(PredictiveBackState.EDGE_RIGHT)
+        right.update(0.3f, touchX = 900f, frameTimeMs = 1000L)
+        right.update(0.6f, touchX = 600f, frameTimeMs = 1100L)
+        assertTrue(
+            "右边缘向左拖也应得正速度（离开方向），实际 ${right.releaseVelocityPxPerMs}",
+            right.releaseVelocityPxPerMs > 0f,
+        )
+    }
+
+    /** `begin()` 必须清零速度，否则上一次手势会污染下一次。 */
+    @Test
+    fun begin_clearsVelocity() {
+        val s = PredictiveBackState()
+        s.begin(PredictiveBackState.EDGE_LEFT)
+        s.update(0.3f, touchX = 100f, frameTimeMs = 1000L)
+        s.update(0.8f, touchX = 800f, frameTimeMs = 1100L)
+        assertTrue("前置条件：应有速度", s.releaseVelocityPxPerMs != 0f)
+
+        // 新手势开始
+        s.begin(PredictiveBackState.EDGE_LEFT)
+
+        assertEquals(
+            "新手势必须从零速度开始，否则会'轻轻一碰就返回'",
+            0f,
+            s.releaseVelocityPxPerMs,
+            0.0001f,
+        )
+    }
 }

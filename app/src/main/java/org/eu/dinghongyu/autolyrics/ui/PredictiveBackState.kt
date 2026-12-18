@@ -106,6 +106,81 @@ class PredictiveBackState {
     /** settle 动画的 Job，供 [begin] 取消以实现可打断。 */
     private var settleJob: Job? = null
 
+    /* ---------------------- 速度预测（v1.21.2） ---------------------- */
+
+    /**
+     * 最近几个采样点，用于估算手势末速度。
+     *
+     * ## 为什么自己算而不用 `VelocityTracker`
+     *
+     * `BackEventCompat` 已经带了 `touchX` 与 `frameTimeMillis`，
+     * 直接对这两个量做差分就够了；引入 `VelocityTracker` 需要拿
+     * MotionEvent 或手动 addMovement，反而多一层状态。
+     *
+     * 只保留**最近 4 个点**（约 3 帧）：手势速度要的是"松手前那一下"，
+     * 拿整段平均会把加速/减速抹平，预测就不准了。
+     */
+    private val samples = ArrayDeque<MotionSample>()
+
+    private data class MotionSample(val x: Float, val frameTimeMs: Long)
+
+    /**
+     * 松手时的横向速度（px/ms，正 = 沿手势方向离开）。
+     *
+     * ⚠️ 必须在 [begin] 里清零、在 [update] 里累积、在判断提交时读取。
+     * 若忘记清零，上一次手势的速度会污染下一次（表现为"轻轻一碰就返回"）。
+     */
+    var releaseVelocityPxPerMs: Float = 0f
+        private set
+
+    /**
+     * 快速甩动（flick）阈值：**0.55 px/ms**。
+     *
+     * ## 这个数字怎么来的
+     *
+     * Android 的手势判定里，`ViewConfiguration.getScaledMinimumFlingVelocity()`
+     * 一般是 50 dp/s ≈ 0.16 px/ms（在 density 3 上）。但那对
+     * **返回手势**来说太容易触发 —— 用户只是稍微快一点地拖，就会
+     * 被判成 flick，于是"想拖到一半看看"变成"直接退出"。
+     *
+     * 0.55 px/ms ≈ 1650 px/s：在 1440px 屏上约等于每秒扫过一屏，
+     * 是明确的"甩"而不是"拖"。这与 iOS 的观感接近。
+     *
+     * ⚠️ 这是**经验值**，真机若不合适只需调这一个数。
+     */
+    private val flickThreshold = 0.55f
+
+    /**
+     * 是否应把本次松手判为「快速提交」。
+     *
+     * ## 解决什么问题
+     *
+     * 改造前只看位置不看速度：快甩到 30% 松手，系统会判定未过阈值而取消，
+     * 用户明明"甩"了却被弹回去 —— 这就是「拖泥带水」的来源。
+     *
+     * ## 判定规则
+     *
+     * | 情况 | 结果 |
+     * | --- | --- |
+     * | 速度够快且方向正确 | 提交（即使位置不足） |
+     * | 速度够快但方向相反 | 取消（即使位置已过阈值） |
+     * | 速度慢 | 交给调用方按位置判定 |
+     *
+     * @return `true` = 应提交；`false` = 应取消；`null` = 速度未达阈值，按位置判定
+     */
+    fun decideByVelocity(): Boolean? {
+        val v = releaseVelocityPxPerMs
+        // 速度是沿"手指移动方向"的原始值。左边缘手势向右滑为正，
+        // 右边缘手势向左滑为正 —— 两者都表示"朝离开的方向"。
+        if (kotlin.math.abs(v) < flickThreshold) return null
+        return v > 0f
+    }
+
+    /** 供测试注入一个速度值（不经过真实触摸）。 */
+    internal fun setReleaseVelocityForTest(v: Float) {
+        releaseVelocityPxPerMs = v
+    }
+
     /** 供测试读取。 */
     fun currentProgress(): Float = _progress
 
@@ -124,6 +199,11 @@ class PredictiveBackState {
         isInGesture = isGestureDriven
         isSettling = false
 
+        // ⚠️ 速度采样必须清零：否则上一次手势的速度会污染这一次，
+        // 表现为"轻轻一碰就返回"。
+        samples.clear()
+        releaseVelocityPxPerMs = 0f
+
         // 非手势来源（返回键）：把进度归 0，让上层走普通转场。
         // 这里同步写是安全的 —— 极少发生，且此时通常本来就在 0。
         if (!isGestureDriven) _progress = 0f
@@ -134,12 +214,46 @@ class PredictiveBackState {
      * 手势进度更新（同步，由 `handleOnBackProgressed` 调用）。
      *
      * @param raw 系统给的 `BackEventCompat.progress`（0..1，**线性**）
+     * @param touchX 触摸点绝对 X（用于算速度）；不传则本帧不参与速度估算
+     * @param frameTimeMs 该事件的帧时间；不传时用 `SystemClock.uptimeMillis()`
      */
-    fun update(raw: Float) {
+    fun update(raw: Float, touchX: Float? = null, frameTimeMs: Long? = null) {
         if (!isInGesture) return
+
         // 官方要求：线性进度不能直接用于预览动画，必须过减速插值。
         // 否则手指前 20% 的位移里页面几乎不动，主观上就是「黏」。
         _progress = StyleTokens.BackEase.transform(raw.coerceIn(0f, 1f))
+
+        // ---- 速度采样 ----
+        if (touchX != null) {
+            val t = frameTimeMs ?: android.os.SystemClock.uptimeMillis()
+            samples.addLast(MotionSample(touchX, t))
+            // 只留 4 个点（约 3 帧）：手势速度关心"松手前那一下"，
+            // 拿整段平均会把加速/减速抹平。
+            while (samples.size > 4) samples.removeFirst()
+            releaseVelocityPxPerMs = estimateVelocity()
+        }
+    }
+
+    /**
+     * 用首尾两点估算速度（px/ms），并**换算成"沿离开方向为正"**。
+     *
+     * ## 为什么要乘 [edgeSign]
+     *
+     * `touchX` 的增长方向与"页面离开方向"的关系，取决于从哪边滑：
+     *  - 左边缘：手指**向右**滑（touchX 增大）→ 页面**向左**退 → 离开
+     *  - 右边缘：手指**向左**滑（touchX 减小）→ 页面**向右**退 → 离开
+     *
+     * 所以右边缘要把符号翻过来，否则"往离开方向甩"会被判成"往回来"。
+     */
+    private fun estimateVelocity(): Float {
+        if (samples.size < 2) return 0f
+        val first = samples.first()
+        val last = samples.last()
+        val dt = (last.frameTimeMs - first.frameTimeMs).toFloat()
+        if (dt <= 0f) return 0f
+        // edgeSign = -1（左边缘）时，touchX 增大 → 离开方向 → 需要取负得正。
+        return ((last.x - first.x) / dt) * -edgeSign
     }
 
     /** 手势取消（没滑过阈值就松手）：带惯性弹回 0，而不是瞬间清零。 */
