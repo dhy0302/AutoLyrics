@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -42,7 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
@@ -61,7 +66,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.KeyboardType
 import org.eu.dinghongyu.autolyrics.i18n.tr
@@ -639,6 +643,103 @@ fun HintText(text: String, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
         modifier = modifier.padding(horizontal = 20.dp, vertical = 6.dp),
     )
+}
+
+/**
+ * v1.19.180：**分档滑条**，每个节点下方标出该档的数值。
+ *
+ * ## 为什么不复用 [SliderRow]
+ *
+ * `SliderRow` 只在右侧显示**当前值**，看不到其它档位是什么。而字重是个
+ * 抽象概念（400 到底是多粗？），用户需要看到"可选范围"才能判断往哪边调。
+ * 所以这条滑条把每档的数字都标在节点下方。
+ *
+ * ## 实现要点
+ *
+ * - `steps = 档数 - 2`：M3 的 `steps` 是**中间**的档位数，
+ *   首尾由 `valueRange` 端点表示。9 档 ⇒ steps = 7。
+ * - 数值只画在节点上，不画刻度线：刻度线在这里没有信息量，
+ *   而数字本身就是刻度。
+ * - 当前档位高亮，其余淡化 —— 扫一眼就知道停在哪。
+ *
+ * @param steps 可选档位（升序）。滑条在这些值之间吸附。
+ * @param value 当前档位值（必须 ∈ [steps]）。
+ */
+@Composable
+fun TickSliderRow(
+    label: String,
+    subtitle: String? = null,
+    steps: List<Int>,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (steps.size < 2) return
+    // 滑条内部用下标而不是原值：档位值不必连续（将来加 850 这类也不会坏），
+    // 而 Slider 需要等距分布。
+    // 当前值的下标；若传入的 value 不在 steps 里（配置被手改过），
+    // 就近取一档 —— 不让 UI 因为一个非法值整块消失。
+    val idx = steps.indexOf(value).takeIf { it >= 0 }
+        ?: steps.indices.minByOrNull { abs(steps[it] - value) } ?: 0
+
+    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (subtitle != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Slider(
+            value = idx.toFloat(),
+            onValueChange = { v ->
+                // 四舍五入到最近档位：拖动过程中会产生小数，必须吸附。
+                val i = v.roundToInt().coerceIn(0, steps.size - 1)
+                if (steps[i] != value) onValueChange(steps[i])
+            },
+            valueRange = 0f..(steps.size - 1).toFloat(),
+            steps = (steps.size - 2).coerceAtLeast(0),
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.onSurface,
+                activeTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
+        )
+        // 节点数字：与滑条同宽、等分排布，才能与滑块位置一一对应。
+        Row(Modifier.fillMaxWidth()) {
+            steps.forEachIndexed { i, v ->
+                Text(
+                    text = v.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    color = if (i == idx) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
 }
 
 /** 颜色快选的一枚色块：选中时外圈加粗描边；[enabled] = false 时变暗且不可点（v1.19.52）。 */

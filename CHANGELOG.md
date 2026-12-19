@@ -29,6 +29,82 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.180 · build258
+
+### Font management: multiple fonts, weight slider, delete per font / 字体管理：多字体、字重滑条、逐个删除
+
+**English**
+
+The custom font page only ever held **one** font in a fixed file, so adding a
+second replaced the first with no way to see or manage what had been installed.
+That is now a proper list.
+
+**Multiple fonts.** Each install gets its own file (`f-<timestamp>.ttf`) instead
+of overwriting `custom_font`. The active one is stored as an id in settings, so
+switching is a string change — no file moving. Existing installs are migrated on
+first launch (the old file is renamed into the new scheme), so nobody's font
+disappears after upgrading.
+
+**The list shows what exists.** Every installed font is listed with its original
+filename; the active one is marked and pinned to the top. Tapping a row switches
+to it, and each row has its own Delete button — deleting the active font moves to
+the next one rather than dropping straight to the system font, since "clean up
+this font" is not the same intent as "stop using custom fonts". Deleting is safe:
+only the app's private copy goes, the original file is untouched, and there is no
+confirmation dialog because the action is trivially reversible.
+
+**Weight slider with numbers under each tick.** Seven steps, 100 through 700,
+each labelled with its numeric weight. This is an offset applied to the whole
+typography, not a flat assignment: titles stay bolder than body at every step.
+If it were a flat assignment, everything would end up the same thickness and the
+visual hierarchy would collapse.
+
+The ceiling is 700 rather than 900 for a measured reason: the boldest base weight
+in this app is SemiBold (600), so a +400 offset would clamp 600→900 for titles and
+400→900 for body — identical, hierarchy gone. Capping the offset at +300 (step
+700) keeps every step both visible and hierarchical. Two dead steps that appear
+to move but change nothing would be worse than a shorter range.
+
+`CustomFontWeightTest` pins: default 400 changes nothing (upgrades must look
+identical), hierarchy holds at every step, no dead steps, clamping, active-entry
+ordering, `null` meaning "system font" (so "reset to default" can't silently
+re-apply the first font on next launch), and delete-to-next behaviour.
+
+**Also removed:** the font delete entry in Settings → Advanced. Font management
+now lives in one place, under the page that also picks the font.
+
+**中文**
+
+自定义字体页原来只存**一个**字体、固定在同一个文件名上，装第二个就把第一个覆盖掉，
+而且完全看不到装过什么。现在是一个真正的列表。
+
+**多字体。** 每次安装各自一个文件（`f-<时间戳>.ttf`），不再覆盖 `custom_font`。
+当前生效的是哪个存在设置的 id 里，切换只是改一个字符串，不搬文件。
+老用户的字体在首次启动时自动迁移（旧文件改名进新规则），升级后不会"字体不见了"。
+
+**列表能看到装了哪些。** 每个字体显示原文件名，当前生效的带标记并排在最前。
+点一行即切换，每行右侧有自己的「删除」。删掉正在用的那个会切到下一个，
+而不是直接退回系统字体 —— 「清理这个字体」和「不用自定义字体了」是两种意图。
+删除是安全的：只删 App 私有目录里的副本，原文件不受影响；也没有二次确认，
+因为这个动作可以轻易恢复。
+
+**字重滑条，档位下方标数字。** 七档，100 到 700，每档标出自己的数值。
+它是对整条 typography 的**偏移**，不是统一赋值：任何档位下标题都比正文粗。
+若是统一赋值，所有文字会变成同一粗细，视觉层级直接塌掉。
+
+上限取 700 而不是 900 是有实测依据的：本项目最粗的基准字重是 SemiBold(600)，
+若偏移 +400，标题 600→900 被夹紧、正文 400→900 也被夹紧，两者一样粗，层级消失。
+把偏移限制在 +300（第 700 档）之后，每一档都既可见又有层级。
+与其给两格"看起来能动、实际没变化"的死档，不如把范围收短。
+
+`CustomFontWeightTest` 钉住：默认 400 不改变任何字重（升级后观感必须一致）、
+每档都保留层级、无死档、越界夹紧、生效项排序、`null` 表示"系统字体"
+（否则"恢复默认"后重启会被悄悄套用第一个字体）、以及删除后切到下一个的行为。
+
+**同时移除：** 设置 → 高级里的字体删除入口。字体管理现在只在一处 —— 选字体的那一页。
+
+---
+
 ## v1.19.179 · build257
 
 ### QQ lyrics no longer drop `(` from titles / QQ 歌词标题里的 `(` 不再丢失

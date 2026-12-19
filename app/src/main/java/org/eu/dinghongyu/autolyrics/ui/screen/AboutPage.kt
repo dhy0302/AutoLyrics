@@ -64,7 +64,6 @@ import org.eu.dinghongyu.autolyrics.R
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.util.AppVersion
 import org.eu.dinghongyu.autolyrics.util.CacheCleaner
-import org.eu.dinghongyu.autolyrics.util.CustomFont
 import org.eu.dinghongyu.autolyrics.util.UpdateResult
 import org.eu.dinghongyu.autolyrics.util.checkUpdate
 import org.eu.dinghongyu.autolyrics.util.localVersion
@@ -716,12 +715,9 @@ internal fun MaintenanceSection(onCacheCleared: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableStateOf(-1L) }
     var clearing by remember { mutableStateOf(false) }
-    // 读取已安装的自定义字体名（null = 没装过，不显示删除入口）。
-    var fontName by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         cacheBytes = withContext(Dispatchers.IO) { CacheCleaner.sizeBytes(ctx) }
-        fontName = withContext(Dispatchers.IO) { CustomFont.installedName(ctx) }
     }
 
     GroupHeader(tr("维护", "Maintenance", "維護"))
@@ -757,23 +753,17 @@ internal fun MaintenanceSection(onCacheCleared: () -> Unit = {}) {
         SecondaryButton(tr("清除缓存并重新获取当前歌词", "Clear cache and refetch current lyrics", "清除快取並重新取得目前歌詞")) {
             LyricEngine.refresh(force = true)
         }
-        // v1.19.54：删除自定义字体（标注字体名）。只删除 App 私有目录里
-        // 复制进来的那一份，用户自己的字体文件不受影响。
-        fontName?.let { name ->
-            SettingDivider()
-            SecondaryButton(tr("删除自定义字体（$name）", "Delete custom font ($name)", "刪除自訂字型（$name）")) {
-                scope.launch {
-                    withContext(Dispatchers.IO) { CustomFont.remove(ctx) }
-                    fontName = null
-                    Toast.makeText(ctx, tr("已删除字体，界面已恢复默认字体", "Font deleted; reverted to the default font", "已刪除字型，介面已還原為預設字型"), Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        // v1.19.180：自定义字体的删除已统一到「设置 → 外观 → 文字与语言」。
+        //
+        // ## 为什么从维护区搬走
+        //
+        // 这里是"清缓存"的地盘，用户找字体管理不会想到来这。而新的字体页
+        // 有完整的列表（多字体、逐个删除、恢复默认），字体的增删应当都在
+        // 同一处完成 —— 两处并存只会让人怀疑"删了这个，那个还在不在"。
     }
     HintText(
         tr("「清理全部缓存」会删除歌词与封面缓存，不影响设置；", "Clear all caches removes lyric and cover caches without touching settings; ", "「清理全部快取」會刪除歌詞與封面快取，不影響設定；") +
-            tr("「重新获取当前歌词」只绕过缓存重取这一首。", "Refetch only bypasses the cache for the current song.", "「重新取得目前歌詞」只略過快取重新取得這一首。") +
-            (if (fontName != null) tr("删除字体后界面立即恢复默认字体，原字体文件不受影响。", "Deleting the font restores the default immediately; your original font file is untouched.", "刪除字型後介面立即還原為預設字型，原字型檔不受影響。") else "")
+            tr("「重新获取当前歌词」只绕过缓存重取这一首。", "Refetch only bypasses the cache for the current song.", "「重新取得目前歌詞」只略過快取重新取得這一首。")
     )
 }
 

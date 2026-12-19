@@ -12,7 +12,9 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -260,6 +264,9 @@ fun TypeLanguageSettings() {
     // 字体选择器：SAF 打开系统文件选择器。
     // 选中后复制到 App 私有目录（见 CustomFont 的说明：防止用户删源文件）。
     var installing by remember { mutableStateOf(false) }
+    // 字体列表需要从磁盘重读时的失效标记。装在下面 launcher 的**前面**：
+    // 回调里要用它，前置引用在 Kotlin 里是编译错误。
+    var fontVersion by remember { mutableIntStateOf(0) }
     val fontPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -268,6 +275,9 @@ fun TypeLanguageSettings() {
         scope.launch {
             val name = withContext(Dispatchers.IO) { CustomFont.install(ctx, uri) }
             installing = false
+            // install 成功时内部已刷新状态；失败时（name == null）也要让
+            // effect 重跑一次，把可能残留的 .tmp 之类情况同步成真实列表。
+            fontVersion++
             Toast.makeText(
                 ctx,
                 if (name != null) {
@@ -285,6 +295,29 @@ fun TypeLanguageSettings() {
     }
 
     // ---- 字体 ----
+    //
+    // v1.19.180：从「单个固定字体」改为「多个字体 + 逐个管理 + 字重档位」。
+    //
+    // 三块内容按"用户会怎么用"排：
+    //   1. 选择/更换（动作入口，放最上）
+    //   2. 已安装列表（看清装了哪些，可切换、可删）
+    //   3. 字重档位（对当前字体做微调）
+    // 恢复默认放在列表末尾而不是顶部 —— 它是个"退出"动作，不该抢第一位。
+
+    // 进入页面时按设置里的 id 恢复一次（进程刚启动时 App.onCreate 已做过，
+    // 这里覆盖"在别的页面删过字体"之类的情况）。
+    //
+    // ⚠️ 用已观察的 `s.customFontId` 而不是 `SettingsStore.current()`：
+    // 后者是内存快照，拿不到 Compose 的订阅关系，改了不会重新跑这个 effect。
+    LaunchedEffect(fontVersion, s.customFontId) {
+        withContext(Dispatchers.IO) {
+            CustomFont.refresh(ctx, s.customFontId)
+        }
+    }
+    // 直接读 Compose 状态（CustomFont.installed 是 mutableStateOf），
+    // 所以 refresh 一写完这里就会重组，不需要额外的版本号来驱动 UI。
+    val installedFonts = CustomFont.installed
+
     GroupHeader(tr("字体", "Font", "字型"))
     SettingCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -298,9 +331,9 @@ fun TypeLanguageSettings() {
                 text = when {
                     installing -> tr("正在应用…", "Applying…", "正在套用…")
                     CustomFont.displayName != null -> tr(
-                        "当前：${CustomFont.displayName}（已复制到应用私有目录，原文件删除也不影响）",
-                        "Current: ${CustomFont.displayName} (copied into app storage; safe if the original is deleted)",
-                        "目前：${CustomFont.displayName}（已複製到應用程式私有目錄，原檔刪除也不影響）",
+                        "当前：${CustomFont.displayName}",
+                        "Current: ${CustomFont.displayName}",
+                        "目前：${CustomFont.displayName}",
                     )
                     else -> tr(
                         "选择本地的 ttf / otf 字体文件，替换应用内全部文字（含歌词与桌面悬浮窗）",
@@ -315,10 +348,9 @@ fun TypeLanguageSettings() {
             SecondaryButton(
                 if (installing) {
                     tr("正在应用…", "Applying…", "正在套用…")
-                } else if (CustomFont.displayName != null) {
-                    tr("更换字体", "Change font", "更換字型")
                 } else {
-                    tr("选择字体文件", "Choose font file", "選擇字型檔")
+                    // 文案不再随"是否已装"变化：多字体模型下它永远是"再加一个"。
+                    tr("添加字体文件", "Add font file", "新增字型檔")
                 },
             ) {
                 if (installing) return@SecondaryButton
@@ -326,6 +358,75 @@ fun TypeLanguageSettings() {
                 // application/octet-stream，严格过滤会让文件选不中。
                 fontPicker.launch(arrayOf("*/*"))
             }
+        }
+    }
+
+    // ---- 已安装字体列表 ----
+    //
+    // 只在真的装过字体时出现。每条右侧的「删除」是**逐个**删，
+    // 不再是"删掉唯一的那个"。
+    if (installedFonts.isNotEmpty()) {
+        GroupHeader(tr("已安装字体", "Installed fonts", "已安裝字型"))
+        SettingCard {
+            installedFonts.forEachIndexed { index, entry ->
+                if (index > 0) SettingDivider()
+                FontEntryRow(
+                    entry = entry,
+                    isActive = entry.id == CustomFont.activeId,
+                    onSelect = {
+                        // select 内部已经更新了 CustomFont 的 Compose 状态
+                        //（family/displayName/activeId/installed），UI 会自行重组，
+                        // 不需要再 fontVersion++ —— 那会让 LaunchedEffect 多跑一次。
+                        scope.launch {
+                            withContext(Dispatchers.IO) { CustomFont.select(ctx, entry.id) }
+                        }
+                    },
+                    onDelete = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { CustomFont.remove(ctx, entry.id) }
+                            fontVersion++
+                            Toast.makeText(
+                                ctx,
+                                tr("已删除：${entry.name}", "Deleted: ${entry.name}", "已刪除：${entry.name}"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
+            }
+            // 恢复默认放在列表内末尾：视觉上属于"这一组字体操作"的出口。
+            if (CustomFont.activeId != null) {
+                SettingDivider()
+                SecondaryButton(tr("恢复系统默认字体", "Use system default font", "還原系統預設字型")) {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { CustomFont.resetToSystem(ctx) }
+                        fontVersion++
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- 字重档位 ----
+    //
+    // 只有装了自定义字体才显示：系统字体的字重是系统定的，
+    // 在这里放开滑条会让用户以为"调了系统字体"，实际只影响本 App 的排版。
+    if (CustomFont.activeId != null) {
+        GroupHeader(tr("字重", "Font weight", "字重"))
+        SettingCard {
+            TickSliderRow(
+                label = tr("文字粗细", "Text weight", "文字粗細"),
+                subtitle = tr(
+                    "数字越大字越粗；400 为常规，各档保留原本的层级关系",
+                    "Higher is bolder; 400 is regular. Relative hierarchy is preserved.",
+                    "數字越大字越粗；400 為常規，各檔保留原本的層級關係",
+                ),
+                steps = CustomFont.WEIGHT_STEPS,
+                value = s.customFontWeight,
+                onValueChange = { w ->
+                    SettingsStore.update { it.copy(customFontWeight = w) }
+                },
+            )
         }
     }
 
@@ -374,6 +475,68 @@ fun TypeLanguageSettings() {
             "自訂字型將套用於應用程式內文字，包括歌詞頁面與桌面懸浮視窗。",
         ),
     )
+}
+
+/**
+ * v1.19.180：已安装字体列表的一行。
+ *
+ * 布局：`[名称 / 当前标记]  [删除]`
+ *
+ * ## 为什么整行可点（切换），而删除是独立按钮
+ *
+ * 切换字体是**高频、无害**的动作，整行点击最省事。
+ * 删除是**破坏性**的，必须与切换分开，否则误触就删了。
+ * 两个动作的可点区域也不重叠（删除按钮自己消费点击）。
+ *
+ * ## 为什么删除不做二次确认
+ *
+ * 删的只是 App 私有目录里的副本（用户的原字体文件不受影响），
+ * 而且删错了还能重新添加 —— 加一层确认框只会让"清理不用的字体"
+ * 这个动作变重。Toast 已经说明了删了什么。
+ */
+@Composable
+private fun FontEntryRow(
+    entry: CustomFont.Entry,
+    isActive: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { m -> if (isActive) m else m.clickable { onSelect() } }
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                },
+            )
+            if (isActive) {
+                Text(
+                    text = tr("当前使用", "In use", "目前使用"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+        }
+        // 删除：文字按钮，不用图标 —— 图标在深浅两套主题下的可读性
+        // 要额外处理，而这里空间充足，文字更明确。
+        Text(
+            text = tr("删除", "Delete", "刪除"),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier
+                .clickable(onClick = onDelete)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
 }
 
 // ============================ 显示与交互 ============================

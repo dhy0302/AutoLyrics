@@ -113,6 +113,31 @@ data class Settings(
     val overlayWordByWord: Boolean = true,
 
     /**
+     * v1.19.180：当前生效的自定义字体 id（对应 `fonts/f-<id>.ttf`）。
+     *
+     * null = 用系统默认字体。字体本体由 [CustomFont] 管理，
+     * 这里只存"选中了哪一个"—— 切换字体因此只是改一个字符串，
+     * 不搬文件、也不重建除 FontFamily 之外的东西。
+     *
+     * ⚠️ 它可能与磁盘状态不一致（用户在文件管理器里清了 App 数据、
+     * 或旧版本留下的 id 已不存在）。[CustomFont.refresh] 找不到就当没设，
+     * 静默退回系统字体，**不报错** —— 字体缺失不该阻断启动。
+     */
+    val customFontId: String? = null,
+
+    /**
+     * v1.19.180：自定义字体的**字重档位**（100..900，步长 100）。
+     *
+     * 400 = Normal，即"不平移"。它作用于整条 Typography
+     * （见 `Theme.autoLyricsTypography`），不是逐处覆盖 fontWeight ——
+     * 那样会被各组件自己的 `FontWeight.Bold` 顶掉。
+     *
+     * 存数值而不是枚举：滑条天然是连续的，存 Int 便于直接对应档位，
+     * 将来加档也不必改持久化格式。
+     */
+    val customFontWeight: Int = 400,
+
+    /**
      * 手动锁定的歌词源（trackKey → sourceId）。
      * 设置后该曲目只从该源取词，忽略默认的自动回退顺序。
      * 在「歌词源」页搜索后用「用此源」写入，可随时清除。
@@ -771,6 +796,12 @@ object SettingsStore {
                 overlayLineMode = jo.optString("lineMode").takeIf { it == "current" || it == "current_next" }
                     ?: fallback.overlayLineMode,
                 overlayWordByWord = jo.optBoolean("overlayWordByWord", true),
+                // 字体 id：空串/缺失都视为"未设置"。用 optString 的默认 null 会
+                // 得到 "null" 字面量，所以显式判空。
+                customFontId = jo.optString("customFontId", "").takeIf { it.isNotBlank() },
+                // 字重：夹到合法档位，防止手改配置文件塞进 12345 这种值。
+                customFontWeight = jo.optInt("customFontWeight", 400)
+                    .let { w -> if (w in 100..900) (w / 100) * 100 else 400 },
                 sourceOverride = jo.optJSONObject("override")?.toMap().orEmpty(),
                 sourceOverrideCandidate = jo.optJSONObject("overrideCand")?.toMap().orEmpty(),
                 artistAliases = jo.optJSONObject("artistAliases")?.toStringListMap().orEmpty(),
@@ -879,6 +910,10 @@ object SettingsStore {
         jo.put("textColor", s.overlayTextColor)
         jo.put("lineMode", s.overlayLineMode)
         jo.put("overlayWordByWord", s.overlayWordByWord)
+        // 字体 id 为 null 时不写键（而不是写 "null" 字符串）：
+        // 读取侧判空即可，避免出现 "null" 这种能把 takeIf 骗过的值。
+        s.customFontId?.let { jo.put("customFontId", it) } ?: jo.put("customFontId", "")
+        jo.put("customFontWeight", s.customFontWeight)
         // v1.8.0：不再写入 cookies 键——登录功能已删除，
         // 这次保存会把老配置里残留的登录 Cookie 一并覆盖掉。
         val overrideJo = JSONObject()

@@ -242,6 +242,9 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
         colorScheme = darkColorScheme(primary = Color(0xFFE8E4DC)),
         typography = org.eu.dinghongyu.autolyrics.ui.autoLyricsTypography(
             CustomFont.family ?: androidx.compose.ui.text.font.FontFamily.Default,
+            // v1.19.180：字重档位与 App 内保持一致 —— 悬浮窗是独立窗口，
+            // 不读 App 那个 MaterialTheme，漏传就会"App 里变粗、悬浮窗没变"。
+            SettingsStore.settings.collectAsState().value.customFontWeight,
         ),
     ) {
         // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
