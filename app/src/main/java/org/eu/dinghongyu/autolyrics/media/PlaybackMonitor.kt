@@ -583,6 +583,25 @@ object PlaybackMonitor {
         if (isStale(gen)) return
 
         // 切歌时重置平滑基准，避免上一首的位置污染下一首
+        //
+        // ⚠️ v1.19.168：**"换歌"与"写入 track"必须拆开判断**。
+        //
+        // 改前这一行是 `if (trackChanged) { ...; _track.value = snapshot.track }`
+        // —— 也就是说 `_track` **只在 key 变化时**才更新。而 `key()` 是
+        // 「标题|歌手」，不含专辑。
+        //
+        // 后果一（用户报的"切歌后通知栏/桌面歌词都不更新"）：
+        // 若播放器在切歌瞬间先发出**与上一首同名同歌手**的 metadata
+        //（同名曲、翻唱、播放器复用了旧字段），`key()` 判等成立
+        // ⇒ 整块不执行 ⇒ `_track` 永远停在旧值，再也没有机会修正。
+        // 因为后面每一拍读到的 key 仍然相等，判据永远不成立。
+        //
+        // 后果二：`album` / `durationMs` 这类**不在 key 里**的字段
+        // 也从不会刷新，UI 上的专辑名会一直停在第一次读到的那份。
+        //
+        // 现在拆成两件事：
+        //  - `trackChanged`（按 key）只负责**重置平滑/滞后测量**（语义正确：同一首歌不必重置）
+        //  - `_track` 的写入按**完整快照**判断，任何字段变化都如实反映
         val trackChanged = snapshot.track.key() != _track.value?.key()
         if (trackChanged) {
             smoothedPosition = null
@@ -592,6 +611,9 @@ object PlaybackMonitor {
             // 若沿用上一首的 EMA，新歌开头那段补偿量是错的 ——
             // 而不同播放器/不同曲目的上报特性确实可能不同。
             resetSmoothLagMeasurement()
+        }
+        // 与 StateFlow 自身的去重一致：只有真的不同才写，避免无意义地唤醒下游。
+        if (snapshot.track != _track.value) {
             _track.value = snapshot.track
         }
 
@@ -806,9 +828,14 @@ object PlaybackMonitor {
             clear()
             return
         }
-        if (info.key() != _track.value?.key()) {
+        // ⚠️ v1.19.168：与 applySession 同一处修正 —— 见那里的说明。
+        // 写入按完整快照判断，重置平滑基准按 key 判断。
+        val fallbackChanged = info.key() != _track.value?.key()
+        if (fallbackChanged) {
             smoothedPosition = null
             resetSmoothLagMeasurement()
+        }
+        if (info != _track.value) {
             _track.value = info
         }
         _isPlaying.value = true

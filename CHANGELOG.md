@@ -29,6 +29,89 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.168 · build246
+
+### Track info stops freezing after a track change / 切歌后曲目信息不再卡住
+
+**English**
+
+The previous two builds fixed the wrong layer. The decisive clue came from a
+side-by-side check: with the overlay turned on, **the overlay did not update
+either**. Both the notification and the overlay read `PlaybackMonitor.track`, so
+the stale value had to be fixed at its source, not in either consumer.
+
+`applySession` wrote the track like this:
+
+```kotlin
+if (snapshot.track.key() != _track.value?.key()) {   // key = title|artist
+    ...
+    _track.value = snapshot.track                    // the only write
+}
+```
+
+Two unrelated decisions shared one `if`: *should the smoothing baseline be
+reset* and *should the track be stored*. The judge was `key()`, which covers
+title and artist only. So whenever two consecutive snapshots agreed on title and
+artist, nothing was written at all:
+
+- If the player emits metadata that matches the previous track right as it
+  switches (same-name songs, covers, or a player reusing stale fields), the
+  comparison stays equal on every subsequent poll and the state freezes
+  permanently — there is no path back.
+- Album and duration, which are not part of `key()`, never refreshed. Duration in
+  particular is usually reported as 0 first and corrected a moment later, so the
+  progress ratio stayed wrong for the whole track.
+
+The two decisions are now separate: `key()` still decides whether to reset the
+smoothing and lag measurement (same song should not reset), while storing the
+track compares the **whole snapshot**, so any field change is reflected. The
+fallback path had the same defect and got the same treatment.
+
+Why not just widen `key()`: its meaning is "is this the same song", used to
+decide whether to reset smoothing. Adding album would make each version of the
+same song reset the baseline, which makes the progress jump.
+
+`TrackWriteJudgeTest` pins the two judges and proves they diverge when only a
+non-key field changes — if they never diverged, the split would be pointless.
+
+**中文**
+
+前两版修错了层。决定性的线索来自一次对照：把桌面歌词打开后，
+**桌面歌词也不更新**。通知和悬浮窗都读 `PlaybackMonitor.track`，
+所以旧值必须在**源头**修，而不是在两个消费者里修。
+
+`applySession` 原本这样写曲目：
+
+```kotlin
+if (snapshot.track.key() != _track.value?.key()) {   // key = 标题|歌手
+    ...
+    _track.value = snapshot.track                    // 唯一的写入点
+}
+```
+
+两个互不相干的决策挤在同一个 `if` 里：*要不要重置平滑基准* 和
+*要不要存这个曲目*。判据是 `key()`，只看标题和歌手。于是只要相邻两次快照
+在标题与歌手上一致，就什么都不写：
+
+- 播放器切歌的瞬间若发出与上一首匹配的 metadata（同名曲、翻唱，
+  或播放器复用了旧字段），之后每一拍比较都仍然相等，状态就永久冻住 ——
+  没有任何路径能回来。
+- 专辑与时长不在 `key()` 里，因此从不刷新。时长通常先报 0、稍后才修正，
+  于是整首歌的进度比例一直是错的。
+
+现在两个决策拆开：`key()` 仍决定要不要重置平滑与滞后测量（同一首歌不该重置），
+而存曲目改为比较**整个快照**，任何字段变化都会如实反映。兜底路径有同样的缺陷，
+一并修掉。
+
+为什么不直接把 `key()` 改宽：它的语义是「这是不是同一首歌」，
+用来决定要不要重置平滑。把专辑塞进去会让同一首歌的每个版本都重置基准，
+进度就会跳。
+
+`TrackWriteJudgeTest` 钉住这两个判据，并证明它们在"只有非 key 字段变化"时
+会分歧 —— 若从无分歧，这次拆分就没有意义。
+
+---
+
 ## v1.19.167 · build245
 
 ### Build fix: test referenced the key function unqualified / 构建修复：测试里未限定调用
