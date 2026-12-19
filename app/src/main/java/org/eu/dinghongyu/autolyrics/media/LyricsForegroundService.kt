@@ -332,12 +332,24 @@ class LyricsForegroundService : Service() {
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
-        // dataSync 是本 App 唯一符合的类型（后台同步歌词与进度）。
-        // API 29 起foregroundServiceType 必须显式给出，否则抛异常。
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
+        // ⭐ v1.19.171：类型由 `DATA_SYNC` 改为 `SPECIAL_USE`（原因见 Manifest 里的长注释）。
+        //
+        // `dataSync` 在 Android 14+ 有累计时长上限，且被系统视为
+        // **可优化的短时任务** —— 很多 OEM ROM 在 App 进后台后直接冻结这类进程。
+        // 症状正是用户报的「后台切歌，第一首会变，之后通知栏与桌面歌词一起停住」。
+        //
+        // `specialUse` 没有时长上限，是唯一既合规、又如实描述
+        // 「持续读取播放状态」这个用途的类型。
+        //
+        // ⚠️ `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` 是 API 34 加入的常量：
+        // 34 以下传它会在 `startForeground` 时被系统拒绝，所以按版本分流。
+        val type = when {
+            Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            // 30~33：这两档没有 specialUse；dataSync 在那几版也没有时长上限，
+            // 用它完全够（限制是 34 才引入的）。
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            else -> 0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID_SERVICE, placeholder, type)
     }

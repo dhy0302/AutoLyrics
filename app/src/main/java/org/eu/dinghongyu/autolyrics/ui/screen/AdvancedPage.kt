@@ -26,12 +26,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.util.CapacityChangeTracker
 import org.eu.dinghongyu.autolyrics.lyric.LyricCacheStats
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
+import org.eu.dinghongyu.autolyrics.util.BatteryOptimization
 import org.eu.dinghongyu.autolyrics.util.CachePolicy
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
@@ -296,6 +298,85 @@ fun AdvancedPage() {
         // ⭐ v1.19.79（P1-C）：接上清理完成回调 —— 清理后立刻重取真实磁盘统计。
         MaintenanceSection(onCacheCleared = { statsVersion++ })
 
+        // ⭐ v1.19.171：后台运行（电池优化白名单）
+        BackgroundRunSection()
+
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/**
+ * 「后台运行」板块 —— 电池优化白名单入口（v1.19.171）。
+ *
+ * ## 为什么必须把这件事摆到界面上
+ *
+ * 用户报：App 在后台时切歌，**第一首会让通知栏更新，之后通知栏与桌面歌词
+ * 一起停住**，切回 App 才恢复（并重新取词）。
+ *
+ * 我在通知去重键、曲目写入判据、刷新代号三处连修五版，全部无效。
+ * 最后用户自己关掉系统电池优化，问题**立刻消失**。
+ *
+ * ⇒ 根因不在代码里：**整个进程被系统冻结了**。进程不执行，
+ * 就没有任何协程会跑、任何 StateFlow 会更新、任何通知会重发。
+ * 所有"某个字段没刷新"的解释都只是下游症状。
+ *
+ * 前台服务类型已从 `dataSync` 改为 `specialUse`（无时长上限），
+ * 但那只是"不该被系统超时杀掉"。国内 ROM 另有独立的省电策略，
+ * 只看应用是否在它的白名单里 —— 这一点**代码无法绕过**，
+ * 只能让用户自己点一下。所以这个入口是功能的一部分，不是可选项。
+ *
+ * ## 为什么用"状态 + 跳转"，而不是自动弹窗
+ *
+ * 自动请求 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 需要声明敏感权限，
+ * 且各家 ROM 的对话框不可控。这里显示**真实状态**（读
+ * `isIgnoringBatteryOptimizations`），按钮打开系统列表页让用户自己选 ——
+ * 透明、可验证，也不依赖任何权限。
+ */
+@Composable
+private fun BackgroundRunSection() {
+    val ctx = LocalContext.current
+    // 从系统设置返回时状态会变，用生命周期恢复来重新读取。
+    // 不能只读一次：用户点了按钮去设置里改完再回来，界面必须如实反映。
+    var ignoring by remember { mutableStateOf(BatteryOptimization.isIgnoring(ctx)) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                ignoring = BatteryOptimization.isIgnoring(ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    GroupHeader(tr("后台运行", "Background running", "背景執行"))
+    SettingCard {
+        SecondaryButton(
+            if (ignoring) {
+                tr("已在电池优化白名单（无需设置）", "Exempt from battery optimization", "已在電池優化白名單（無需設定）")
+            } else {
+                tr("加入电池优化白名单", "Add to battery optimization whitelist", "加入電池優化白名單")
+            }
+        ) {
+            if (ignoring) return@SecondaryButton
+            if (!BatteryOptimization.openSettings(ctx)) {
+                Toast.makeText(
+                    ctx,
+                    tr(
+                        "无法打开系统设置，请手动到「设置 → 电池 → 电池优化」里找到本应用并选择「不限制」。",
+                        "Could not open system settings. Please go to Settings → Battery → Battery optimization, find this app and choose \"Don't optimize\".",
+                        "無法開啟系統設定，請手動到「設定 → 電池 → 電池優化」裡找到本應用並選擇「不限制」。",
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+    HintText(
+        tr(
+            "如果切到后台后歌词或状态栏不再更新，通常是系统为省电冻结了本应用。加入白名单即可恢复；部分手机还需在「自启动管理」里允许本应用。",
+            "If lyrics or the status bar stop updating while the app is in the background, the system is usually freezing it to save power. Whitelisting fixes that; some phones also need this app allowed under \"Auto-start management\".",
+            "如果切到背景後歌詞或狀態列不再更新，通常是系統為省電凍結了本應用。加入白名單即可恢復；部分手機還需在「自啟動管理」裡允許本應用。",
+        )
+    )
 }

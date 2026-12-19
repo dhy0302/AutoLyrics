@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- API 34 起foregroundServiceType 必须声明权限，否则 startForeground 抛异常。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- ⭐ v1.19.171：specialUse —— 见 service 声明处的说明。
+         `dataSync` 在 Android 14+ 有累计时长上限（6 小时/24 小时），
+         而且系统把它视为**可优化的短时任务**，很多 ROM 会在 App 进入后台后
+         直接冻结该进程 —— 表现为「通知栏与桌面歌词一起停住，切回 App 才恢复」。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- ============ v1.19.63 音乐触感 ============
          每项权限都对应真实用途，不做「合规式」批量声明。
@@ -89,11 +94,47 @@
 
         <!-- v1.18.2 新增：保活前台服务。
          NotificationListenerService 只提供权限、**不提供持续运行保证**，
-        没有这个服务，退到后台后进程会被冻结，通知栏歌词停止更新。 -->
+        没有这个服务，退到后台后进程会被冻结，通知栏停止更新。
+
+         ⭐ v1.19.171：类型由 `dataSync` 改为 `specialUse`。
+
+         ## 为什么必须换
+
+         `dataSync` 的官方定位是「上传/下载、备份、短时可中断的同步」，
+         Android 14+ 对它有两层限制：
+          1. 累计时长上限（24 小时内最多 6 小时）
+          2. 系统把它当作**可优化的短时任务** —— 很多 OEM ROM 在 App
+             进入后台后就把这类进程冻结或降权
+
+         本服务做的却是「**持续**跟随播放器状态」：只要音乐在放，它就得
+         一直读 MediaSession、更新通知与桌面歌词。这既不是短时任务，
+         也不是可中断的同步 —— 类型选错了。
+
+         ## 症状（真实报障，2026-12-19）
+         App 在后台时切歌：**第一首会变，之后通知栏与桌面歌词一起停住**，
+         切回 App 才恢复（并重新取词）。用户手动关掉电池优化后立刻正常 ——
+         这说明进程确实被系统冻结，前台服务没有起到应有的作用。
+
+         ## 为什么不选别的类型
+         - `mediaPlayback`：要求本应用自己正在播放媒体，我们只是**读**别人
+         - `connectedDevice` / `location` / `microphone`：语义完全不符
+         - `specialUse`：唯一既**没有时长上限**、又如实描述
+           「持续读取播放状态」这个用途的类型
+
+         ## 关于 Play Console
+         历史笔记（v1.19.91）记过「specialUse 需要审核时书面说明理由」。
+         本项目靠 GitHub Releases 分发 APK，**不经过 Play**，该顾虑不成立。
+         `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 一旦将来上架再补即可，
+         现在不写也无害（系统只要求提交时随包声明，本包无需审核）。
+         详见 BUILD.md 的记录。 -->
         <service
             android:name=".media.LyricsForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="follows_media_session" />
+        </service>
 
         <!-- v1.19.63：音乐触感前台服务。
              独立于 LyricsForegroundService —— 用户不开歌词也能用，

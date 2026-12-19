@@ -29,6 +29,79 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.171 · build249
+
+### The real root cause: the process was being frozen / 真正的根因：进程被系统冻结
+
+**English**
+
+Five builds went into this and all five were wrong, because all five assumed the
+bug was in Kotlin. It was not.
+
+The decisive fact came from you: turning off battery optimization made it work
+immediately. That means the process was being **frozen** by the system while the
+app was in the background — so no coroutine ran, no state was written, no
+notification was posted. "The notification does not update" was never a
+notification bug; it was one symptom of a process that was not executing at all.
+(It also explains why the app re-fetches lyrics the moment you switch back — the
+work never happened.)
+
+The foreground service that was supposed to prevent exactly this was declared
+with the wrong type:
+
+| Type | Google's definition | Android 14+ limit |
+| --- | --- | --- |
+| `dataSync` | upload/download, backup — **short-lived, interruptible** | 6 hours per 24 h, and treated as an optimizable short task |
+| `specialUse` | anything else that genuinely runs continuously | **no duration cap** |
+
+This service follows the player for as long as music plays. That is neither
+short-lived nor interruptible, so `dataSync` was semantically wrong from the
+start — and on Android 14+ it invites the system (and especially OEM ROMs) to
+treat the process as expendable.
+
+It is now `specialUse`, dispatched by API level (34+, 30–33, below 29) so no
+device gets a type it does not know.
+
+Second, an entry point was added under Settings → Advanced → **Background
+running**: it shows the real whitelist state and opens the system page to change
+it. Code cannot win against OEM power management; the only reliable fix is the
+user adding the app to the whitelist, so that has to be reachable in one tap.
+
+`ForegroundServiceTypeTest` pins the API dispatch, including the exact 33/34
+boundary — passing `specialUse` to API 33 throws at `startForeground`.
+
+**中文**
+
+为这个问题发了五版，五版全错，因为五版都假设 bug 在 Kotlin 里。它不在。
+
+决定性的事实来自你：关掉电池优化立刻就好了。这说明 App 在后台时**进程被系统冻结了** ——
+没有协程在跑、没有状态被写入、没有通知被发出。
+"通知不更新"从来不是通知的 bug，而是"进程根本没有在执行"的一个表现。
+（这也解释了为什么你切回来的瞬间它会重新取词：那些工作压根没做过。）
+
+本该防止这件事的前台服务，类型声明错了：
+
+| 类型 | Google 的定义 | Android 14+ 限制 |
+| --- | --- | --- |
+| `dataSync` | 上传/下载、备份 —— **短时可中断** | 24 小时内 6 小时，且被视为可优化的短时任务 |
+| `specialUse` | 其他确实持续运行的用途 | **无时长上限** |
+
+本服务要的是"只要音乐在放就一直跟随播放器"。这既不是短时任务也不是可中断的同步，
+`dataSync` 从语义上就是错的 —— 而在 Android 14+ 上，它等于邀请系统
+（尤其是各家 ROM）把这个进程当作可牺牲对象。
+
+现在改为 `specialUse`，并按 API 分级传递（34+ / 30–33 / 29 以下），
+确保没有设备收到它不认识的类型。
+
+第二件事：在「设置 → 高级 → 后台运行」加了入口，显示真实的白名单状态，
+并可一键跳到系统页面去修改。代码赢不了厂商的省电策略，
+唯一可靠的修法是让用户把本应用加入白名单，所以这个入口必须一点即达。
+
+`ForegroundServiceTypeTest` 钉住 API 分流，含精确的 33/34 边界 ——
+把 `specialUse` 传给 API 33 会在 `startForeground` 时抛异常。
+
+---
+
 ## v1.19.170 · build248
 
 ### The actual cause: read-only paths were still bumping the counter / 真正的原因：只读路径仍在推高计数器
