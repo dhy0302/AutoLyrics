@@ -29,6 +29,30 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.173 · build251
+
+### Build fix: `Font` has no `Typeface` overload / 构建修复：`Font` 没有 `Typeface` 重载
+
+**English**
+
+No functional change. Build250 failed to compile because the font family was
+built with `Font(typeface, weight)` — the current Compose version only offers
+`File`, `String + AssetManager` and `ParcelFileDescriptor` overloads. The family
+is now built from the font `File` itself, which is also the better shape: it
+loads lazily and lets `restore()` and `install()` share one code path instead of
+one going through an already-parsed `Typeface`.
+
+**中文**
+
+无功能变化。build250 编译失败，原因是字体家族用了
+`Font(typeface, weight)` —— 当前 Compose 版本只提供 `File`、
+`String + AssetManager`、`ParcelFileDescriptor` 这几种重载。
+现在改为直接用字体 `File` 构造，这也是更合适的形式：懒加载，
+并且让 `restore()` 与 `install()` 走同一条代码路径，
+而不是其中一个经过已解析的 `Typeface`。
+
+---
+
 ## v1.19.172 · build250
 
 ### Custom font now reaches the overlay; bold no longer looks thin / 自定义字体现在能进悬浮窗，粗体不再发细

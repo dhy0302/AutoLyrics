@@ -73,30 +73,36 @@ object CustomFont {
      *（在字形轮廓外描一层），效果比真 Bold 弱 ——
      * 用户反馈的「字体有点细」正是这个观感。
      *
-     * ## 现在的做法：把同一个字形按多档字重登记
+     * ## 现在的做法：按多档字重登记**同一个字体文件**
      *
-     * ```
-     * Font(typeface, FontWeight.Normal)
-     * Font(typeface, FontWeight.Medium)
-     * Font(typeface, FontWeight.SemiBold)
-     * Font(typeface, FontWeight.Bold)
+     * ```kotlin
+     * FontFamily(
+     *     Font(file, FontWeight.Normal),
+     *     Font(file, FontWeight.Medium),
+     *     Font(file, FontWeight.SemiBold),
+     *     Font(file, FontWeight.Bold),
+     * )
      * ```
      *
      * 这样每一档都有**明确的字型**可匹配，Compose 不再走合成加粗路径。
      *
+     * ## 为什么传 `File` 而不是已解析的 `Typeface`
+     *
+     * 当前 Compose 版本的 `Font` 只有 `File` / `String+AssetManager` /
+     * `ParcelFileDescriptor` 等重载，**没有 `Typeface` 重载**
+     *（CI 编译报"None of the following candidates is applicable"
+     * 时列出了全部候选，可以确认）。传 `File` 反而更合适：
+     * 懒加载、按需解码，不必在 `restore()` 里先做一次 `createFromFile`。
+     *
      * ⚠️ 这不会让单字重字体凭空多出真 Bold 字形 —— 字体文件里没有 W700 时，
      * 四档拿到的仍是同一份轮廓，屏幕上不会变粗。它消除的是
      * **合成加粗带来的畸变/发虚**（笔画被描边后边缘变糊，反而显得更细）。
-     *
-     * 若字体文件自带多字重（可变字体或 TTC），`Typeface.createFromFile`
-     * 只会取默认那一份 —— 想完整支持需要解析字体表并逐字重加载，
-     * 代价远大于收益，这里不做（详见 [CustomFont] 类注释的体积取舍）。
      */
-    private fun familyOf(typeface: Typeface): FontFamily = FontFamily(
-        Font(typeface, FontWeight.Normal),
-        Font(typeface, FontWeight.Medium),
-        Font(typeface, FontWeight.SemiBold),
-        Font(typeface, FontWeight.Bold),
+    private fun familyOf(file: File): FontFamily = FontFamily(
+        Font(file, FontWeight.Normal),
+        Font(file, FontWeight.Medium),
+        Font(file, FontWeight.SemiBold),
+        Font(file, FontWeight.Bold),
     )
 
     /**
@@ -108,8 +114,10 @@ object CustomFont {
     fun restore(ctx: Context) {
         val f = fontFile(ctx)
         if (!f.exists()) return
-        val loaded = runCatching { Typeface.createFromFile(f) }.getOrNull() ?: return
-        family = familyOf(loaded)
+        // 先确认文件真的能解析成字体（用户可能选到改名的 zip / 损坏文件）。
+        // 解析失败就不设置 family，界面保持系统字体，而不是崩在排版阶段。
+        runCatching { Typeface.createFromFile(f) }.getOrNull() ?: return
+        family = familyOf(f)
         displayName = runCatching { nameFile(ctx).readText().trim() }
             .getOrNull()?.takeIf { it.isNotBlank() } ?: f.name
     }
@@ -214,7 +222,9 @@ object CustomFont {
         if (hadOld) runCatching { backup.delete() }
 
         runCatching { nameFile(ctx).writeText(name) }
-        family = familyOf(typeface)
+        // 用**已就位的正式文件**构造家族（不是 tmp、也不是 typeface）：
+        // 与 [restore] 走同一条路径，避免"装完能用、重启后不能用"这类分叉。
+        family = familyOf(target)
         displayName = name
         return name
     }
