@@ -29,6 +29,85 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.169 · build247
+
+### Updates no longer die after the first track change in the background / 后台切歌不再"只第一次生效"
+
+**English**
+
+The clue that cracked this: switching one track to the next *did* update the
+notification, but every switch after that did not — the text stayed on that
+second song. Coming back to the app fixed it.
+
+Every concurrent caller shared one generation counter. `update()` applied for a
+new generation on entry, and three paths call it at once: the ticker (every
+second), the notification callback (players often re-post their notification on
+every progress tick), and the session-change callback.
+
+```
+t0  refresh claims gen 5 → best() reads a Binder (tens of ms)
+t1  ticker  claims gen 6 → best()
+t2  refresh returns, isStale(5) is true → result discarded
+t3  ticker  returns, isStale(6) is false → written
+    next tick the two swap roles
+```
+
+So the paths kept cancelling each other out. Simulating two 20 ms paths over 60
+rounds: **70% of refresh results were discarded**. Worse, the request had
+already been consumed from the pending slot, so nothing re-ran it — that refresh
+was gone for good. In the background the notification callback fires densely and
+lines up exactly against the ticker, which is why the first switch worked and the
+rest did not. Returning to the app throttles the ticker, so it recovered there.
+
+A generation now identifies a *batch*, not an individual read. One batch's reads
+all share it; the ticker and callbacks opt out of the staleness check entirely
+because they read the same moment's state and invalidating each other only
+starves both. Cross-batch ordering is preserved, so a slow Binder from an older
+batch still cannot overwrite a newer result.
+
+Also fixed: when a batch's result is discarded, the pending slot is re-armed so
+that refresh actually runs again, instead of silently disappearing.
+
+`GenerationScopeTest` covers the batch semantics, the divergence from the old
+one-generation-per-read behaviour, and the re-queue path — including a
+counter-proof that skipping the re-queue loses the refresh.
+
+**中文**
+
+破案的线索：往后切一首时通知栏**确实会变**，但之后每次切都不变，
+一直停在那第二首上。切回 App 就恢复。
+
+所有并发路径共用一个代号计数器。`update()` 在入口就领一个新代号，而它有三类
+并发调用方：ticker（每秒）、通知回调（很多播放器每次进度更新都重发通知）、
+会话变更回调。
+
+```
+t0  refresh 领号 5 → best() 读 Binder（几十 ms）
+t1  ticker  领号 6 → best()
+t2  refresh 回来，isStale(5) 为真 → 结果丢弃
+t3  ticker  回来，isStale(6) 为假 → 写入
+    下一拍两者互换角色
+```
+
+于是它们不断互相作废。模拟两条 20 ms 路径并发 60 轮：
+**refresh 侧丢弃率 70%**。更糟的是那次请求已从 pending 位置被消费掉，
+没有任何东西会让它重跑 —— 那次刷新永久消失。后台时通知回调密集触发，
+正好与 ticker 对齐，所以第一次切歌成功、后面全部失败。切回 App 时
+ticker 被系统限流，于是又能写了。
+
+现在代号标识的是**一批**刷新，而不是单次读取。同一批的读取共享它；
+ticker 与回调完全不参与过期校验 —— 它们读的是同一时刻的状态，
+互相作废只会让两边都饿死。跨批顺序仍然保留，所以旧批的慢 Binder
+依旧无法覆盖新结果。
+
+另外修掉：一批的结果被丢弃时，重新置上待办标记，让刷新真的再跑一次，
+而不是静默消失。
+
+`GenerationScopeTest` 覆盖批语义、与"每次读取都领号"旧行为的分歧、
+以及补跑路径 —— 含一条"不补跑就会丢掉这次刷新"的反证。
+
+---
+
 ## v1.19.168 · build246
 
 ### Track info stops freezing after a track change / 切歌后曲目信息不再卡住

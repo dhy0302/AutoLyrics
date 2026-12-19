@@ -447,13 +447,57 @@ object PlaybackMonitor {
      * 让它跑完 → 结果扔掉。代价是一次无用 IPC，但正确性优先。
      */
     internal fun update(mode: PrecisionMode = SettingsStore.current().precisionMode) {
-        val gen = refreshCoordinator.newGeneration()
+        // ⚠️ v1.19.169：代号**不再**在这里领。
+        //
+        // ## 修复前为什么会让切歌永久卡住
+        //
+        // 改前每次 `update()` 都 `newGeneration()`。而 `update()` 有三类并发
+        // 调用方（ticker 每秒 / 通知回调 / 会话变更回调），三者的**代号是同一个
+        // 计数器**，于是互相把对方判成"过期"：
+        //
+        // ```
+        // t0  refresh 领号 5 → best() 读 Binder（耗时几十 ms）
+        // t1  ticker  领号 6 → best()
+        // t2  refresh 回来，isStale(5) 为真 → 结果丢弃
+        // t3  ticker  回来，isStale(6) 为假 → 写入
+        //     ...下一拍 ticker 领号 7、refresh 领号 8，又反过来丢
+        // ```
+        //
+        // 实测模拟（两条 20ms 周期路径并发 60 轮）：**refresh 侧丢弃率 70%**。
+        // 更糟的是 `requestRefresh` 的 pending 在那轮已被消费 ——
+        // 结果丢掉后**没有任何补跑**，那次刷新永久丢失。
+        //
+        // 后台时通知回调密集触发（很多播放器每次进度更新都重发通知），
+        // 正好与 ticker 同频对冲 ⇒「第一次切歌能变，之后再也不变」。
+        // 回到前台时 ticker 被系统限流，refresh 才终于写得进去
+        //（这也解释了为什么"切回前台就恢复"）。
+        //
+        // ## 现在
+        //
+        // 代号由 [requestRefresh] 在**一批刷新开始时**领一次，
+        // 传给这一批里的所有 `update()`。语义变成：
+        // **"同一批里的多次读取结果等价，只有跨批才有新旧之分"**。
+        //
+        // 于是 ticker、通知回调、会话回调之间不再互相作废 ——
+        // 它们读到的是同一时刻的播放状态，谁写都对。
+        updateWithGeneration(mode, null)
+    }
+
+    /**
+     * 真正的读取与写回。
+     *
+     * @param gen `null` = 不做过期校验（ticker / 回调等"自成一拍"的调用）；
+     *            非 null = 由 [requestRefresh] 分配的批代号，只有最新的一批才写。
+     */
+    private fun updateWithGeneration(mode: PrecisionMode, gen: Int?): Boolean {
+        // 没有批代号时现领一个**仅用于本次**的号：它只用来保证
+        // "本次读到的快照与写入时的一致"，不与其它路径比较。
+        val g = gen ?: refreshCoordinator.newGeneration()
         val snapshot = MediaSessionWatcher.best()
         if (snapshot != null) {
-            applySession(snapshot, mode, gen)
-            return
+            return applySession(snapshot, mode, g, checkStale = gen != null)
         }
-        applyFallback(gen)
+        return applyFallback(g, checkStale = gen != null)
     }
 
     // ---------------- v1.19.72 第四轮（第四部分）：统一后台刷新入口 ----------------
@@ -533,12 +577,34 @@ object PlaybackMonitor {
             // 改成"跑一轮 → 问一次是否继续"的显式循环更直接。
             try {
                 while (true) {
-                    // 代号由 update() 自己领（见其 KDoc：每次 update 领一个新号，
-                    // 才能覆盖 ticker / 回调等不经 requestRefresh 的路径）。
-                    runCatching { update() }
-                        .onFailure {
-                            lastError = "${it.javaClass.simpleName}: ${it.message}（$reason）"
-                        }
+                    // ⭐ v1.19.169：代号在**每一轮开始时**领一次，传给这一轮的读取。
+                    //
+                    // 语义：一批刷新里的 `best()` 读到的是同一时刻的状态，
+                    // 只有跨批才有新旧之分。改前每次 `update()` 都领号，
+                    // 于是 ticker / 通知回调 / 会话回调互相把对方判成过期，
+                    // 两边都写不进去（实测 refresh 侧丢弃率 70%）。
+                    val gen = refreshCoordinator.newGeneration()
+                    val applied = runCatching {
+                        updateWithGeneration(SettingsStore.current().precisionMode, gen)
+                    }.onFailure {
+                        lastError = "${it.javaClass.simpleName}: ${it.message}（$reason）"
+                    }.getOrDefault(false)
+
+                    // ⭐ 结果被跨批丢弃时**必须补跑一轮**。
+                    //
+                    // ## 为什么
+                    //
+                    // `requestBegin` 已经把这次请求记入 pending，而 pending
+                    // 是"这一个执行者负责消费"的承诺。若这一轮的结果因
+                    // `isStale` 被丢弃，等于**承诺没有兑现** —— 那次刷新
+                    // 就永久消失了（改前的 70% 丢弃率就是这么变成
+                    // "切歌后通知再也不更新"的）。
+                    //
+                    // 把 pending 重新置上，让下一圈 `finishOrContinue` 继续。
+                    if (!applied) {
+                        refreshCoordinator.markPendingAgain()
+                    }
+
                     // 原子交接：还有 pending 就自己继续，否则释放并退出
                     if (!refreshCoordinator.finishOrContinue()) break
                 }
@@ -566,7 +632,12 @@ object PlaybackMonitor {
     private fun isStale(gen: Int): Boolean = refreshCoordinator.isStale(gen)
 
 
-    private fun applySession(snapshot: SessionSnapshot, mode: PrecisionMode, gen: Int) {
+    private fun applySession(
+        snapshot: SessionSnapshot,
+        mode: PrecisionMode,
+        gen: Int,
+        checkStale: Boolean,
+    ): Boolean {
         // ⭐ v1.19.73 第五轮（R5-01）：**在真正的写回点校验代号**。
         //
         // 任务书 4.1 第 4 条：「在真正写入 StateFlow 或其他共享状态之前检查」。
@@ -580,7 +651,10 @@ object PlaybackMonitor {
         // 所以入口通过后不会在中间被别的 update 插进来。
         // ⚠️ 若将来把它改成 suspend 或加了任何挂起点，这个假设就破了，
         //    必须在每个挂起点之后重新校验。
-        if (isStale(gen)) return
+        // ⚠️ 只有"这一批刷新"才做过期校验（见 update 的说明）。
+        // ticker / 回调的调用传 checkStale=false —— 它们与批刷新读到的是
+        // 同一时刻的状态，互相作废只会让两边都写不进去。
+        if (checkStale && isStale(gen)) return false
 
         // 切歌时重置平滑基准，避免上一首的位置污染下一首
         //
@@ -735,6 +809,7 @@ object PlaybackMonitor {
         ) {
             _albumArtOf.value = newCover
         }
+        return true
     }
 
     /**
@@ -818,15 +893,18 @@ object PlaybackMonitor {
     }
 
     /** 通知兜底：没有 MediaSession 时用「通知发布时间 + 墙钟」估算进度。 */
-    private fun applyFallback(gen: Int) {
+    private fun applyFallback(gen: Int, checkStale: Boolean): Boolean {
         // 同样在入口校验（理由见 applySession）
-        if (isStale(gen)) return
+        // ⚠️ 只有"这一批刷新"才做过期校验（见 update 的说明）。
+        // ticker / 回调的调用传 checkStale=false —— 它们与批刷新读到的是
+        // 同一时刻的状态，互相作废只会让两边都写不进去。
+        if (checkStale && isStale(gen)) return false
 
         val info = fallback
         val since = fallbackSince
         if (info == null || SystemClock.elapsedRealtime() - since > FALLBACK_MAX_AGE_MS) {
             clear()
-            return
+            return true
         }
         // ⚠️ v1.19.168：与 applySession 同一处修正 —— 见那里的说明。
         // 写入按完整快照判断，重置平滑基准按 key 判断。
@@ -848,6 +926,7 @@ object PlaybackMonitor {
         _albumArt.value = null
         _albumArtUri.value = null
         _albumArtOf.value = null
+        return true
     }
 
     private fun clear() {

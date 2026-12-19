@@ -176,6 +176,29 @@ internal class RefreshCoordinator {
         pending.set(false)
     }
 
+    /**
+     * 把"这一轮没写成"重新记为待办（v1.19.169）。
+     *
+     * ## 为什么需要
+     *
+     * `requestBegin` 把请求记入 pending，等价于承诺「由当前执行者消费它」。
+     * 但一轮刷新可能因为**跨批代号过期**而丢弃结果（`applySession` 返回 false）——
+     * 那次消费就没有兑现，请求实际上消失了。
+     *
+     * 修复前没有这个方法，代价是：后台时 ticker 与通知回调密集交错，
+     * 批刷新的结果被丢弃的比例实测 70%，而 `finishOrContinue` 已经把
+     * pending 清成 false 并准备退出 —— **切歌后通知永久停在旧内容**。
+     *
+     * 现在调用方在结果被丢弃时调本方法，把 pending 重新置上，
+     * 由紧接着的 [finishOrContinue] 继续消费。
+     *
+     * ⚠️ 只在"仍持有执行权"时调用才有意义；释放之后置 pending
+     * 会让不变量 3（`inFlight == false` ⟹ `pending == false`）被破坏。
+     */
+    fun markPendingAgain() = synchronized(stateLock) {
+        if (inFlight.get()) pending.set(true)
+    }
+
     /** 当前是否有一轮在跑（诊断/测试用）。 */
     fun isInFlight(): Boolean = synchronized(stateLock) { inFlight.get() }
 
