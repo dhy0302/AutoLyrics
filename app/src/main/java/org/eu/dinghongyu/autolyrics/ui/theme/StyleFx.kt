@@ -15,7 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -63,14 +63,33 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
  * 挂在进入页面时希望「依次浮现」的行上：初始 alpha 0 / 下移 16dp，
  * 按 index 依次延迟（30ms 起，每项 +45ms，封顶 280ms）后弹起。
  *
- * 只对常驻组合的行使用（设置一级页的目录行就是）；
- * LazyColumn 的可回收 item 滚回视口会重放动画，若不希望那样
- * 请用 rememberSaveable 或避免在此场景使用。
+ * ## ⚠️ v1.22.3：`shown` 必须是 `rememberSaveable`
+ *
+ * 改前用的是 `remember`，它**不跨重建保留**。设置页在转场中会换槽位
+ *（`displayed` ↔ `outgoing`），槽位变化会让页面被重建，于是：
+ *
+ * ```
+ * 返回设置页 → 页面重建 → shown 回到 false
+ *          → 整个目录的错峰入场**从头再播一遍**
+ * ```
+ *
+ * 表现就是用户报的「设置页面的字重新刷新」：字从淡到实、从下往上浮，
+ * 一行一行再来一次。
+ *
+ * 换成 `rememberSaveable` 后，重建时 `shown` 直接恢复为 true，
+ * `animateFloatAsState` 的初始值就是目标值 —— 不播动画，也不再闪。
+ *
+ * 注意不能只靠"外层 key 稳定"来避免重建：即使 key 稳定，页面也可能
+ * 因为被换到另一个槽位而重新组合。存档是唯一可靠的跨槽位手段。
  */
 @Composable
 fun Modifier.staggerIn(index: Int): Modifier {
-    var shown by remember { mutableStateOf(false) }
+    var shown by rememberSaveable { mutableStateOf(false) }
+    // 已显示过就不再排队：否则重建后会白等 30~280ms 才"到齐"，
+    // 期间 alpha 仍是 0（虽然 animateFloatAsState 不会播，但延迟期间
+    // progress 的初值取决于 target，这里提前返回更干净）。
     LaunchedEffect(Unit) {
+        if (shown) return@LaunchedEffect
         val delayMs = minOf(
             StyleTokens.STAGGER_BASE_MS + index * StyleTokens.STAGGER_STEP_MS,
             StyleTokens.STAGGER_MAX_MS,

@@ -465,7 +465,13 @@ fun BlockedAppsPage(permTick: Int) {
 
     Column {
         GroupHeader(tr("不监听的应用", "Apps excluded", "不監聽的應用程式"))
-        HintText("关掉某个应用后，它播放时不会再抓取信息，也不会出歌词。")
+        HintText(
+            tr(
+                "关掉某个应用后，它播放时不会再抓取信息，也不会出歌词。",
+                "When an app is turned off, its playback is no longer read and no lyrics are fetched.",
+                "關掉某個應用程式後，它播放時不會再抓取資訊，也不會出現歌詞。",
+            ),
+        )
 
         if (detected.isEmpty()) {
             SettingCard {

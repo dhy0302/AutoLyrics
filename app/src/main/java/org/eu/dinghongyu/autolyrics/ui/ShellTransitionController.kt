@@ -61,16 +61,43 @@ import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
  *
  * | 阶段 | 方法 | 方式 |
  * | --- | --- | --- |
- * | 手指拖动 | [onGestureProgress] | 同步 `snap`（严格跟手） |
- * | 松手提交 | [commit] | 从当前值 tween 到 1 |
- * | 松手取消 | [cancel] | 从当前值弹回 0 |
- * | 点击导航 | [playEnter] | 从 0 tween 到 1 |
+ * | 手指拖动 | [onGestureProgress] | 同步写 `_sep`（严格跟手） |
+ * | 松手提交 | [commit] | 从当前值 tween 到 0，再切页 |
+ * | 松手取消 | [cancel] | 从当前值弹回 1 |
+ * | 点击导航 | [playEnter] | 从 1 tween 到 0，再切页 |
+ *
+ * # `handoff`：为什么需要一个额外标志位
+ *
+ * v1.22.3 修的是「返回时动画播两遍」。
+ *
+ * [commit] 结束时会调 `nav.back()` 改目标，而 `ShellTransitionHost`
+ * 是在**下一帧重组**时才知道目标变了。那时如果只靠 `isSettling`
+ * 判断"这次是手势提交、不该再播动画"，会遇到一个必败的时序：
+ *
+ * ```
+ * 协程内：animateTo(0) → onSettled() → isSettling = false
+ *                                   ↑ 这里就翻了
+ * 下一帧：Host 读 isSettling == false → 当成普通点击 → 又播一遍
+ * ```
+ *
+ * 把 `isSettling = false` 提前到 `onSettled()` **之前**也没用 ——
+ * 那会让 Host 更早看到 false。真正的解法是给"这一帧的切换"
+ * 一个**只被消费一次**的标记：[handoff]。
+ *
+ * Host 在 `LaunchedEffect` 里调 [consumeHandoff]，拿到 true 就
+ * 只把 `displayed` 换掉 —— **不播动画**，并把 `sep` 复位（[snapToRest]）。
+ * 这两步在同一帧完成，所以复位那个跳变不可见：换页后"当前页"已是新页，
+ * `sep` 归 1 只是让 `x = +W·(1-1) = 0`，位置没动。
  */
 @Stable
 class ShellTransitionController {
 
     /**
-     * 旧页的分离度（0 = 旧页就位，1 = 旧页已离开）。
+     * 转场进度（**1 = 静止，0 = 当前页已完全离场**）。
+     *
+     * 语义与公式详见类注释。记住"静止是 1"这一点很重要 ——
+     * v1.22.1 曾把它设成 0（直觉上"0 表示没有进度"），
+     * 结果静止时页面被推到屏幕外，整个界面看不见也点不到。
      *
      * ⚠️ **只应在 `graphicsLayer {}` 的 lambda 里读**。
      * 那是绘制阶段读取，值变化只重绘不重组 —— 手势期间能保持满帧。
@@ -85,20 +112,59 @@ class ShellTransitionController {
     var isBusy by mutableStateOf(false)
         private set
 
-    /** 已提交、正在收敛（区别于"手指还按着"）。 */
-    var isSettling by mutableStateOf(false)
-        private set
+    /**
+     * 「本次目标变化由手势提交造成」的一次性标记（v1.22.3）。
+     *
+     * [commit] 收尾时置 true；`ShellTransitionHost` 在 `LaunchedEffect`
+     * 里调 [consumeHandoff] 消费它。见类注释中「为什么需要一个额外标志位」。
+     *
+     * ⚠️ 这个标记替换了旧版的 `isSettling`。后者在 `onSettled()` 之后
+     * 就必须立刻翻 false（否则交互锁会一直挂着），而 Host 要到**下一帧**
+     * 才读到它 —— 两人生命周期差一帧，那一帧正好是「动画重播」的藏身处。
+     */
+    private var handoff = false
+
+    /**
+     * [handoff] 的**失效时刻**（`SystemClock.uptimeMillis()`）。
+     *
+     * ## 为什么需要过期
+     *
+     * `handoff` 的正常生命周期只有一帧：commit 置位 → 下一帧 Host 消费。
+     *
+     * 但如果 commit 之后 `target` 连续变化（用户在 300ms 内又点了一次返回），
+     * Host 的 `LaunchedEffect` 会被**取消**，标记就没被消费而留在 true。
+     * 那之后**任意一次**点击导航都会被误判成"动画已播完"，
+     * 直接硬切换页、完全不播动画 —— 一个静默的、很难复现的缺陷。
+     *
+     * 加一个宽限期：超过 [HANDOFF_TTL_MS] 未消费就视为失效。
+     * 取 1 秒远大于一帧、又远小于"下一次用户操作"的正常间隔。
+     */
+    private var handoffAt = 0L
 
     /** 本次返回是否由边缘滑动手势发起（`EDGE_NONE` = 返回键）。 */
     var isGestureDriven by mutableStateOf(false)
         private set
 
-    /** 手势起始边缘：-1 左（页面向左退），+1 右。 */
-    var edgeSign by mutableFloatStateOf(-1f)
-        private set
-
     /** 正在跑的动画，用于可打断。 */
     private var job: Job? = null
+
+    /**
+     * 动画代次（v1.22.3）。
+     *
+     * ## 为什么必须有
+     *
+     * [commit] / [playEnter] 的收尾现在放在 `finally` 里（协程被取消时也要
+     * 撤掉交互锁，否则界面永久点不动）。但 `finally` 在**取消时**是
+     * 后执行的 —— 它可能在下一个协程已经启动、已经写了 `isBusy = true`
+     * **之后**才跑，把新协程的锁又清掉。
+     *
+     * 那次 `isBusy = false` 会让屏蔽层提前消失：转场还在跑，旧页却已经
+     * 可以点 —— 正是 v1.19.84 那个串页 bug 的入口。
+     *
+     * 每次启动动画前 `++`，`finally` 里只在"代次没变"时才收尾，
+     * 取消后迟到的清理就会被丢弃。
+     */
+    private var generation = 0
 
     /** 动画载体：`Animatable` 负责插值，每帧回写到 [_sep]。 */
     private val anim = Animatable(1f)
@@ -118,10 +184,16 @@ class ShellTransitionController {
         // cancel 掉 job 后动画就不再回写 _sep，效果等同于停下。
         job?.cancel()
         job = null
+        // ⚠️ **必须**递增代次，否则旧协程迟到的 `finally` 会通过
+        // `gen == generation` 检查，把下面刚设的 `isBusy` 清成 false。
+        //
+        // `cancel()` 只是**请求**取消；`finally` 在下一个恢复点才执行，
+        // 完全可能晚于下面这几行同步代码。那时的 false 会让屏蔽层在
+        // 手势中途消失 —— 手指还按着、底下旧页却已经可以点，
+        // 正是 v1.19.84 串页 bug 的入口。
+        ++generation
 
         isGestureDriven = swipeEdge != EDGE_NONE
-        edgeSign = if (swipeEdge == EDGE_RIGHT) 1f else -1f
-        isSettling = false
         isBusy = isGestureDriven
 
         if (!isGestureDriven) {
@@ -148,71 +220,175 @@ class ShellTransitionController {
 
     // ---------------- 收敛 ----------------
 
-    /** 松手提交：从当前 sep 走到 1，然后执行 [onSettled]（切换页面）。 */
+    /**
+     * 松手提交：从当前 sep 走到 0（当前页完全离场），然后切页。
+     *
+     * # ⚠️ 这里**故意不复位 `_sep`**
+     *
+     * v1.22.3 修的就是这一行。改前收尾是 `_sep = 1f`，
+     * 后果有两层，叠加起来就是用户说的「已经回到歌词页了，动画又重复一遍」：
+     *
+     * 1. **旧页闪回**：sep 从 0 跳回 1，而此刻 `displayed` 仍是旧页
+     *    ⇒ 它的 `x = +W·(1-sep)` 从 +W 跳回 0 —— 刚滑走的页面瞬间闪回满屏。
+     * 2. **下一帧又完整播一遍**：`nav.back()` 引起的重组在下一帧，
+     *    那时 `isSettling` 已被清成 false，`ShellTransitionHost` 把这次
+     *    切换当成普通点击，重新跑 300ms。
+     *
+     * 现在把"复位 sep"和"换页"交给 `ShellTransitionHost` 在**同一帧**
+     * 一起做（见 [consumeHandoff] 的调用点）：
+     * 只有 `displayed` 已经变成新页时，`sep = 1` 才让新页落在 0 位，
+     * 而旧页此时已不再渲染 —— 两件事同帧发生，任何一个中间态都不会被看到。
+     */
     fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
-        isSettling = true
         isBusy = true
+        val gen = ++generation
         job = scope.launch {
-            // 走到 0：当前页完全离场（x=+W）、新页完全就位（x=0）
-            animateTo(0f)
-            // 此刻画面 = 新页在 0，与「换页后的静止态」像素一致，
-            // 所以接下来换页 + 把 sep 复位到 1 都不可见。
-            onSettled()
-            _sep = 1f
-            isSettling = false
-            isBusy = false
-            isGestureDriven = false
+            try {
+                // 走到 0：当前页完全离场（x=+W）、新页完全就位（x=0）
+                animateTo(0f)
+
+                // ⚠️ 顺序至关重要：先置标记，再切页。
+                // 反过来的话 `nav.back()` 引起的重组可能先发生（Compose 允许
+                // 在同一个协程恢复点内推进状态观察），Host 就会漏掉标记。
+                handoff = true
+                handoffAt = android.os.SystemClock.uptimeMillis()
+                onSettled()
+
+                // ⚠️ 这里**不能**写 `_sep = 1f`（见上面的说明）。
+                // sep 留在 0，画面此刻是「新页在 0、当前页在 +W 外」——
+                // 与切页后要显示的完全一致，所以这一帧静止也不会被察觉。
+            } finally {
+                // ⚠️ `finally` 不是可选的。
+                //
+                // `animateTo` 会在中途被 `beginGesture` / `finishImmediately`
+                // 取消（抛 CancellationException）。改前收尾写在协程末尾，
+                // 被取消时**整段跳过** —— `isBusy` 永久留在 true，
+                // 那片全屏交互屏蔽层就再也不会消失，App 直接点不动。
+                //
+                // ⚠️ 但要先比对代次：取消是**后执行**的，它可能在下一个
+                // 协程已经置了 isBusy=true 之后才跑到，那次 false 会让
+                // 屏蔽层在转场中途消失（串页入口）。见 [generation]。
+                if (gen == generation) {
+                    isBusy = false
+                    isGestureDriven = false
+                }
+            }
         }
     }
 
     /**
-     * 松手取消：把旧页弹回原位（不切换页面）。
+     * 消费「本次切换已经由手势播完」的标记（v1.22.3）。
      *
-     * ## 为什么目标是 0 而不是 1
+     * 只在 `ShellTransitionHost` 的 `LaunchedEffect` 里调用一次；
+     * 消费后自动复位，所以后续的点击导航仍会正常播转场。
      *
-     * 公式是 `旧页 x = +sep·W`、`新页 x = -W + sep·W`：
+     * 超过 [HANDOFF_TTL_MS] 未消费的标记视为失效（见 [handoffAt] 的说明）。
+     */
+    fun consumeHandoff(): Boolean {
+        if (!handoff) return false
+        handoff = false
+        val age = android.os.SystemClock.uptimeMillis() - handoffAt
+        return age in 0..HANDOFF_TTL_MS
+    }
+
+    /**
+     * 松手取消：把当前页弹回原位（不切换页面）。
+     *
+     * ## 为什么目标是 1
+     *
+     * 公式是 `当前页 x = +W·(1-sep)`、`新页 x = -W·sep`：
+     *
+     * | sep | 当前页位置 | 新页位置 | 视觉 |
+     * | --- | --- | --- | --- |
+     * | 1 | 0（就位） | -W（未进） | 看到当前页 |
+     * | 0 | +W（离场） | 0（就位） | 看到新页 |
      *
      * 取消意味着"留在当前页"，而 `ShellTransitionHost` 在取消时
      * **不会换页**（`currentKey` 没变，`displayed` 仍是当前页）。
-     * 所以要让它回到原位 x=0，即 sep 回到静止态 **1**。
+     * 所以把 sep 弹回 1，就让当前页回到原位 —— 正确。
      */
     fun cancel(scope: CoroutineScope) {
-        isSettling = false
         isBusy = true
+        val gen = ++generation
         job = scope.launch {
-            // 轻微欠阻尼的弹簧：像被"拉回去"，比线性回退自然
-            animateTo(
-                target = 1f,
-                spec = spring(dampingRatio = 0.9f, stiffness = 400f),
-            )
-            isBusy = false
-            isGestureDriven = false
+            try {
+                // 轻微欠阻尼的弹簧：像被"拉回去"，比线性回退自然
+                animateTo(
+                    target = 1f,
+                    spec = spring(dampingRatio = 0.9f, stiffness = 400f),
+                )
+            } finally {
+                // 被新的手势打断时，代次已变 → 不要动新的状态。
+                if (gen == generation) {
+                    isBusy = false
+                    isGestureDriven = false
+                }
+            }
         }
     }
 
-    /** 点击导航（无手势）：从 0 播到 1。 */
+    /**
+     * 点击导航（无手势）：从静止态播到 sep=0，然后切页。
+     *
+     * 与 [commit] 的区别在起点：这里必须先把 `_sep` 摆回 1（静止），
+     * 否则从上一个残留值开始播会跳。
+     *
+     * ⚠️ 结束时**不**复位 `_sep`。复位由 `ShellTransitionHost` 在
+     * `consumeHandoff()` 分支里通过 [snapToRest] 完成 —— 那里与"换页"
+     * 同帧执行，才不会让旧页闪回。
+     */
     fun playEnter(scope: CoroutineScope, onSettled: () -> Unit) {
         job?.cancel()
         isBusy = true
-        _sep = 1f          // 起点：当前页在 0
+        val gen = ++generation
+        _sep = 1f          // 起点：当前页在 0（静止态）
         job = scope.launch {
-            animateTo(0f)   // 当前页滑走、新页进来
-            onSettled()     // 换页（此刻旧页已在屏外，跳变不可见）
-            _sep = 1f       // 复位到静止态
-            isBusy = false
+            try {
+                animateTo(0f)   // 当前页滑走、新页进来
+                onSettled()     // 换页（此刻旧页已在屏外，跳变不可见）
+            } finally {
+                // 同 [commit]：被取消时也要撤掉交互锁，否则界面点不动；
+                // 但要先比对代次，避免迟到的清理把新协程的锁清掉。
+                if (gen == generation) isBusy = false
+            }
         }
     }
 
-    /** 立即结束（手势提交后的瞬时切换用）。 */
+    /**
+     * 把 `sep` 直接置回静止态（v1.22.3）。
+     *
+     * **只能与"换页"在同一个 effect 体内调用。**
+     *
+     * 它做的是 `sep: 0 → 1`，而 `sep` 的含义依赖于"当前页"是谁：
+     *
+     * - 换页**前**调用：当前页仍是旧页 ⇒ 它从 +W 跳回 0，**满屏闪回**。
+     * - 换页**后**调用：当前页已是新页 ⇒ 新页从 +W 跳到 0？不对 ——
+     *   换页后 `displayed` = 新页，`sep` 还是 0 时它已经在 0 位，
+     *   置 1 会让它留在 0 位（因为公式 `x = +W·(1-1) = 0`）。
+     *
+     * 也就是说：换页后再置 1，两层位置**都不变**，只是把"进度"这个
+     * 中间变量归零，供下一次转场使用。这正是我们要的。
+     */
+    fun snapToRest() {
+        _sep = 1f
+    }
+
+    /** 立即结束（首次组合时把画面摆正，并清掉一切残留状态）。 */
     fun finishImmediately() {
         job?.cancel()
+        // 让所有在飞的协程的 `finally` 都失效：它们的收尾会因代次不符被丢弃，
+        // 不会覆盖下面这次明确的复位。
+        ++generation
         // ⚠️ 必须是 1（静止态 = 新页就位），不能是 0。
         // 第一版写成 0，导致没有转场时新页停在 x=-W（屏幕外），
         // 整个界面看不见也点不到 —— 9 项 instrumented 测试当场全红。
         _sep = 1f
         isBusy = false
-        isSettling = false
         isGestureDriven = false
+        // 首次组合时若还残留着手势标记（理论上不该有，但 Activity 重建
+        // 复用了同一个 controller 实例时会），必须清掉，否则第一下点击
+        // 导航会被误判成"动画已播完"而直接硬切。
+        handoff = false
     }
 
     /** 供测试读取。 */
@@ -235,5 +411,14 @@ class ShellTransitionController {
         const val EDGE_LEFT = 0
         const val EDGE_RIGHT = 1
         const val EDGE_NONE = 2
+
+        /**
+         * [consumeHandoff] 的宽限期（毫秒）。
+         *
+         * 正常生命周期只有**一帧**（约 16ms），这里给到 1 秒是因为
+         * 低端机在 GC 或主线程繁忙时可能把一帧拖到几百毫秒；
+         * 而它仍然远小于"用户下一次主动操作"的间隔，所以不会误吞后续切换。
+         */
+        private const val HANDOFF_TTL_MS = 1_000L
     }
 }

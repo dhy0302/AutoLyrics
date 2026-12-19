@@ -29,6 +29,85 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.157 · build235
+
+### No more double-played transitions, no more re-rendered settings text / 转场不再重播，设置页文字不再刷新
+
+**English**
+
+Two bugs, both reported by the user and both rooted in the transition host.
+
+**1. The transition played twice when returning to the lyrics page**
+
+`commit()` finished by resetting the progress to its resting value *before*
+the next frame ran. That single line caused two visible problems: the page
+being dismissed jumped back to the centre of the screen for one frame, and
+the following frame — reading the flag that had already been cleared —
+mistook the switch for a fresh navigation and animated all over again.
+
+Progress is now left alone at the end of a gesture commit. The host performs
+"switch page" and "reset progress" together, inside one effect body, so they
+land in the same frame and neither intermediate state is ever drawn. A
+one-shot hand-off flag tells the host that this particular switch already
+finished animating; it replaces the old `isSettling` check, which could never
+work because it had to be cleared *before* the host read it.
+
+**2. Settings text re-animated when returning from a sub-page**
+
+The saved-state key carried a slot prefix (`cur:` / `out:`). A page that moved
+from the lower slot to the upper one therefore changed its own key, which
+discarded everything stored with `rememberSaveable` and rebuilt the page.
+Because the staggered entrance used plain `remember`, the whole directory
+replayed its entrance: text fading in and rising line by line.
+
+Keys are now derived from page identity only. State is released strictly by
+stack semantics — a page that has left the stack is dropped, a parent page
+being covered is kept.
+
+**Also fixed**
+
+- Haptics and busy-state cleanup now run in `finally`. A cancelled animation
+  used to skip the cleanup entirely, leaving the full-screen input blocker
+  permanently in place: the app became unresponsive to every tap.
+- Cancelled animations can no longer clear the busy flag belonging to the
+  newest one (generation guard), which would have let taps reach the old page
+  mid-transition.
+- A missing English string on the excluded-apps page.
+
+**中文**
+
+两个用户报告的 bug，根因都在转场外壳里。
+
+**1. 返回歌词页时转场播了两遍**
+
+`commit()` 收尾时在下一帧到来之前就把进度复位成静止值。这一行造成两个可见
+问题：正在离场的页面有一帧跳回屏幕正中；紧接着的一帧读到已经被清掉的标志位，
+把这次切换当成新的导航，于是又完整播了一遍。
+
+现在手势提交结束时不动进度。换页与复位由宿主在同一个 effect 体内完成，
+两者落在同一帧，任何中间态都不会被画出来。一个一次性交接标记负责告诉宿主
+"这次切换的动画已经播完"；它取代了原来的 `isSettling` 判断 —— 那个值必须在
+宿主读到它之前就被清掉，因此从原理上就不可能生效。
+
+**2. 从子页返回时设置页文字重新入场**
+
+存档 key 带了槽位前缀（`cur:` / `out:`）。页面从下层挪到上层时 key 就变了，
+`rememberSaveable` 存的东西全部作废，页面重建。而错峰入场用的是普通
+`remember`，于是整个目录的入场动画重放一遍：文字一行一行从淡到实、往上浮。
+
+现在 key 只由页面身份决定。状态清理严格按栈语义执行 —— 离开栈的页面丢弃，
+被覆盖的父页保留。
+
+**同时修掉**
+
+- 触觉与忙碌标志的清理移进 `finally`。动画被取消时原来会整段跳过清理，
+  导致全屏交互屏蔽层永久留在界面上：所有点击都没反应。
+- 被取消的动画不再能清掉最新那个动画的忙碌标志（代次守卫），否则转场中途
+  点击会落到旧页面上。
+- 「不监听的应用」页缺少英文文案。
+
+---
+
 ## v1.19.156 · build234
 
 ### Fixing what the rewrite got wrong / 修正重写中的方向错误

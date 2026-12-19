@@ -77,7 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -597,9 +596,16 @@ private fun MainScaffold(
                 // 根本不会调用 handleOnBackPressed，而是走 handleOnBackCancelled。
                 // 因此这里的 false 分支只覆盖"系统已判提交、但用户其实是往回甩"的
                 // 补偿场景，属于增强而非替代。
-                // v1.22.1：controller 负责"从当前 sep 收敛到 1，然后切换"。
-                // 切换时 ShellTransitionHost 看到 isSettling 会直接换页，
-                // 不再播第二遍动画（sep=1 时旧页已完全离屏，跳变不可见）。
+                // v1.22.3：controller 负责"从当前 sep 收敛到 0，然后切页"。
+                //
+                // 切换时 ShellTransitionHost 通过 `consumeHandoff()` 得知
+                // "这一遍动画已经由手势播完了"，于是**只换页、不再播** ——
+                // 改前用 `isSettling` 判断，而它在切页之后立刻翻 false，
+                // Host 下一帧才读到，于是完整重播了第二遍。
+                //
+                // ⚠️ `gesturePreview` 在这之后清空是安全的：Host 内部会
+                // 锁存它直到 `isBusy` 变 false，否则 commit 的 300ms 期间
+                // 底层会空掉、露出歌词页底板。
                 transitionCtl.commit(scope) { nav.back() }
                 gesturePreview = null
             }
