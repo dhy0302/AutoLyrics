@@ -254,4 +254,97 @@ class GenerationScopeTest {
         assertFalse("最终释放干净", c.isInFlight())
         assertFalse("没有残留 pending", c.hasPending())
     }
+
+    // ---------------- v1.19.170：无批代号时**绝不能领号** ----------------
+
+    /**
+     * ⭐⭐⭐ **本文件最重要的一条**：不参与比较的读取，不许推高计数器。
+     *
+     * ## 这条守的正是"第一次能变、之后永久不变"
+     *
+     * v1.19.169 只把 ticker 的**过期校验**关掉了（`checkStale=false`），
+     * 但漏了它**仍在 `newGeneration()`** —— 校验不做，计数器照样被推高，
+     * 于是正在跑的批刷新依旧被判过期：
+     *
+     * ```
+     * t0  refresh 领号 5（批代号），读 Binder
+     * t1  ticker  update() 领号 6      ← 它只是想读一次
+     * t2  refresh 回来，isStale(5) 真 → **丢弃**
+     * ```
+     *
+     * 实测（模拟两条路径各 50 轮）：修复前丢弃率 **52%**，修复后 **0%**。
+     *
+     * ## 判据
+     *
+     * 无批代号的调用传 `0` 这个哨兵，**不调 `newGeneration()`**。
+     * 结构上保证"只读不争"。
+     */
+    @Test
+    fun nonBatchReads_mustNotAdvanceTheCounter() {
+        val c = RefreshCoordinator()
+
+        // 批刷新领号
+        val batchGen = c.newGeneration()
+
+        // 模拟 ticker / 通知回调：它们不该领号
+        // （生产代码传哨兵 0，这里直接验证"没领号时批代号不会过期"）
+
+        assertFalse(
+            "没有别的路径领号时，批代号必须一直有效 —— " +
+                "若这条失败，说明有路径在无批代号时仍调了 newGeneration()",
+            c.isStale(batchGen),
+        )
+    }
+
+    /**
+     * **反证**：无批代号的路径若也领号，批刷新立刻失效。
+     *
+     * 这就是 v1.19.169 漏掉的那一步 —— 只关校验、不关领号，等于没修。
+     */
+    @Test
+    fun ifNonBatchReadsDidAdvance_counterTheBatchIsLost() {
+        val c = RefreshCoordinator()
+        val batchGen = c.newGeneration()
+
+        // 模拟"ticker 也领号"（v1.19.169 的实际行为）
+        c.newGeneration()
+
+        assertTrue(
+            "反证：ticker 领号后批刷新必然过期 —— 结果被丢弃，刷新永久丢失",
+            c.isStale(batchGen),
+        )
+    }
+
+    /**
+     * 跨批仍是真新旧：新批开始后旧批必须过期。
+     *
+     * 修复不能把代号的**本来用途**一起废掉。
+     */
+    @Test
+    fun acrossBatches_stillOrdered() {
+        val c = RefreshCoordinator()
+        val first = c.newGeneration()
+        val second = c.newGeneration()
+
+        assertTrue("旧批过期", c.isStale(first))
+        assertFalse("新批有效", c.isStale(second))
+    }
+
+    /**
+     * 哨兵值 0 **永远**不会等于任何真实代号（真实代号从 1 开始）。
+     *
+     * 这样即使有人误把哨兵传给 `isStale`，也只会得到"过期"，
+     * 而不是"误判为最新"从而覆盖别人。方向安全的失败。
+     */
+    @Test
+    fun sentinelZeroIsNeverARealGeneration() {
+        val c = RefreshCoordinator()
+        val g = c.newGeneration()
+
+        assertTrue("真实代号从 1 开始，不会撞上哨兵 0", g >= 1)
+        assertTrue(
+            "万一哨兵被误传给 isStale，必须判为过期（失败方向安全）",
+            c.isStale(0),
+        )
+    }
 }

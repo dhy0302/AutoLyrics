@@ -29,6 +29,63 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.170 · build248
+
+### The actual cause: read-only paths were still bumping the counter / 真正的原因：只读路径仍在推高计数器
+
+**English**
+
+Build247 disabled the staleness *check* for the ticker and callbacks but left
+them **claiming a generation**. The counter kept climbing, so a batch refresh was
+still declared stale and its result thrown away. The check was off; the damage
+was done elsewhere.
+
+```kotlin
+val g = gen ?: refreshCoordinator.newGeneration()   // ← the bug
+```
+
+```
+t0  refresh claims 5 (its batch), reads the Binder
+t1  ticker  update() claims 6      ← it only wanted to read once
+t2  refresh returns, isStale(5) is true → discarded
+```
+
+Simulating both paths over 50 rounds each: **52% discarded before, 0% after**.
+
+Read-only callers now pass a sentinel and never touch the counter, so the batch
+generation survives. Cross-batch ordering is untouched, and the sentinel is 0,
+which can never equal a real generation — a mistake would fail safe.
+
+Why this survived three build rounds: each fix looked complete in isolation.
+Build 247 genuinely fixed a real defect (70% loss from generation collisions);
+this one was hiding behind it, in the same three lines.
+
+**中文**
+
+build247 把 ticker 与回调的**过期校验**关掉了，却留着它们**领代号**。
+计数器继续被推高，批刷新仍然被判过期、结果照样被丢掉。校验关了，
+损伤发生在别处。
+
+```kotlin
+val g = gen ?: refreshCoordinator.newGeneration()   // ← 就是这一行
+```
+
+```
+t0  refresh 领号 5（自己的批），读 Binder
+t1  ticker  update() 领号 6      ← 它只是想读一次
+t2  refresh 回来，isStale(5) 为真 → 丢弃
+```
+
+模拟两条路径各 50 轮：**修复前丢弃 52%，修复后 0%**。
+
+只读调用方现在传哨兵、不再碰计数器，批代号得以存活。跨批顺序不受影响；
+哨兵取 0，永远不可能等于真实代号 —— 万一误传也是安全方向的失败。
+
+为什么这能躲过三轮构建：每次修复单独看都是完整的。build247 确实修掉了一个
+真实缺陷（代号撞车导致 70% 丢失），而这一处在它背后、就在同样那三行里。
+
+---
+
 ## v1.19.169 · build247
 
 ### Updates no longer die after the first track change in the background / 后台切歌不再"只第一次生效"

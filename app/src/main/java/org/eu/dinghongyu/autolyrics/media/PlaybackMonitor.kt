@@ -490,9 +490,27 @@ object PlaybackMonitor {
      *            非 null = 由 [requestRefresh] 分配的批代号，只有最新的一批才写。
      */
     private fun updateWithGeneration(mode: PrecisionMode, gen: Int?): Boolean {
-        // 没有批代号时现领一个**仅用于本次**的号：它只用来保证
-        // "本次读到的快照与写入时的一致"，不与其它路径比较。
-        val g = gen ?: refreshCoordinator.newGeneration()
+        // ⚠️ v1.19.170：**不能在这里领号**。
+        //
+        // 改前这一行是 `val g = gen ?: refreshCoordinator.newGeneration()` ——
+        // 看起来"只是给本次读一个号"，但 `newGeneration()` 会**递增全局计数器**，
+        // 于是 ticker / 通知回调每跑一次，就让正在跑的**批刷新代号失效**：
+        //
+        // ```
+        // t0  refresh 领号 5（批代号），读 Binder
+        // t1  ticker update() 领号 6   ← 只是自己想读一次
+        // t2  refresh 回来，isStale(5) 真 → 丢弃
+        // t3  ticker 写入 6 的内容（可能是同一份，也可能更旧）
+        // ```
+        //
+        // 这就是"第一次能变、之后永远不变"的真正机制 ——
+        // 上一版只把 ticker 的**校验**关掉（checkStale=false），
+        // 却漏了它**领号**这件事。校验不做，但计数器照样被推高，
+        // 批刷新依旧被判过期。
+        //
+        // 现在：没有批代号时用 `0` 作为"不参与比较"的哨兵值。
+        // `checkStale=false` 时这个值根本不会被读，纯粹是为了让签名统一。
+        val g = gen ?: 0
         val snapshot = MediaSessionWatcher.best()
         if (snapshot != null) {
             return applySession(snapshot, mode, g, checkStale = gen != null)
