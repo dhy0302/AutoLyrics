@@ -196,8 +196,37 @@ internal fun <T> ShellTransitionHost(
      *
      * 那会让页面在动画中途反向弹出去。所以方向必须像 `sep` 一样，
      * 在启动时定死，之后不再变。
+     *
+     * ## ⚠️ v1.22.5：空闲时必须跟随 [forward]，不能留着上次的值
+     *
+     * 这是「返回全程没有动画」的根因。
+     *
+     * 手势返回**不会改变 `target`**（`displayed` 原地不动，只是拖开），
+     * 所以 `LaunchedEffect(currentKey)` 在这条路径上**根本不跑**，
+     * 没有任何地方会重置 [dirThisRun]。
+     *
+     * 于是一旦上次是前进（`true`），之后的每次手势返回都会沿用前进公式：
+     *
+     * | 层 | 前进公式 | 结果 |
+     * | --- | --- | --- |
+     * | 被覆盖的当前页 | 恒 0 | **完全不动** |
+     * | 移动的预览页 | `+W·sep` | 被压在下面、且在屏幕外 |
+     *
+     * 屏幕上什么都没发生 —— 手势拖了半天看不到任何变化，
+     * 松手后才硬切到上一页。
+     *
+     * 修法：**静止态（没有转场在跑）时持续跟随 [forward]**。
+     * 手势返回前 `NavState` 还没置 false（back() 要等松手才调），
+     * 所以光靠跟随还不够 —— 手势开始时还要显式置 false，
+     * 见 [ShellTransitionController.beginGesture] 的 `onGestureBegin` 回调。
      */
     var dirThisRun by remember { mutableStateOf(forward) }
+
+    // 静止态跟随外部方向，保证下一次启动用的是最新值。
+    // `SideEffect` 每帧重组都跑，但只在非转场期写入，代价可忽略。
+    SideEffect {
+        if (!controller.isBusy) dirThisRun = forward
+    }
 
     val stateHolder = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
@@ -289,13 +318,54 @@ internal fun <T> ShellTransitionHost(
         val topPage: T = outgoing ?: displayed
         val underPage: T? = if (outgoing != null) displayed else latchedPreview
 
+        /**
+         * 实际用于渲染的方向（v1.22.5）。
+         *
+         * ## 为什么不直接用 [dirThisRun]
+         *
+         * `dirThisRun` 靠 `SideEffect` / `LaunchedEffect` 更新，都在**组合
+         * 完成之后**才跑；而手势第一帧拖动就要用正确方向，依赖 effect
+         * 时序会留一帧用错值的窗口。
+         *
+         * ## 为什么"手势 = 返回"这一条不够
+         *
+         * 手势返回**不改 `target`**（`displayed` 原地被拖开），
+         * `LaunchedEffect(currentKey)` 不跑，`dirThisRun` 会一直留着上次
+         * 的值。上次若是前进（true），就会套用前进公式：被覆盖的页面恒不动、
+         * 移动页压在下面 —— **屏幕上完全看不到动画**。
+         * 这就是「返回没有动画」的根因。
+         *
+         * ## 判定必须看 `outgoing`
+         *
+         * `outgoing != null` = 目标已经切换、正在跑转场，此时两层身份是
+         * `top=outgoing`（被覆盖的旧页）/ `under=displayed`（新页），
+         * 方向必须用本次锁定的 `dirThisRun`。
+         *
+         * 只有"`outgoing == null` 且手势中"才是真正的拖动态
+         *（`top=displayed` / `under=latchedPreview`），方向必须是返回。
+         *
+         * | 场景 | outgoing | 手势 | 判定 |
+         * | --- | --- | --- | --- |
+         * | 静止 | null | 否 | `dirThisRun` |
+         * | 点击前进中 | 旧页 | 否 | `dirThisRun` = true |
+         * | 点击返回中 | 旧页 | 否 | `dirThisRun` = false |
+         * | 手势拖动返回 | null | 是 | **false** |
+         * | 前进动画中被边缘手势打断 | 旧页 | 是 | `dirThisRun` = true（保持前进） |
+         *
+         * 最后一行是关键：前进跑到一半用户按边缘时，**不能**切成返回公式，
+         * 否则两层身份错位（上一级被画到上面），方向彻底乱掉。
+         * 让前进自然跑完是可预期且安全的。
+         */
+        val effectiveForward =
+            if (outgoing == null && controller.isGestureDriven) false else dirThisRun
+
         // 同一个页面不能同时占两个存档 key（SaveableStateHolder 会抛异常），
         // 所以只在两者确实不同时才渲染底层。
         val showUnder = underPage != null && underPage != topPage
 
         // 前进且两层都在时，进来的新页（= underPage = displayed）压在上面。
         // 手势期间（outgoing == null）只可能是返回，故不参与。
-        val enteringOnTop = dirThisRun && outgoing != null && showUnder
+        val enteringOnTop = effectiveForward && outgoing != null && showUnder
 
         // ⭐ 静止态必须与方向**无关**地落在 0 位。
         //
@@ -329,7 +399,7 @@ internal fun <T> ShellTransitionHost(
                 .graphicsLayer {
                     translationX = when {
                         !transitionLive -> 0f
-                        dirThisRun -> size.width * controller.sep      // 前进：从右侧进来
+                        effectiveForward -> size.width * controller.sep  // 前进：从右侧进来
                         else -> -size.width * controller.sep           // 返回：从左侧浮现
                     }
                 },
@@ -356,7 +426,7 @@ internal fun <T> ShellTransitionHost(
                 .fillMaxSize()
                 .zIndex(if (enteringOnTop) 0f else 1f)
                 .graphicsLayer {
-                    translationX = if (dirThisRun || !transitionLive) {
+                    translationX = if (effectiveForward || !transitionLive) {
                         0f                                    // 前进 / 静止：原地不动
                     } else {
                         size.width * (1f - controller.sep)    // 返回：往右退出

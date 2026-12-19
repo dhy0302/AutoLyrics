@@ -257,4 +257,142 @@ class ShellTransitionDirectionMathTest {
             depthDelta == 0,
         )
     }
+
+    // ---------------- 方向判定（v1.22.5 修的"返回无动画"） ----------------
+
+    /**
+     * 生产代码里的方向判定，逐字复刻 `ShellTransitionHost.effectiveForward`。
+     *
+     * @param hasOutgoing `outgoing != null`：目标已切换、正在跑转场
+     * @param gestureDriven 手势进行中
+     * @param dirThisRun 本次转场锁定的方向
+     */
+    private fun effectiveForward(
+        hasOutgoing: Boolean,
+        gestureDriven: Boolean,
+        dirThisRun: Boolean,
+    ): Boolean = if (!hasOutgoing && gestureDriven) false else dirThisRun
+
+    /**
+     * ⭐⭐ **核心回归**：手势拖动返回时方向必须是"返回"。
+     *
+     * ## 这是「返回没有动画」的根因
+     *
+     * 手势返回**不改 `target`**，所以 `LaunchedEffect(currentKey)` 不跑，
+     * `dirThisRun` 会一直留着上一次的值。上次若是前进（`true`），
+     * 拖动时就会套用前进公式：
+     *
+     * | 层 | 前进公式 | 结果 |
+     * | --- | --- | --- |
+     * | 被覆盖的当前页 | 恒 0 | **完全不动** |
+     * | 移动的预览页 | `+W·sep` | 压在下面且在屏幕外 |
+     *
+     * 屏幕上什么都没发生 —— 拖了半天看不到变化，松手才硬切。
+     */
+    @Test
+    fun gestureReturn_alwaysUsesBackTrack() {
+        // 上次是前进，dirThisRun 残留 true
+        val dirStale = true
+
+        val dir = effectiveForward(
+            hasOutgoing = false,     // 手势不改 target
+            gestureDriven = true,
+            dirThisRun = dirStale,
+        )
+
+        assertFalse(
+            "手势拖动返回时必须用返回轨迹，不能沿用残留的前进方向",
+            dir,
+        )
+
+        // 量化后果：若错误地用了前进公式，手机上什么都不会动
+        val sep = 0.5f
+        val wrongCoveredX = pushCoveredX(sep)              // 0，完全不动
+        val wrongEnteringX = pushEnteringX(sep)            // +500，屏幕右侧外
+        assertTrue(
+            "反证：错误地用前进公式时，被覆盖页在 ${wrongCoveredX.toInt()} 位（不动）",
+            kotlin.math.abs(wrongCoveredX) < 0.01f,
+        )
+        assertTrue(
+            "反证：错误地用前进公式时，进来的页在 ${wrongEnteringX.toInt()}（屏外看不见）",
+            wrongEnteringX > width * 0.4f,
+        )
+    }
+
+    /**
+     * 手势取消（弹回）与手势提交（走完）都用返回轨迹。
+     *
+     * 两者都发生在"`outgoing == null` + 手势中"的状态，
+     * 所以方向判定必须一致 —— 否则会一个方向对、一个方向错。
+     */
+    @Test
+    fun gestureCancelAndCommit_agreeOnDirection() {
+        // 取消：拖到 0.6 松手弹回，仍是手势中
+        val cancelDir = effectiveForward(false, true, true)
+        // 提交：拖过阈值松手走完，仍是手势中
+        val commitDir = effectiveForward(false, true, true)
+
+        assertEquals("取消与提交必须同方向", cancelDir, commitDir)
+        assertFalse("且都必须是返回", cancelDir)
+    }
+
+    /**
+     * ⭐ 前进动画进行中被边缘手势打断：**保持前进**，不能切成返回。
+     *
+     * 此时 `outgoing != null`（目标已切换、转场在跑），两层身份是
+     * `top=outgoing`（被覆盖的旧页）/ `under=displayed`（新页）。
+     *
+     * 若切成返回公式，两层身份会错位：上一级被画到上面往右走、
+     * 新页从左边进来 —— 方向彻底乱掉。
+     */
+    @Test
+    fun gestureDuringForward_keepsForwardTrack() {
+        val dir = effectiveForward(
+            hasOutgoing = true,      // 转场在跑
+            gestureDriven = true,    // 用户按了边缘
+            dirThisRun = true,       // 本次是前进
+        )
+
+        assertTrue(
+            "前进动画中被手势打断时必须保持前进轨迹，否则两层身份错位",
+            dir,
+        )
+    }
+
+    /**
+     * 点击导航（无手势）两个方向都靠 `dirThisRun`。
+     *
+     * 这是 v1.22.4 原本就正确的路径，此处防止 v1.22.5 的修改把它改坏。
+     */
+    @Test
+    fun clickNavigation_usesLatchedDirection() {
+        // 点击前进
+        assertTrue(
+            "点击前进应走前进轨迹",
+            effectiveForward(hasOutgoing = true, gestureDriven = false, dirThisRun = true),
+        )
+        // 点击返回箭头 / 返回键
+        assertFalse(
+            "点击返回应走返回轨迹",
+            effectiveForward(hasOutgoing = true, gestureDriven = false, dirThisRun = false),
+        )
+    }
+
+    /**
+     * 静止态用锁定方向，不因没有 `outgoing` 就被误判成返回。
+     *
+     * 静止时 `outgoing == null`、`gestureDriven == false`，
+     * 判定应退回 `dirThisRun` —— 否则「点进行」的第一帧会用错公式。
+     */
+    @Test
+    fun atRest_usesLatchedDirection() {
+        assertTrue(
+            "静止且上次是前进时，应保持前进方向供下一帧使用",
+            effectiveForward(hasOutgoing = false, gestureDriven = false, dirThisRun = true),
+        )
+        assertFalse(
+            "静止且上次是返回时，应保持返回方向",
+            effectiveForward(hasOutgoing = false, gestureDriven = false, dirThisRun = false),
+        )
+    }
 }

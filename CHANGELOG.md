@@ -29,6 +29,75 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.159 · build237
+
+### Back transitions animate again / 返回动画恢复
+
+**English**
+
+The previous version separated forward and back into two motion paths, but the
+back direction lost its animation entirely: swiping back showed nothing moving,
+then snapped to the previous page.
+
+The cause was a stale direction. A back swipe **does not change the target** —
+the current page is dragged in place — so the effect that latches direction on
+target change never ran. The direction therefore kept whatever the last forward
+navigation had set, and the back swipe was rendered with the *forward* formula:
+
+| Layer | Forward formula | Result |
+| --- | --- | --- |
+| Covered page | always 0 | **does not move at all** |
+| Incoming page | `+W·sep` | sits underneath and off-screen |
+
+Nothing on screen changed for the entire gesture.
+
+Direction is now resolved while rendering, not by an effect. The rule also
+distinguishes "gesture dragging" from "a navigation transition is running":
+
+| Situation | outgoing | gesture | Direction |
+| --- | --- | --- | --- |
+| At rest | none | no | latched value |
+| Click-navigating forward | present | no | latched (forward) |
+| Click-navigating backward | present | no | latched (back) |
+| Swiping back | none | yes | **back** |
+| Edge swipe during a forward animation | present | yes | latched (forward) |
+
+The last row matters: switching to the back formula mid-forward would put the
+previous page on top and invert the layering, so a forward animation interrupted
+by an edge swipe keeps running forward and finishes.
+
+**中文**
+
+上一版把前进与返回拆成两条轨迹，但返回方向彻底失去了动画：滑动返回时屏幕
+上什么都不动，松手才瞬间切到上一页。
+
+原因是方向残留。**返回手势不改变目标页**——当前页是被原地拖开的——所以
+"目标变化时锁定方向"的那个 effect 根本不会执行。方向便一直保留着上次前进
+留下的值，返回手势被按**前进**公式渲染：
+
+| 层 | 前进公式 | 结果 |
+| --- | --- | --- |
+| 被覆盖的页 | 恒为 0 | **完全不动** |
+| 进来的页 | `+W·sep` | 压在下面且在屏幕外 |
+
+整个手势过程屏幕上没有任何变化。
+
+现在方向在渲染时判定，不再依赖 effect。判定还会区分"手势拖动"与
+"导航转场正在跑"：
+
+| 情形 | outgoing | 手势 | 方向 |
+| --- | --- | --- | --- |
+| 静止 | 无 | 否 | 锁定值 |
+| 点击前进中 | 有 | 否 | 锁定（前进） |
+| 点击返回中 | 有 | 否 | 锁定（返回） |
+| 滑动返回 | 无 | 是 | **返回** |
+| 前进动画中被边缘手势打断 | 有 | 是 | 锁定（前进） |
+
+最后一行很关键：前进跑到一半若切成返回公式，上一级会被画到上层、层级完全
+颠倒，所以被边缘手势打断的前进动画会继续跑完。
+
+---
+
 ## v1.19.158 · build236
 
 ### Forward and back now slide in opposite directions / 前进与返回现在走相反方向
