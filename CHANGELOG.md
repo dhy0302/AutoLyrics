@@ -29,6 +29,103 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.174 · build252
+
+### CI: the instrumentation step now tells you why it ran zero tests / CI：平台测试跑 0 条时会说明原因
+
+**English**
+
+No app behaviour changed. This release fixes the CI harness, because it was
+reporting two completely different failures with one identical message.
+
+`汇总 Instrumentation 结果` printed "executed 0 tests, cannot report as passed"
+in both of these cases:
+
+| Cause | What actually happened |
+| --- | --- |
+| A. An earlier step failed | Unit-test compilation broke, so the emulator step never ran |
+| B. The tests were never started | Emulator booted, device was online, but UTP discovered zero tests |
+
+Both were reported identically, which is why several rounds of investigation went
+looking at the emulator when the real problem was a compile error somewhere else.
+
+The second case is now properly identified. Evidence from 2026-12-19, 15:24–16:44
+(five consecutive runs, all with JVM unit tests passing 567/567):
+
+- `connectedDebugAndroidTest` finished in **2–3 s** (the healthy run took 17.6 s)
+- `TEST-*.xml` contained `tests="0"`
+- `test-result.pb` was **156 bytes** and had no `testsuite` field at all
+  (healthy: 16.7 KB, 49 suites)
+- **not one** per-test logcat file was produced
+
+So UTP connected, recorded the device, discovered nothing, and declared success.
+Nothing in the project's config caused it — runner, dependencies, all 49 test
+cases and the default `sourceSets` were verified, and no androidTest source
+changed between the passing and failing builds.
+
+Three changes, all in the workflow:
+
+1. **Explicit zero-count fallback.** When the report says 0 tests, the step now
+   bypasses UTP and drives the runner directly with
+   `adb shell am instrument -w -r`. That path only needs adb and skips the
+   discovery phase, so it produces a real result. Real failures are still
+   failures: missing instrumentation, missing `INSTRUMENTATION_CODE`, any `-1/-2`
+   status, and `INSTRUMENTATION_CODE: -1` each abort with a distinct message.
+2. **Diagnostics before the run.** `adb shell pm list instrumentation` is printed
+   before and after, so "was the test APK even installed" is answerable from the
+   log instead of inferred.
+3. **The summary distinguishes A from B.** Cause A names the upstream step as the
+   culprit; cause B says UTP discovery came back empty.
+
+The fallback deliberately avoids pipelines: this script is executed by
+`/usr/bin/sh -c`, which is **dash** on GitHub's Ubuntu images, and dash has no
+`PIPESTATUS` array — `${PIPESTATUS[0]}` expands to an empty string and the
+following numeric test aborts the script. Verified against dash locally for the
+success path and all four failure paths.
+
+**中文**
+
+App 行为无变化。这一版修的是 CI 本身 —— 它把两种完全不同的失败报成了同一句话。
+
+`汇总 Instrumentation 结果` 在下面两种情况下都打印
+"实际执行 0 条，不能报告为通过"：
+
+| 成因 | 实际发生的事 |
+| --- | --- |
+| A. 更早的步骤失败了 | 单元测试编译不过，模拟器步骤根本没跑 |
+| B. 测试从未被启动 | 模拟器起来了、设备在线，但 UTP 发现 0 个测试 |
+
+两者报得一模一样，这正是前几轮排查一直盯着模拟器、而真正的问题在别处的编译错误上的原因。
+
+第二种情况现在能被正确识别。2026-12-19 15:24–16:44 的证据（连续 5 次，JVM 单测均 567 条全通过）：
+
+- `connectedDebugAndroidTest` 只用 **2~3 秒**（正常那次是 17.6 秒）
+- `TEST-*.xml` 里是 `tests="0"`
+- `test-result.pb` 只有 **156 字节**，连 `testsuite` 字段都不存在（正常是 16.7 KB、49 个 suite）
+- 逐条 logcat 文件**一个都没生成**
+
+也就是说 UTP 连上了设备、记下了设备信息、什么都没发现，然后宣告成功。
+这不是本项目的配置问题 —— 运行器、依赖、49 个用例、默认 `sourceSets` 全部核对过，
+且成功与失败的两次构建之间 androidTest 源码没有任何改动。
+
+工作流里改了三处：
+
+1. **显式的零条兜底。** 报告为 0 条时，绕开 UTP，用
+   `adb shell am instrument -w -r` 直接驱动 runner。这条路只依赖 adb、
+   跳过发现阶段，能拿到真实结果。真实失败仍然是失败：找不到 instrumentation、
+   缺 `INSTRUMENTATION_CODE`、任何 `-1/-2` 状态、以及 `INSTRUMENTATION_CODE: -1`
+   各自以不同的信息中止。
+2. **跑之前留现场。** 前后各打印一次 `adb shell pm list instrumentation`，
+   于是"测试 APK 到底装上没"可以直接从日志看出来，不用推断。
+3. **汇总能区分 A 与 B。** 成因 A 直接点名是上游步骤导致；
+   成因 B 说明是 UTP 发现为空。
+
+兜底刻意避开管道：这段脚本由 `/usr/bin/sh -c` 执行，而 GitHub 的 Ubuntu 镜像上
+那是 **dash**，没有 `PIPESTATUS` 数组 —— `${PIPESTATUS[0]}` 会展开成空串，
+随后的数值判断会直接让脚本崩溃。已在本地用 dash 验证过成功路径与四种失败路径。
+
+---
+
 ## v1.19.173 · build251
 
 ### Build fix: `Font` has no `Typeface` overload / 构建修复：`Font` 没有 `Typeface` 重载
