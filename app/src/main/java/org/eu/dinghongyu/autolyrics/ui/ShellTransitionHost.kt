@@ -408,89 +408,173 @@ internal fun <T> ShellTransitionHost(
         // z 序用各自的 `zIndex` 表达 —— **只改绘制顺序，不动组合结构**，
         // 所以不会触发重建。
 
-        // 主槽在上？前进时新页（主槽）盖住旧页；其余情况副槽在上。
-        val mainOnTop = effectiveForward && outgoing != null
-
-        // 副槽的内容：点击转场时是离开的页，手势时是预览的页
+        // ---- 两个物理槽，各自记住"我装的是谁"（v1.22.8）----
+        //
+        // ## 为什么必须让槽跟着页面走
+        //
+        // v1.22.6 固定了「主槽=displayed / 副槽=outgoing」，解决了
+        // **留下的页**换位置的问题（字刷新、白屏）。
+        //
+        // 但**离开的那一页每次仍在搬**：
+        //
+        // ```
+        // 静止(设置页)  主槽=设置页   副槽=空
+        // 返回起点      主槽=None     副槽=设置页   ← 设置页搬了
+        // ```
+        //
+        // 「设置页 → 歌词页」这条路径里，离开的正是**用户正盯着看的设置页**，
+        // 搬一次就重建一次 —— 于是又闪一下。之前只在
+        // 「子页 → 一级页」上验证，那条里离开的是子页、留下的页不搬，
+        // 所以看不出问题。
+        //
+        // ## 分配规则
+        //
+        // 每帧需要渲染至多两个页面：`displayed`（进入/留下的）与
+        // `overlayContent`（离开的/预览的）。给每个页面找一个槽：
+        //
+        // 1. 某个槽已经装着它 → **继续用它**（零重建）
+        // 2. 否则挑一个"不是另一个页面所在"的槽
+        //
+        // 槽的内容与槽的**物理位置绑定**，所以页面不会被迫流动。
         val overlayContent: T? = outgoing ?: latchedPreview
-        // 同一页面不能同时占两个存档 key（SaveableStateHolder 会抛异常）
         val showOverlay = overlayContent != null && overlayContent != displayed
 
-        // ---- 位移 ----
+        // 两个槽的住户簿记。`remember` 足够：进程重建后重新分配即可。
         //
-        // ⚠️ 必须先想清"这个槽装的是进入页还是离开页"，
-        // 因为**手势路径与点击路径的身份是对调的**：
+        // ⚠️ 分配写在 `derivedStateOf` 里而不是直接在组合体里赋值：
+        // 组合体应当纯净，且这样能让"分配结果"成为一个可读的值，
+        // 条件不满足时不会反复触发重组。
         //
-        // | 路径 | 主槽(displayed) | 副槽(overlay) |
-        // | --- | --- | --- |
-        // | 点击前进 | 进入页（从右盖入） | 离开页（被覆盖，不动） |
-        // | 点击返回 | 进入页（从左浮现） | 离开页（往右退出） |
-        // | 手势返回 | **离开页（往右退出）** | **进入页（从左浮现）** |
-        //
-        // 手势时 `displayed` 是被拖动的当前页（离开方），
-        // `latchedPreview` 是它下面的上一级（进入方）—— 身份正好反过来。
-        //
-        // 公式（`W` = 屏宽，`sep` 1→0）：
-        //
-        // | 角色 | 公式 | sep=1 | sep=0 |
-        // | --- | --- | --- | --- |
-        // | 进入页·前进 | `+W·sep` | +W（右外） | 0（就位） |
-        // | 进入页·返回 | `-W·sep` | -W（左外） | 0（就位） |
-        // | 离开页·前进 | `0` | 0 | 0（不动） |
-        // | 离开页·返回 | `+W·(1-sep)` | 0（就位） | +W（右外） |
-        //
-        // 静止态（`!transitionLive`）一律 0。
-        //
-        // 前进的进入页公式在 `sep=1` 会给 `+W`（屏幕外），而静止态
-        // 必须落在 0 —— 所以静止时不能走公式，只能强制归零。
-        //
-        // 这一条同时挡住了"收尾帧 sep 被改坏"的整类问题：
-        // 只要 overlay 已清空，静态判定就不再相信 sep。
+        // 规则（幂等，同样的输入永远得到同样的结果）：
+        //  1. 已装着某页的槽继续用它（零重建）
+        //  2. 否则用空槽
+        //  3. 两槽都占着且都不是它 → 用装着"即将消失页"的那个
+        var slot0Page by remember { mutableStateOf<T?>(null) }
+        var slot1Page by remember { mutableStateOf<T?>(null) }
 
-        // ---- 副槽：overlay ----
-        Box(
-            Modifier
-                .fillMaxSize()
-                .zIndex(if (mainOnTop) 0f else 1f)
-                .graphicsLayer {
-                    translationX = when {
-                        !transitionLive -> 0f
-                        // 手势：副槽 = 进入页，从左侧浮现
-                        gestureLive -> -size.width * controller.sep
-                        // 点击前进：副槽 = 离开页，不动
-                        effectiveForward -> 0f
-                        // 点击返回：副槽 = 离开页，往右退出
-                        else -> size.width * (1f - controller.sep)
-                    }
-                },
-        ) {
-            val over = overlayContent
-            if (showOverlay && over != null) {
-                stateHolder.SaveableStateProvider(transitionKey(over)) {
-                    content(over)
+        // 分配在 `SideEffect` 里做：那时本帧的渲染值已经确定，
+        // 写入只影响**下一帧**的槽位归属 —— 而下一帧才需要新归属。
+        //
+        // ⚠️ 不能用 `LaunchedEffect`：它要等一帧才跑，
+        // 而"换页"那一帧就需要正确的槽位，否则会闪一帧。
+        SideEffect {
+            // 先安置 overlayContent（离开页最不该被打断）
+            val over = if (showOverlay) overlayContent else null
+            if (over != null && slot0Page != over && slot1Page != over) {
+                if (slot0Page != displayed) slot0Page = over else slot1Page = over
+            }
+            // 再安置 displayed
+            if (slot0Page != displayed && slot1Page != displayed) {
+                val s0 = slot0Page
+                if (s0 == null || over == null || s0 == over) {
+                    if (s0 == null) slot0Page = displayed else slot1Page = displayed
+                } else {
+                    slot1Page = displayed
                 }
             }
         }
 
-        // ---- 主槽：displayed（位置固定，永不搬动）----
+        // 每帧读出来的住户（本帧用上一帧的分配结果）
+        val page0 = slot0Page
+        val page1 = slot1Page
+
+        // ⚠️ 本帧**允许渲染**的页面集合。
+        //
+        // 槽位簿记会保留上次的住户（为了下次还能零重建复用），
+        // 但簿记里留着不等于这一帧该画它 —— 转场结束后旧页必须停画，
+        // 否则它会一直盖在新页上面（而且它常在 zIndex 更高那个槽）。
+        //
+        // 注意：**不清空簿记**。清了下次就要重新分配槽，
+        // 那正是「离开页搬家 → 重建 → 闪一下」的来路。
+        // ⚠️ `page0 != page1` 是**必须**的一道保险：
+        // `SaveableStateHolder` 不允许同一个 key 被两个 Provider 占用，
+        // 一旦重复会直接抛异常（崩溃，不是闪）。
+        // 分配逻辑本来就不会让两槽装同一页，但这里显式挡一下 ——
+        // 崩溃的代价太大，不值得省这一行。
+        val slotCollision = page0 != null && page0 == page1
+        val activeInSlot0 = !slotCollision && page0 != null && (page0 == displayed ||
+            (showOverlay && page0 == overlayContent))
+        val activeInSlot1 = !slotCollision && page1 != null && (page1 == displayed ||
+            (showOverlay && page1 == overlayContent))
+
+        // 哪个槽装 displayed / overlayContent
+        // z 序直接由"这个槽是不是离开页"决定，不再经过槽位关系推。
+        //
+        // | 方向 | 谁在上 | 原因 |
+        // | --- | --- | --- |
+        // | 前进 | **进入页**在上 | 新页从右盖上来 |
+        // | 返回 | **离开页**在上 | 旧页往右滑走，露出下面的页 |
+        //
+        // 手势返回时 `displayed` 是离开页，所以判据必须用
+        // `isLeavingRole` 而不是"是不是 displayed"。
+        val leavingOnTop = !effectiveForward
+
+        /**
+         * 这个槽当前应扮演"离开页"还是"进入页"。
+         *
+         * 点击路径：`displayed` 是进入页、`overlayContent` 是离开页
+         * 手势路径：`displayed` 是离开页（被拖动的当前页）、
+         *          `overlayContent` 是进入页（下面那一层）
+         *
+         * 所以不能只按方向分，必须结合"这个槽装的是不是 displayed"。
+         */
+        fun isLeavingRole(housePage: T?): Boolean {
+            if (housePage == null) return false
+            val isDisplayed = housePage == displayed
+            return if (gestureLive) isDisplayed else !isDisplayed
+        }
+
+        // ---- 槽 0（先声明，zIndex 由角色决定）----
         Box(
             Modifier
                 .fillMaxSize()
-                .zIndex(if (mainOnTop) 1f else 0f)
+                .zIndex(
+                    if (isLeavingRole(page0) == leavingOnTop) 1f else 0f,
+                )
                 .graphicsLayer {
                     translationX = when {
-                        !transitionLive -> 0f
-                        // 手势：主槽 = 离开页，往右退出
-                        gestureLive -> size.width * (1f - controller.sep)
-                        // 点击前进：主槽 = 进入页，从右侧进来
-                        effectiveForward -> size.width * controller.sep
-                        // 点击返回：主槽 = 进入页，从左侧浮现
-                        else -> -size.width * controller.sep
+                        !transitionLive || page0 == null -> 0f
+                        isLeavingRole(page0) ->
+                            if (effectiveForward) 0f
+                            else size.width * (1f - controller.sep)
+                        else ->
+                            if (effectiveForward) size.width * controller.sep
+                            else -size.width * controller.sep
                     }
                 },
         ) {
-            stateHolder.SaveableStateProvider(transitionKey(displayed)) {
-                content(displayed)
+            val p = page0
+            if (activeInSlot0 && p != null) {
+                stateHolder.SaveableStateProvider(transitionKey(p)) {
+                    content(p)
+                }
+            }
+        }
+
+        // ---- 槽 1 ----
+        Box(
+            Modifier
+                .fillMaxSize()
+                .zIndex(
+                    if (isLeavingRole(page1) == leavingOnTop) 1f else 0f,
+                )
+                .graphicsLayer {
+                    translationX = when {
+                        !transitionLive || page1 == null -> 0f
+                        isLeavingRole(page1) ->
+                            if (effectiveForward) 0f
+                            else size.width * (1f - controller.sep)
+                        else ->
+                            if (effectiveForward) size.width * controller.sep
+                            else -size.width * controller.sep
+                    }
+                },
+        ) {
+            val p = page1
+            if (activeInSlot1 && p != null) {
+                stateHolder.SaveableStateProvider(transitionKey(p)) {
+                    content(p)
+                }
             }
         }
 

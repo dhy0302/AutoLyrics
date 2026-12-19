@@ -29,6 +29,55 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.162 · build240
+
+### No flicker when returning to the lyrics page / 返回歌词页时不再闪动
+
+**English**
+
+The remaining flicker happened only when returning from Settings or the lyric
+source page to the lyrics page — not when returning to the settings list.
+
+The reason: each page was still being moved between two rendering slots, but
+only one of the two was ever kept in place. Returning from a sub-page moved the
+*page being left* into another slot, and that page happened to be the one the
+user was staring at. Moving a rendering slot rebuilds its content, so it
+flickered.
+
+Both slots now remember which page they hold, and a page keeps its slot for as
+long as it is on screen. The cleanup after a transition no longer rearranges
+anything — it simply stops drawing the page that has gone. So neither the page
+being left nor the page being shown ever moves slots.
+
+Covered by tests asserting **zero slot moves** for the leaving page on all
+three paths (forward, back to a sub-page, back to the lyrics page), plus a
+guard against two slots holding the same page — that would throw, not just
+flicker.
+
+One visual note: because the lyrics page sits underneath this container rather
+than inside it, it does not slide in with the transition; it is revealed as the
+overlay slides away. Everything else slides.
+
+**中文**
+
+剩下的闪动只在「设置页 / 歌词源 → 歌词页」时出现，返回设置列表则没有。
+
+原因是页面仍在两个渲染槽之间移动，而此前只保证了其中一个不搬。从子页返回时，
+**被离开的那一页**会被挪到别一个槽里 —— 而它恰好就是用户正盯着看的那一页。
+渲染槽一换，内容就重建，于是闪一下。
+
+现在两个槽各自记住自己装的是哪一页，页面在屏幕上期间一直用它原来的槽。
+转场结束时的清理不再重排任何东西，只是停止绘制已经消失的那一页。
+于是离开的页、留下的页，都不再换槽。
+
+测试覆盖三条路径下离开页的**零次换槽**，另加一道「两槽不许装同一页」的保险 ——
+那会直接抛异常，而不只是闪。
+
+一点观感说明：歌词页位于这个容器**之下**而不是之内，所以它不随转场滑入，
+而是随覆盖页滑走被显露出来。其余页面都是滑动的。
+
+---
+
 ## v1.19.161 · build239
 
 ### The last flicker when going back is gone / 返回时最后那一下闪动已消除
