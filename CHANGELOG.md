@@ -29,6 +29,87 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.176 · build254
+
+### CI: found it — the test APK was never installed / CI：找到根因了——测试 APK 从未被安装
+
+**English**
+
+No app behaviour changed. This closes the "Instrumentation executed 0 tests"
+mystery that has been blocking releases.
+
+As soon as the fallback from build253 actually ran, it printed the answer:
+
+```
+INSTRUMENTATION_FAILED: Unable to find instrumentation info for:
+  ComponentInfo{org.eu.dinghongyu.autolyrics.test/...AndroidJUnitRunner}
+```
+
+and the `adb shell pm list instrumentation` printed by the same script was
+**empty** — the test APK was not on the device at all.
+
+Here is the log from that run:
+
+```
+> Task :app:packageDebugAndroidTest     ← test APK built
+> Task :app:connectedDebugAndroidTest   ← 0.5 s later
+BUILD SUCCESSFUL in 40s                 ← straight to success, no install task
+```
+
+The healthy run on 15:13 took 17.6 s on that same task and installed both APKs.
+So `connectedDebugAndroidTest` under AGP 9.x has a path where it **performs no
+installation and still reports success**. UTP then finds no instrumentation on
+the device, emits `tests="0"`, and everything downstream looks like "zero tests
+discovered" — which is exactly the symptom I had been chasing for five builds.
+
+The script no longer trusts the automatic install. If
+`pm list instrumentation` does not show the test package, it installs
+`installDebug` and `installDebugAndroidTest` explicitly, verifies the package is
+visible on the device afterwards, and only then re-runs the task. A failed
+install aborts with a message naming the step — it can no longer masquerade as
+"0 tests discovered".
+
+Verified under dash with a fake `adb`/`gradlew`: not-installed → explicit install
+→ re-run → 49 tests; already-installed → install skipped; install failure →
+`exit 1` with an explicit error.
+
+**中文**
+
+App 行为无变化。这一版收掉了那个一直阻塞发布的「Instrumentation 执行 0 条」疑案。
+
+build253 的兜底一旦真的跑起来，答案就自己打出来了：
+
+```
+INSTRUMENTATION_FAILED: Unable to find instrumentation info for:
+  ComponentInfo{org.eu.dinghongyu.autolyrics.test/...AndroidJUnitRunner}
+```
+
+而同一个脚本打印的 `adb shell pm list instrumentation` 是**空的** ——
+测试 APK 根本不在设备上。
+
+那次的日志：
+
+```
+> Task :app:packageDebugAndroidTest     ← 测试 APK 打出来了
+> Task :app:connectedDebugAndroidTest   ← 0.5 秒后
+BUILD SUCCESSFUL in 40s                 ← 直接成功，没有任何 install 任务
+```
+
+15:13 那次正常的运行，同一个任务是 17.6 秒，期间装了两个 APK。
+所以 AGP 9.x 的 `connectedDebugAndroidTest` 存在这样一条路径：
+**它完全不执行安装，却仍然报告成功**。于是 UTP 在设备上找不到 instrumentation，
+产出 `tests="0"`，下游看到的一切都像"发现 0 条测试" —— 正是我追了五版的症状。
+
+脚本不再信任自动安装。若 `pm list instrumentation` 里看不到测试包，
+就显式执行 `installDebug` 与 `installDebugAndroidTest`，
+装完复核设备上确实可见，然后才重跑那个任务。
+安装失败会以点名步骤的信息中止 —— 它再也不能伪装成"发现 0 条测试"。
+
+已在 dash 下用假 `adb`/`gradlew` 验证：未安装 → 显式安装 → 重跑 → 49 条；
+已安装 → 跳过安装；安装失败 → `exit 1` 并给出明确错误。
+
+---
+
 ## v1.19.175 · build253
 
 ### CI fix: the instrumentation fallback itself was broken / CI 修复：兜底脚本自己没能跑起来

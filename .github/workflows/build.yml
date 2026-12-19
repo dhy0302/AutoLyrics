@@ -464,6 +464,7 @@ jobs:
             app/build/outputs/androidTest-results/
             app/build/androidtest-am-instrument.txt
             app/build/androidtest-gradle.txt
+            app/build/androidtest-install.txt
           if-no-files-found: warn
           retention-days: 7
 

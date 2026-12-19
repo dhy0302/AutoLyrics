@@ -67,6 +67,66 @@ RC=0
 ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace > "$GRADLE_LOG" 2>&1 || RC=$?
 cat "$GRADLE_LOG"
 
+# ---- v1.19.175：显式安装测试 APK ----
+#
+# ## 这是"UTP 发现 0 条"的真正根因
+#
+# 加了兜底之后 `am instrument` 直接报出真话：
+#
+#   INSTRUMENTATION_FAILED: Unable to find instrumentation info for:
+#     ComponentInfo{org.eu.dinghongyu.autolyrics.test/...AndroidJUnitRunner}
+#
+# 而脚本前面打印的 `adb shell pm list instrumentation` 是**空的**。
+# 也就是说：**测试 APK 从来没被装到设备上**。
+#
+# 日志证据（2026-12-19 17:10）：
+#
+#   > Task :app:packageDebugAndroidTest      ← 测试 APK 打出来了
+#   > Task :app:connectedDebugAndroidTest    ← 0.5 秒后
+#   BUILD SUCCESSFUL in 40s                  ← 直接成功，**没有任何 install 任务**
+#
+# 正常那次（15:13）同一任务是 17.6 秒，期间完成了两个 APK 的安装。
+# 所以 AGP 9.x 的 `connectedDebugAndroidTest` 存在这样一条路径：
+# 它**不执行安装**、也不报错，直接判定成功 —— 于是 UTP 在设备上找不到
+# instrumentation，报告 tests="0"，而我们看到的"0 条"就是它的下游表现。
+#
+# 修法：不依赖它自动安装，显式装两个 APK。
+# 装完再 `pm list instrumentation` 复核 —— 这一步不通就立刻失败，
+# 不会再把"没装"伪装成"0 条测试"。
+if ! adb shell pm list instrumentation 2>/dev/null | grep -q "$TEST_PKG"; then
+  echo "设备上没有 $TEST_PKG —— 显式安装测试 APK"
+  INSTALL_LOG=app/build/androidtest-install.txt
+  : > "$INSTALL_LOG"
+  INSTALL_OK=1
+  for task in installDebug installDebugAndroidTest; do
+    echo "--- ./gradlew $task ---" >> "$INSTALL_LOG"
+    if ./gradlew "$task" --no-daemon >> "$INSTALL_LOG" 2>&1; then
+      echo "$task 成功" >> "$INSTALL_LOG"
+    else
+      echo "$task 失败" >> "$INSTALL_LOG"
+      INSTALL_OK=0
+      break
+    fi
+  done
+  tail -30 "$INSTALL_LOG"
+  if [ "$INSTALL_OK" -ne 1 ]; then
+    echo "::error::显式安装测试 APK 失败，见上方输出"
+    exit 1
+  fi
+  # 复核：装完必须能在设备上看到，否则后面任何"0 条"都不可信。
+  echo "=== 已安装 instrumentation（显式安装后）==="
+  adb shell pm list instrumentation || true
+  if ! adb shell pm list instrumentation 2>/dev/null | grep -q "$TEST_PKG"; then
+    echo "::error::显式安装后设备上仍无 $TEST_PKG —— 安装未生效"
+    exit 1
+  fi
+  # 装好了就重跑一次 UTP，让它按正常路径产出 49 条报告。
+  echo "安装完成，重跑 connectedDebugAndroidTest…"
+  RC=0
+  ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace > "$GRADLE_LOG" 2>&1 || RC=$?
+  cat "$GRADLE_LOG"
+fi
+
 # gradle 失败时先看它到底为什么失败 —— 这决定了后面能不能用兜底。
 #
 # 只有"UTP 发现 0 条"这一种失败可以用 am instrument 兜底；
