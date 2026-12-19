@@ -29,6 +29,24 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.167 · build245
+
+### Build fix: test referenced the key function unqualified / 构建修复：测试里未限定调用
+
+**English**
+
+No functional change. `NotifyTrackKeyTest` called `trackKeyOf(...)` unqualified,
+but that function is a member of the `NotifyLyrics` object — the test source set
+failed to compile. Now called as `NotifyLyrics.trackKeyOf(...)`.
+
+**中文**
+
+无功能变化。`NotifyTrackKeyTest` 直接写了 `trackKeyOf(...)`，但它是
+`NotifyLyrics` object 的成员函数 —— 测试源码集编译失败。
+现改为 `NotifyLyrics.trackKeyOf(...)`。
+
+---
+
 ## v1.19.166 · build244
 
 ### Build fix / 构建修复

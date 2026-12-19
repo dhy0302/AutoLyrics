@@ -42,7 +42,7 @@ import org.junit.Test
  * 而副标题是专辑名（`setContentText(track.album)`）—— **专辑不在判据里**。
  * 于是"歌名歌手相同、专辑不同"的曲目会被判成"没变化"，通知不重发。
  *
- * 本文件守的是 ②，用生产函数 [trackKeyOf] 而不是复制一份规则。
+ * 本文件守的是 ②，用生产函数 `NotifyLyrics.trackKeyOf` 而不是复制一份规则。
  */
 class NotifyTrackKeyTest {
 
@@ -66,16 +66,16 @@ class NotifyTrackKeyTest {
 
         assertNotEquals(
             "专辑变化必须让去重键不同，否则通知不重发",
-            trackKeyOf(studio),
-            trackKeyOf(live),
+            NotifyLyrics.trackKeyOf(studio),
+            NotifyLyrics.trackKeyOf(live),
         )
     }
 
     /** 歌名、歌手变化当然也要产生不同键。 */
     @Test
     fun titleAndArtistChanges_produceDifferentKeys() {
-        assertNotEquals(trackKeyOf(track("If")), trackKeyOf(track("If II")))
-        assertNotEquals(trackKeyOf(track("If", "丁可")), trackKeyOf(track("If", "别人")))
+        assertNotEquals(NotifyLyrics.trackKeyOf(track("If")), NotifyLyrics.trackKeyOf(track("If II")))
+        assertNotEquals(NotifyLyrics.trackKeyOf(track("If", "丁可")), NotifyLyrics.trackKeyOf(track("If", "别人")))
     }
 
     /**
@@ -91,8 +91,8 @@ class NotifyTrackKeyTest {
 
         assertEquals(
             "显示字段相同就必须判为同一首（时长不参与）",
-            trackKeyOf(a),
-            trackKeyOf(b),
+            NotifyLyrics.trackKeyOf(a),
+            NotifyLyrics.trackKeyOf(b),
         )
     }
 
@@ -104,11 +104,11 @@ class NotifyTrackKeyTest {
      */
     @Test
     fun nullTrack_hasDistinctKey() {
-        assertEquals("null 曲目的键固定为空串", "", trackKeyOf(null))
+        assertEquals("null 曲目的键固定为空串", "", NotifyLyrics.trackKeyOf(null))
         assertNotEquals(
             "真实曲目不能与 null 撞键",
-            trackKeyOf(null),
-            trackKeyOf(track("If", "丁可", album = "Island")),
+            NotifyLyrics.trackKeyOf(null),
+            NotifyLyrics.trackKeyOf(track("If", "丁可", album = "Island")),
         )
     }
 
@@ -127,8 +127,8 @@ class NotifyTrackKeyTest {
 
         assertNotEquals(
             "字段内容里含分隔符时不能撞键",
-            trackKeyOf(a),
-            trackKeyOf(b),
+            NotifyLyrics.trackKeyOf(a),
+            NotifyLyrics.trackKeyOf(b),
         )
     }
 
@@ -142,8 +142,8 @@ class NotifyTrackKeyTest {
     fun blankTitle_isStillDistinguishableFromNull() {
         assertNotEquals(
             "空白标题与 null 的键不该相同",
-            trackKeyOf(null),
-            trackKeyOf(track("   ")),
+            NotifyLyrics.trackKeyOf(null),
+            NotifyLyrics.trackKeyOf(track("   ")),
         )
     }
 }
