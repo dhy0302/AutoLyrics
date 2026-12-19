@@ -129,7 +129,19 @@
         <service
             android:name=".media.LyricsForegroundService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|dataSync">
+            <!-- ⚠️ 必须是 `specialUse|dataSync` 两种，不能只写 specialUse。
+                 系统要求 startForeground 传入的类型必须是这里声明的**子集**，
+                 而 [LyricsForegroundService.startForegroundCompat] 按 API 分流：
+                   · API 34+  → specialUse（无时长上限）
+                   · API 30~33 → dataSync（specialUse 常量 34 才加入）
+                 只声明 specialUse 时，API 30~33 传 dataSync 会抛：
+                   IllegalArgumentException: foregroundServiceType 0x00000001
+                   is not a subset of foregroundServiceType attribute 0x40000000
+                 这是 v1.19.171 引入的真实回归，由 build255 的模拟器
+                 （API 30）在 Instrumentation 里当场抓到 —— 也正是
+                 「UTP 发现 0 条」背后一直没被看见的那个崩溃。
+                 详细取舍见 LyricsForegroundService 的 KDoc。 -->
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="follows_media_session" />

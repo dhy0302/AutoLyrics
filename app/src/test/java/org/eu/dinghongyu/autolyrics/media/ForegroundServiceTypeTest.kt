@@ -133,4 +133,65 @@ class ForegroundServiceTypeTest {
         assertEquals("33 必须是 dataSync", "dataSync", typeFor(33))
         assertEquals("34 必须是 specialUse", "specialUse", typeFor(34))
     }
+
+    /**
+     * ⭐⭐⭐ **Manifest 必须同时声明 `specialUse` 与 `dataSync`**。
+     *
+     * ## 这条守的是一个真实事故（v1.19.178）
+     *
+     * build249 把服务类型从 `dataSync` 换成 `specialUse` 以阻止进程被冻结，
+     * Manifest 也就只写了 `specialUse`。但代码按 API 分流：
+     *
+     * ```
+     * API 34+   → specialUse
+     * API 30~33 → dataSync      // specialUse 常量 34 才加入
+     * ```
+     *
+     * Android 要求 `startForeground` 传入的类型是 Manifest 声明类型的**子集**，
+     * 而 `dataSync`(0x1) 不是 `specialUse`(0x40000000) 的子集，于是：
+     *
+     * ```
+     * IllegalArgumentException: foregroundServiceType 0x00000001 is not a subset of
+     * foregroundServiceType attribute 0x40000000 in service element of manifest file
+     * ```
+     *
+     * **每一台 Android 10~13 的设备上，前台服务一启动就崩溃。**
+     *
+     * 这个回归从 build249 一直活到 build255 才被发现，原因很讽刺：
+     * 模拟器测试那几版都在"跑 0 条"，崩溃被掩盖成了 `tests="0"`。
+     *
+     * ## 判据
+     *
+     * 声明集合必须覆盖 [typeFor] 在**所有**支持的 API 上可能返回的每一个值。
+     * 只写其中一个就必然在另一档崩溃。
+     */
+    @Test
+    fun manifestMustDeclareEveryDispatchedType() {
+        // 从 Manifest 里读实际声明（避免复制一份容易过期的字符串）。
+        val manifest = java.io.File("src/main/AndroidManifest.xml")
+        assertTrue("必须有 AndroidManifest.xml（工作目录=${java.io.File(".").absolutePath}）", manifest.exists())
+        val xml = manifest.readText()
+        val declared = Regex("""foregroundServiceType\s*=\s*"([^"]+)"""")
+            .findAll(xml)
+            .flatMap { it.groupValues[1].split('|').asSequence() }
+            .map { it.trim() }
+            .toSet()
+        assertTrue("Manifest 里应找到 foregroundServiceType 声明（实际 $declared）", declared.isNotEmpty())
+
+        // 代码在所有支持的 API 上会传的值。
+        val dispatched = (26..40).map { typeFor(it) }.filter { it != "none" }.toSet()
+
+        for (t in dispatched) {
+            assertTrue(
+                "代码在某个 API 上会传 `$t`，但 Manifest 没声明它 —— " +
+                    "那台设备上 startForeground 会抛 " +
+                    "`foregroundServiceType 0x.. is not a subset`。实际声明：$declared",
+                t in declared,
+            )
+        }
+
+        // 反向守卫：两个值都必须真被用到，否则声明是多余的。
+        assertTrue("specialUse 必须被用到（API 34+）", "specialUse" in dispatched)
+        assertTrue("dataSync 必须被用到（API 30~33）", "dataSync" in dispatched)
+    }
 }

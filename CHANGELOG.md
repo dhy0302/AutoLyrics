@@ -29,6 +29,73 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.178 · build256
+
+### Serious fix: the foreground service crashed on Android 10–13 / 严重修复：前台服务在 Android 10–13 上崩溃
+
+**English**
+
+This is a real product bug, introduced in build249 and now caught by the emulator
+tests that finally run.
+
+```
+java.lang.IllegalArgumentException:
+foregroundServiceType 0x00000001 is not a subset of
+foregroundServiceType attribute 0x40000000 in service element of manifest file
+```
+
+`0x1` is `dataSync`, `0x40000000` is `specialUse`. When build249 switched the
+service to `specialUse` to stop the process from being frozen, the manifest
+declared **only** `specialUse` — but `startForegroundCompat` still passes
+`dataSync` on API 30–33, because the `specialUse` constant did not exist before
+API 34.
+
+Android requires the type passed to `startForeground` to be a **subset** of what
+the manifest declares. `dataSync` is not a subset of `specialUse`, so
+`startForeground` throws — on every device running Android 10 through 13, the
+service dies as soon as it starts.
+
+So build249 fixed the freezing on Android 14+ and broke the service on
+Android 10–13. That regression went unnoticed because the emulator tests were
+not actually running.
+
+The manifest now declares `specialUse|dataSync`. The dispatch logic is unchanged
+and both permissions were already present.
+
+Worth noting how this was found: build255's direct `am instrument` path produced
+a single `INSTRUMENTATION_STATUS_CODE: -2` with the real stack trace. For five
+earlier builds the same crash was invisible — it surfaced only as `tests="0"`.
+
+**中文**
+
+这是真实的产品缺陷，由 build249 引入，被终于能跑起来的模拟器测试抓到。
+
+```
+java.lang.IllegalArgumentException:
+foregroundServiceType 0x00000001 is not a subset of
+foregroundServiceType attribute 0x40000000 in service element of manifest file
+```
+
+`0x1` 是 `dataSync`，`0x40000000` 是 `specialUse`。build249 为了阻止进程被冻结，
+把服务改成 `specialUse`，但 Manifest **只**声明了 `specialUse` —— 而
+`startForegroundCompat` 在 API 30~33 仍然传 `dataSync`，因为 `specialUse`
+常量是 API 34 才加入的。
+
+Android 要求传给 `startForeground` 的类型必须是 Manifest 声明类型的**子集**。
+`dataSync` 不是 `specialUse` 的子集，于是 `startForeground` 抛异常 ——
+在每一台 Android 10~13 的设备上，服务一启动就挂掉。
+
+也就是说 build249 修好了 Android 14+ 的冻结问题，却弄坏了 Android 10~13 的服务。
+这个回归一直没被发现，因为模拟器测试根本没在跑。
+
+现在 Manifest 声明为 `specialUse|dataSync`。分流逻辑不变，两个权限本来都已声明。
+
+值得记一笔的是它怎么被找到的：build255 的直接 `am instrument` 通道产出了
+一条 `INSTRUMENTATION_STATUS_CODE: -2` 和完整堆栈。前五版构建里同一个崩溃
+完全不可见 —— 它只表现为 `tests="0"`。
+
+---
+
 ## v1.19.177 · build255
 
 ### CI: the emulator step now installs and runs the tests itself / CI：模拟器步骤改为自己安装、自己执行
