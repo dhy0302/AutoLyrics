@@ -29,6 +29,46 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.183 · build261
+
+### Weight slider: use the font's variation axis, and say when it cannot apply / 字重滑条改用可变字体轴，并如实说明何时无效
+
+**English**
+
+build260 tried to derive a Typeface per step through `AndroidFont`. That class
+takes only `(loadingStrategy, typefaceLoader)` — it has no weight parameter, so
+the family still could not tell its entries apart. CI listed the real signature.
+
+The family is now built with `Font(file, weight, style, variationSettings)`,
+which exists and does both jobs: `weight` lets the family select the right entry,
+and `variationSettings` sets the font's `wght` axis, which genuinely thickens or
+thins the glyphs of a **variable font**.
+
+**This only works for variable fonts.** A conventional ttf/otf carries a single
+static outline with no `wght` axis; the system ignores the setting, so the slider
+selects different entries that render identically. That is a property of the font
+file, not something code can work around. Rather than let people drag a slider
+that appears broken, the app now detects whether the active font has an `fvar`
+(variation) table and, when it does not, disables the slider and explains why —
+including that a variable font is required.
+
+**中文**
+
+build260 试图通过 `AndroidFont` 为每档派生 Typeface。那个类的构造只有
+`(loadingStrategy, typefaceLoader)`，**没有 weight 参数**，所以家族仍然无法区分各档。
+CI 列出了真实签名。
+
+现在改用 `Font(file, weight, style, variationSettings)`，它确实存在且两件事都做：
+`weight` 让家族选中对应项，`variationSettings` 设置字体的 `wght` 轴 ——
+这会让**可变字体**的字形真的变粗变细。
+
+**只对可变字体有效。** 普通 ttf/otf 只有单一静态轮廓、没有 `wght` 轴，
+系统会忽略该设置，于是滑条选到的是渲染完全相同的各项。这是字体文件的性质，
+代码无法绕过。与其让人拖一个看起来坏掉的滑条，现在会检测当前字体是否含
+`fvar`（可变）表；不含时把滑条置为不可用并说明原因 —— 包括需要换用可变字体。
+
+---
+
 ## v1.19.182 · build260
 
 ### Font weight slider now actually changes the text, and source notes are reworded / 字重滑条真正生效，并改写来源说明

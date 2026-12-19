@@ -414,15 +414,30 @@ fun TypeLanguageSettings() {
     if (CustomFont.activeId != null) {
         GroupHeader(tr("字重", "Font weight", "字重"))
         SettingCard {
+            // 如实告知：字重调节依赖可变字体的 `wght` 轴。
+            //
+            // 普通 ttf/otf 只有单一静态轮廓 —— 那种情况下滑条能选档但字形
+            // 不会变。与其让用户反复试、以为"滑条坏了"，不如提前说清楚。
+            // 这是 v1.19.180 的教训：滑条数字变了、字没变，用户一问就露馅。
+            val variable = CustomFont.isVariable
             TickSliderRow(
                 label = tr("文字粗细", "Text weight", "文字粗細"),
-                subtitle = tr(
-                    "数字越大字越粗；400 为常规，各档保留原本的层级关系",
-                    "Higher is bolder; 400 is regular. Relative hierarchy is preserved.",
-                    "數字越大字越粗；400 為常規，各檔保留原本的層級關係",
-                ),
+                subtitle = if (variable) {
+                    tr(
+                        "数字越大字越粗；400 为常规",
+                        "Higher is bolder; 400 is regular",
+                        "數字越大字越粗；400 為常規",
+                    )
+                } else {
+                    tr(
+                        "当前字体不含可变字重轴，调整它不会改变外观；换用可变字体（variable font）后才生效",
+                        "This font has no variable weight axis, so changing this will not alter the look; it works with a variable font",
+                        "目前字型不含可變字重軸，調整它不會改變外觀；改用可變字型（variable font）後才會生效",
+                    )
+                },
                 steps = CustomFont.WEIGHT_STEPS,
                 value = s.customFontWeight,
+                enabled = variable,
                 onValueChange = { w ->
                     SettingsStore.update { it.copy(customFontWeight = w) }
                 },

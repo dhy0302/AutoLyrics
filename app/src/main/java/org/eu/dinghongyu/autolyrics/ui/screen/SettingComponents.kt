@@ -673,6 +673,13 @@ fun TickSliderRow(
     value: Int,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 为 false 时滑条不可拖动、节点淡化。
+     *
+     * 用于"当前字体不支持该调节"的场合 —— 让控件**看起来不可用**，
+     * 而不是让用户拖了没反应（后者会被当成 bug）。
+     */
+    enabled: Boolean = true,
 ) {
     if (steps.size < 2) return
     // 滑条内部用下标而不是原值：档位值不必连续（将来加 850 这类也不会坏），
@@ -708,6 +715,7 @@ fun TickSliderRow(
         Spacer(Modifier.height(4.dp))
         Slider(
             value = idx.toFloat(),
+            enabled = enabled,
             onValueChange = { v ->
                 // 四舍五入到最近档位：拖动过程中会产生小数，必须吸附。
                 val i = v.roundToInt().coerceIn(0, steps.size - 1)
@@ -730,10 +738,10 @@ fun TickSliderRow(
                     text = v.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
-                    color = if (i == idx) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    color = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                        i == idx -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     },
                     modifier = Modifier.weight(1f),
                 )

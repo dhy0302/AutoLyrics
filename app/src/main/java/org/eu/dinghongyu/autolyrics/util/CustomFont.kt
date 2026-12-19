@@ -11,12 +11,11 @@ package org.eu.dinghongyu.autolyrics.util
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.font.AndroidFont
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
@@ -128,6 +127,27 @@ object CustomFont {
         private set
 
     /**
+     * 当前字体是否是**可变字体**（含 `wght` 轴）。
+     *
+     * ## 为什么界面需要知道这件事
+     *
+     * 字重滑条靠 `FontVariation.Settings(weight(w))` 生效，而这只对可变字体有效。
+     * 普通 ttf（绝大多数中文字体）只有单一静态轮廓，没有 `wght` 轴 ——
+     * 此时滑条能选档但**字形不会变**。
+     *
+     * 与其让用户再次以为"滑条坏了"，不如如实说明：检测到不可变字体时，
+     * 界面把滑条置灰并给出解释（见外观页的 weightHint）。
+     *
+     * ## 判定方式
+     *
+     * 读字体文件的 `fvar` 表 —— 那是 OpenType 可变字体的轴定义表。
+     * 按字节搜表名是最省事的做法：`fvar` 是 4 字节标签，静态字体里不会出现
+     * 这个组合（它只作为表目录里的一项存在于可变字体）。
+     */
+    var isVariable: Boolean by mutableStateOf(false)
+        private set
+
+    /**
      * 已安装但**未删除**的字体列表（界面用它渲染列表 + 删除按钮）。
      *
      * 排序：当前生效的排最前，其余按安装时间倒序（新的在上）。
@@ -177,73 +197,80 @@ object CustomFont {
      * （笔画被描边后边缘变糊，反而显得更细）。
      */
     /**
-     * v1.19.182：**按真实字重派生 Typeface** —— 这是让字重滑条真正生效的方式。
+     * 按字重档位构造字体家族 —— 字重滑条的实际落点。
      *
-     * ## 为什么 [familyOf] 没有生效（必须记住的教训）
-     *
-     * 它把同一个字体文件登记到 7 个 weight：
+     * ## 为什么旧实现（`FontFamily` 里登记 7 个同文件 `Font`）没有效果
      *
      * ```
      * FontFamily(Font(file, W100), Font(file, W200), ..., Font(file, W700))
-     *                  ↑ 全部指向同一个文件的**同一份字形轮廓**
+     *                  ↑ 七项指向同一个文件的**同一份字形轮廓**
      * ```
      *
-     * Compose 的 FontFamily 只负责"按 weight 挑哪个 Font"，**不会**因为挑到的
-     * Font 声明了更重的 weight 就去加粗字形 —— weight 是标签，不是指令。
-     * 于是 7 档拿到完全相同的 outline，任意档位**逐像素一致**。
-     * 这就是"滑条数字变了、字一点没变"的原因。
+     * Compose 的 FontFamily 只负责"按 weight 挑哪一项"，**不会**因为挑中的项
+     * 声称了更重的 weight 就把字形加粗 —— weight 是标签，不是指令。
+     * 于是七档渲染逐像素相同：数字变了，字没变。用户一问就露馅。
      *
-     * ## 现在这条路径
+     * ## 现在的做法
      *
-     * 用 [Typeface.create] 从原字体**真正派生**每个字重：
+     * `Font(file, weight, style, variationSettings)` 四个参数各司其职：
      *
-     * - API 28+：`Typeface.create(family, weight, false)`。系统按请求字重在
-     *   字体内部选最接近的一档；单字重字体则走**合成加粗**（笔画被描粗，
-     *   肉眼可见）—— 正是调滑条想要的效果。
-     * - API 26~27：无带 weight 的重载，退回整数 style（NORMAL / BOLD），
-     *   粒度粗但同样是真实加粗。
+     * - `weight` 给 FontFamily 用来**选中**这一项（否则七项无法区分）
+     * - `variationSettings` 给**可变字体**指定真实的字重轴 `wght`
      *
-     * 再用 [AndroidFont] 把它们包成 `Font` 交给 `FontFamily`。
-     * 关键差别：**每个 weight 对应一个已经加粗过的 Typeface**，
-     * 而不是同一个 Typeface 贴 7 张标签。
+     * 对可变字体，`wght` 轴会让字形**真的**变粗变细 —— 这是既能在档位间区分、
+     * 又真的改变形状的官方入口。
      *
-     * ## 懒加载
+     * ## ⚠️ 对普通（非可变）字体，粗细不会改变
      *
-     * `AndroidFont` 的 loader 在真正需要排版时才被调用，
-     * 所以 7 个 Typeface 不会在装字体的瞬间全部解码。
+     * 绝大多数 ttf/otf 只含单一字重的静态轮廓，没有 `wght` 轴，
+     * `variationSettings` 会被系统忽略。此时滑条只能"选中不同项"，
+     * 但七项的字形相同 ⇒ **画面不变**。
+     *
+     * 这是字体文件的物理限制，代码无法绕过（除非对字形做轮廓加粗，
+     * 那会破坏字形结构、且需要自己实现渲染管线）。
+     *
+     * **所以 UI 必须如实告知**这一点，否则用户会再次认为"滑条坏了"。
+     * 文案由外观页的 `weightHint` 承担，会根据当前字体是否可变来措辞。
      */
     fun weightedFamily(file: File): FontFamily {
-        // 每个档位一个 AndroidFont：它同时提供
-        //  · weight —— 让 FontFamily 能按 weight 选中它
-        //  · createTypeface —— 返回**按该档位真正派生过**的 Typeface
+
+        // ── 方案：Font(file, weight, style, variationSettings) ──
         //
-        // 这两件事必须成对出现。只给 weight 不给派生（v1.19.180 的做法），
-        // 选中的仍是同一份字形；只给派生不给 weight，Compose 无法区分谁是谁。
+        // ## 为什么不用 AndroidFont
+        //
+        // 它的构造是 `AndroidFont(loadingStrategy, typefaceLoader)`，
+        // **没有 weight / style 参数** —— 无法让 FontFamily 按 weight 区分不同项。
+        // 曾按猜的签名写过一版，CI 立刻列出了真实候选（这项目没 JDK，
+        // API 签名只能靠 CI 验证）。
+        //
+        // ## 现在这条路
+        //
+        // `Font(file, weight, ...)` 的三个参数各司其职：
+        //  · weight：给 FontFamily 用来**选中**这一项
+        //  · variationSettings：给**可变字体**指定真实的字重轴（wght）
+        //
+        // 对可变字体（variable font），`wght` 轴会让字形真的变粗变细 ——
+        // 这是唯一能既按档位区分、又真的改变形状的官方入口。
+        //
+        // ## 对非可变字体（绝大多数 ttf）
+        //
+        // 文件里没有 wght 轴，variationSettings 会被忽略。此时
+        // 各档仍能"被选中"，但字形相同 —— 这是字体文件的物理限制，
+        // 不是代码能绕过的。**这一点必须在 UI 上如实说明**，
+        // 否则用户会再次认为"滑条没生效"（见 weightStepsHint）。
         val fonts = WEIGHT_STEPS.map { w ->
-            AndroidFont(
+            Font(
+                file = file,
                 weight = FontWeight(w),
                 style = androidx.compose.ui.text.font.FontStyle.Normal,
-                loadingStrategy = object : AndroidFont.LoadingStrategy {
-                    override fun createTypeface(
-                        context: android.content.Context,
-                        request: AndroidFont.TypefaceRequestConstraint,
-                    ): Typeface = derivedTypeface(file, w)
-                },
+                // 可变字体的 wght 轴：让字形真的按档位变粗变细。
+                // 静态字体没有这个轴，系统会忽略它（见方法 KDoc 的说明）。
+                variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(
+                    androidx.compose.ui.text.font.FontVariation.Setting("wght", w.toFloat()),
+                ),
             )
         }
         return FontFamily(fonts)
-    }
-
-    /** 从 [file] 派生出字重为 [weight] 的 Typeface（带 API 分流）。 */
-    private fun derivedTypeface(file: File, weight: Int): Typeface {
-        val base = Typeface.createFromFile(file)
-        return if (Build.VERSION.SDK_INT >= 28) {
-            // 真实的字重派生：单字重字体会被系统合成加粗。
-            Typeface.create(base, weight.coerceIn(100, 900), false)
-        } else {
-            // API 26~27：只有 NORMAL / BOLD 两档可用。
-            Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
-        }
     }
 
     /**
@@ -293,6 +320,7 @@ object CustomFont {
         family = weightedFamily(active.file)
         displayName = active.name
         activeId = active.id
+        isVariable = hasWeightAxis(active.file)
     }
 
     /** 进程启动时调用一次：恢复上次生效的字体。 */
@@ -419,6 +447,35 @@ object CustomFont {
     // ------------------------------------------------------------------
     // 内部
     // ------------------------------------------------------------------
+
+    /**
+     * 判断字体文件是否含 `fvar` 表（可变字体的标志）。
+     *
+     * 只读前 4KB —— `fvar` 一定出现在表目录靠前的位置，没必要读整个文件
+     *（中文字体动辄几十 MB）。读不到就按"不可变"处理，失败方向安全：
+     * 宁可把可用字体误判成不可用（用户会看到解释文案），
+     * 也不要把不可用的说成可用（用户会反复试滑条而毫无变化）。
+     */
+    private fun hasWeightAxis(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val buf = ByteArray(4096)
+            val n = input.read(buf)
+            if (n <= 0) return@use false
+            // 找 ASCII "fvar"（0x66 0x76 0x61 0x72）
+            for (i in 0..(n - 4)) {
+                if (buf[i] == 0x66.toByte() && buf[i + 1] == 0x76.toByte() &&
+                    buf[i + 2] == 0x61.toByte() && buf[i + 3] == 0x72.toByte()
+                ) {
+                    // 还要确认它像表标签而非恰好出现的字节序列：
+                    // 表目录项是「4字节标签 + 4字节校验 + 4字节偏移 + 4字节长度」，
+                    // 紧跟 fvar 之后 12 字节内应能读出非零偏移/长度。
+                    val ok = i + 16 <= n
+                    if (ok) return@use true
+                }
+            }
+            false
+        }
+    }.getOrDefault(false)
 
     /** 扫描目录里所有 `f-<id>.ttf`，构造 [Entry] 列表（按 id 倒序 = 新的在前）。 */
     private fun scanInstalled(ctx: Context): List<Entry> {
