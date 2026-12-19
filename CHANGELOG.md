@@ -29,6 +29,79 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.158 · build236
+
+### Forward and back now slide in opposite directions / 前进与返回现在走相反方向
+
+**English**
+
+Until now both directions shared one motion path: the old page slid out to the
+right and the incoming page slid in from the left. That is the *back* gesture,
+so tapping into any page looked like going backwards.
+
+The two directions are now separate:
+
+| | Covered page | Incoming page |
+| --- | --- | --- |
+| **Forward** | stays completely still | slides in from the **right**, covering it |
+| **Back** | slides out to the right | appears from the **left** (unchanged) |
+
+Back behaviour is byte-for-byte what it was — not a single line of the back
+path changed.
+
+**Direction cannot be inferred from depth.** The hierarchy only has three
+levels, and several forward jumps stay on the same level: Appearance → Display
+& interaction, and Display & interaction → Lyrics page are both 2→2. Inferring
+from depth would play those backwards. The navigation layer now records the
+direction explicitly, and it is latched when a transition starts so that a
+second navigation mid-animation cannot flip it.
+
+**The covered page must not move at all.** Adding the usual iOS-style parallax
+(shift it left by ~8%) exposes a strip of the lyrics page underneath at
+sep=0.5, because the incoming page has not covered the left edge yet. Not
+moving it is a hard constraint, not a style choice.
+
+**Two rendering details that would otherwise break**
+
+- The incoming page has to be drawn *on top* while going forward. With the old
+  z-order it would be hidden behind the still page in the overlap region, and
+  at sep=0.5 the visible part would be entirely off-screen — a blank screen.
+- The two paths disagree at rest: back gives `0` at sep=1, forward gives `+W`
+  (off-screen). Resetting progress after a forward transition would therefore
+  push the freshly arrived page out of the screen. The resting state is now
+  forced to zero regardless of direction.
+
+**中文**
+
+此前两个方向共用一条轨迹：旧页往右滑出、新页从左滑入。那是**返回**的动作，
+所以点进任何页面看起来都像在后退。
+
+现在两条方向分开：
+
+| | 被覆盖的页 | 进来的页 |
+| --- | --- | --- |
+| **前进** | 完全不动 | 从**右**滑入并盖住它 |
+| **返回** | 往右退出 | 从**左**浮现（行为不变） |
+
+返回路径没有任何一行改动。
+
+**方向不能由层级推导。** 层级只有三档，而多条前进是同一层级：
+「外观 → 显示与交互」「显示与交互 → 歌词页」都是 2→2，用层级判断会播成反方向。
+现在由导航层显式记录方向，并在转场启动那一刻锁定，中途再导航也不会翻转。
+
+**被覆盖的页必须完全不动。** 加上常见的 iOS 视差（左移约 8%）会在 sep=0.5
+时露出左侧一条歌词页——那时新页还没盖到左边。这是硬约束，不是风格选择。
+
+**两处不处理就会坏的渲染细节**
+
+- 前进时进来的页必须画在**上层**。沿用旧 z 序它会被静止页盖住，
+  sep=0.5 时可见部分全在屏幕外，屏幕上什么都没有。
+- 两条轨迹的静止态不一致：返回在 sep=1 给 `0`，前进给 `+W`（屏外）。
+  前进结束后若照常复位进度，刚就位的新页会被推出屏幕。
+  现在静止态强制归零，与方向无关。
+
+---
+
 ## v1.19.157 · build235
 
 ### No more double-played transitions, no more re-rendered settings text / 转场不再重播，设置页文字不再刷新

@@ -103,12 +103,45 @@ internal fun <T> ShellTransitionHost(
     /**
      * 层级深度。
      *
-     * ⚠️ 当前**不参与视觉**：两个方向共用同一套位移曲线，
-     * 所以 push / pop 的观感一致。保留它是为了留下"方向"这个信息，
-     * 将来若要做 iOS 式的方向差异（push 从右、pop 从左）可以直接用，
-     * 不必再改调用方。
+     * ⚠️ **不参与方向判断**（v1.22.4 起方向由 [forward] 显式给出）。
+     * 只用于"离开栈的页要不要清状态"这一件事 —— push 时父页仍在栈里，
+     * 清掉的话返回它时滚动位置/展开状态就没了。
      */
     depth: (T) -> Int = { 0 },
+    /**
+     * 本次切换是**前进**（true）还是**返回**（false）。v1.22.4。
+     *
+     * ## 两条轨迹
+     *
+     * | | 旧页（被覆盖） | 新页（进来） |
+     * | --- | --- | --- |
+     * | 前进 | **不动** | 从**右**进来、向左覆盖 |
+     * | 返回 | 往**右**退出屏外 | 从**左**浮现 |
+     *
+     * ## 为什么前进时旧页不能动
+     *
+     * 这不是审美选择，是硬约束。给旧页加左移视差的话：
+     *
+     * | 左移量 | sep=0.5 时旧页左边 | 结果 |
+     * | --- | --- | --- |
+     * | 8%（86px） | `x = -43` | 屏幕最左 43px 露出**歌词页底板** |
+     * | 30%（324px） | `x = -162` | 露出 162px |
+     *
+     * 而新页这时占 `[540, 1620]`，盖不到左侧那片区域 —— 直接露底
+     *（旧页是覆盖层、新页还没盖过来，底下就是常驻的歌词页）。
+     *
+     * ## 为什么不用 [depth] 推方向
+     *
+     * 层级只有 0/1/2 三档，而实际存在大量**同层级前进**：
+     * 「外观 → 显示与交互」「显示与交互 → 歌词页」都是 2→2。
+     * 用 depth 会把它们判成返回，播出反方向。
+     * 用户定义很直接：跳到另一个页面就是前进，回到上一个页面就是返回。
+     *
+     * ## 转场开始时会锁定
+     *
+     * 见内部的 `dirThisRun`。
+     */
+    forward: Boolean = false,
     /**
      * **手势期间的预览层**。
      *
@@ -147,6 +180,25 @@ internal fun <T> ShellTransitionHost(
         if (previewTarget != null) latchedPreview = previewTarget
     }
 
+    /**
+     * 本次转场的方向，**在启动那一刻锁定**（v1.22.4）。
+     *
+     * ## 为什么必须锁定而不是直接读 [forward]
+     *
+     * 转场要持续 300ms，而 [forward] 是可变的 —— 它由 `NavState` 在
+     * 每次导航时改写。如果渲染时直接读它：
+     *
+     * ```
+     * t0  点行前进，push 动画开始跑
+     * t1  （中途）用户按了返回 → back() 把 forward 置 false
+     * t2  渲染读到 false → 正在跑的前进动画【突然换成返回轨迹】
+     * ```
+     *
+     * 那会让页面在动画中途反向弹出去。所以方向必须像 `sep` 一样，
+     * 在启动时定死，之后不再变。
+     */
+    var dirThisRun by remember { mutableStateOf(forward) }
+
     val stateHolder = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
 
@@ -157,6 +209,8 @@ internal fun <T> ShellTransitionHost(
         if (isFirst) {
             isFirst = false
             displayed = target
+            // 首次组合不播动画，方向也无所谓；设成当前值只是保持一致。
+            dirThisRun = forward
             controller.finishImmediately()
             return@LaunchedEffect
         }
@@ -175,11 +229,21 @@ internal fun <T> ShellTransitionHost(
             // 反过来（先置 1 再换页）就会让旧页闪回满屏。
             controller.snapToRest()
             latchedPreview = null
+            // 手势一定代表"往回走"。这里显式写 false，而不是沿用
+            // `forward` —— 因为调用方可能在 commit 之后、这个 effect
+            // 跑之前又改了什么，显式声明最稳。
+            dirThisRun = false
             releaseIfPopped(leaving, target, depth, stateHolder) { transitionKey(it) }
             return@LaunchedEffect
         }
 
         // ---- 路径二：点击导航（要播动画）----
+        //
+        // ⭐ 方向在这里锁定，之后整段动画都用它。
+        // 不能在渲染时直接读 `forward`：转场 300ms 内用户可能又按返回，
+        // 那会让正在跑的前进动画突然反向（见 `dirThisRun` 的说明）。
+        dirThisRun = forward
+
         val from = displayed
         outgoing = from
         displayed = target
@@ -205,12 +269,23 @@ internal fun <T> ShellTransitionHost(
 
     Box(modifier.fillMaxSize().clipToBounds()) {
 
-        // ---- 底层：正在进入的那一页 ----
+        // ---- 两层的身份 ----
         //
-        // | 状态 | 上层（滑走） | 底层（进来） |
+        // | 状态 | 上层 | 底层 |
         // | --- | --- | --- |
-        // | 转场中（outgoing != null） | outgoing | **displayed** |
-        // | 手势中（outgoing == null） | displayed | **latchedPreview** |
+        // | 转场中（outgoing != null） | outgoing（被覆盖的旧页） | displayed（进来的新页） |
+        // | 手势中（outgoing == null） | displayed（当前页） | latchedPreview（将出现的层） |
+        //
+        // ⚠️ 方向不同，**z 序必须跟着换**：
+        //
+        // | 方向 | 谁盖谁 | 原因 |
+        // | --- | --- | --- |
+        // | 返回 | 旧页在上 | 旧页往右滑走，露出下面的新页 |
+        // | 前进 | **新页在上** | 新页从右盖上来，压住不动的旧页 |
+        //
+        // 前进时若仍让旧页在上：sep=0.5 时新页占 [540,1620]、
+        // 旧页占 [0,1080]，重叠区 [540,1080] 里 zIndex 高的旧页赢
+        // ⇒ 新页可见部分只剩 [1080,1620]，**全在屏幕外**，屏幕一片空。
         val topPage: T = outgoing ?: displayed
         val underPage: T? = if (outgoing != null) displayed else latchedPreview
 
@@ -218,12 +293,45 @@ internal fun <T> ShellTransitionHost(
         // 所以只在两者确实不同时才渲染底层。
         val showUnder = underPage != null && underPage != topPage
 
+        // 前进且两层都在时，进来的新页（= underPage = displayed）压在上面。
+        // 手势期间（outgoing == null）只可能是返回，故不参与。
+        val enteringOnTop = dirThisRun && outgoing != null && showUnder
+
+        // ⭐ 静止态必须与方向**无关**地落在 0 位。
+        //
+        // 两套公式在 `sep = 1` 时的值不同：
+        //
+        // | 公式 | sep=1 |
+        // | --- | --- |
+        // | 返回 `+W·(1-sep)` | 0 ✓ |
+        // | 前进 `+W·sep`     | **+W ✗ 新页被推到屏幕外** |
+        //
+        // 而 `snapToRest()` 正是把 sep 复位成 1。若不特殊处理，
+        // 每次前进结束都会把刚就位的新页推出屏幕 —— 整屏空白。
+        //
+        // 所以静止态（没有转场在跑）一律平移 0：这是两套公式唯一的公共点。
+        // 判定用"有没有第二层在跑"，而不是 `!isBusy` —— 后者在动画
+        // 收尾那一帧才翻 false，中间会闪一帧右外的位置。
+        val transitionLive = outgoing != null || latchedPreview != null
+
+        // ---- Box A：underPage ----
+        //
+        //  | 方向 | 画的是 | x |
+        //  | --- | --- | --- |
+        //  | 前进 | 新页（进来） | `+W·sep`   sep=1 在右外，sep=0 到 0 |
+        //  | 返回 | 新页（进来） | `-W·sep`   sep=1 在左外，sep=0 到 0 |
+        //
+        // 两者都是"新页"，只是进来的方向相反。
         Box(
             Modifier
                 .fillMaxSize()
-                .zIndex(0f)
+                .zIndex(if (enteringOnTop) 1f else 0f)
                 .graphicsLayer {
-                    translationX = -size.width * controller.sep
+                    translationX = when {
+                        !transitionLive -> 0f
+                        dirThisRun -> size.width * controller.sep      // 前进：从右侧进来
+                        else -> -size.width * controller.sep           // 返回：从左侧浮现
+                    }
                 },
         ) {
             val under = underPage
@@ -234,13 +342,25 @@ internal fun <T> ShellTransitionHost(
             }
         }
 
-        // ---- 上层：当前页（zIndex 更高，永远在上）----
+        // ---- Box B：topPage ----
+        //
+        //  | 方向 | 画的是 | x |
+        //  | --- | --- | --- |
+        //  | 前进 | 被覆盖的旧页 | **恒为 0**（完全不动） |
+        //  | 返回 | 正在离开的旧页 | `+W·(1-sep)` 往右退出屏外 |
+        //
+        // 前进时为什么恒为 0：给旧页加左移视差会让屏幕最左侧露出
+        // 歌词页底板（新页那时还盖不到左边）。详见 [forward] 参数说明。
         Box(
             Modifier
                 .fillMaxSize()
-                .zIndex(1f)
+                .zIndex(if (enteringOnTop) 0f else 1f)
                 .graphicsLayer {
-                    translationX = size.width * (1f - controller.sep)
+                    translationX = if (dirThisRun || !transitionLive) {
+                        0f                                    // 前进 / 静止：原地不动
+                    } else {
+                        size.width * (1f - controller.sep)    // 返回：往右退出
+                    }
                 },
         ) {
             stateHolder.SaveableStateProvider(transitionKey(topPage)) {

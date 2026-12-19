@@ -336,6 +336,27 @@ private class NavState {
      */
     var subPageOrigin by mutableStateOf<SettingsPage?>(null)
 
+    /**
+     * v1.22.4：本次目标变化是**前进**（点进另一个页面）还是**返回**。
+     *
+     * ## 为什么不能用 `ShellTarget.depth` 判断
+     *
+     * 层级只有 0/1/2 三档，而实际存在大量**同层级的前进**：
+     *
+     * | 跳转 | 深度 | `depth` 判断 | 实际 |
+     * | --- | --- | --- | --- |
+     * | 设置 → 主题 | 1→2 | 前进 ✓ | 前进 |
+     * | 外观 → 显示与交互 | 2→2 | **返回 ✗** | 前进 |
+     * | 显示与交互 → 歌词页 | 2→2 | **返回 ✗** | 前进 |
+     * | 歌词源 → 设置 | 1→1 | **返回 ✗** | 前进 |
+     *
+     * 用户的定义很直接：**只要跳到另一个页面就是前进，回到上一个页面就是返回**。
+     * 这与层级完全无关，所以只能由导航层显式记录，不能在渲染层猜。
+     *
+     * 所有"往前走"的入口置 true，唯一的"往回走"入口 [back] 置 false。
+     */
+    var lastNavWasForward by mutableStateOf(false)
+
     /** 是否有任何覆盖层（决定返回键是否拦截）。 */
     val hasOverlay: Boolean get() = subPage != null || overlay != null
 
@@ -343,6 +364,7 @@ private class NavState {
         overlay = Overlay.SETTINGS
         subPage = null
         subPageOrigin = null
+        lastNavWasForward = true
     }
 
     /**
@@ -358,12 +380,15 @@ private class NavState {
         overlay = Overlay.SETTINGS
         subPage = page
         subPageOrigin = from
+        // 不管层级是否变深，点行进去就是前进。
+        lastNavWasForward = true
     }
 
     fun openSources() {
         overlay = Overlay.SOURCES
         subPage = null
         subPageOrigin = null
+        lastNavWasForward = true
     }
 
     /**
@@ -417,10 +442,14 @@ private class NavState {
                 subPage = null
                 subPageOrigin = null
             }
+            // 这里是全局**唯一**的"往回走"入口。返回键、返回手势、
+            // 各页左上的返回箭头最终都走它，所以只需在这一处置 false。
+            lastNavWasForward = false
             return true
         }
         if (overlay != null) {
             overlay = null
+            lastNavWasForward = false
             return true
         }
         return false
@@ -751,9 +780,14 @@ private fun MainScaffold(
             target = target,
             // v1.22.1：转场与手势共用的**唯一**进度源。
             controller = transitionCtl,
+            // v1.22.4：前进 / 返回决定两条不同的轨迹。
+            // 前进：新页从右盖入、旧页不动；返回：旧页右退、上一级从左浮现。
+            // ⚠️ 不能用 `target.depth` 推方向 —— 存在同层级前进
+            // （外观 → 显示与交互、显示与交互 → 歌词页都是 2→2）。
+            forward = nav.lastNavWasForward,
             // 手势期间底下要露出真正的下一层（不是歌词页）
             previewTarget = gesturePreview,
-            // 层级深度：保留给将来按方向区分缓动。
+            // 层级深度：只用于"离开栈的页要不要清状态"，不参与方向。
             depth = { it.depth },
             transitionKey = { t ->
                 when (t) {
