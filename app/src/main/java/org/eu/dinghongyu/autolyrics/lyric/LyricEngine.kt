@@ -214,10 +214,20 @@ object LyricEngine {
         // 所以拆成两条：取词继续按 `key()` 去重，**状态同步单独一条**、
         // 按完整快照（data class equals）去重。两件事本来就不该共用一个判据。
         scope.launch {
+            // ⚠️ 不要写 `.distinctUntilChanged()`：`PlaybackMonitor.track` 是
+            // StateFlow，**本身就已按 equals 去重**（`TrackInfo` 是 data class）。
+            // 对 StateFlow 再套一次会触发 deprecation 警告
+            //（"Applying 'distinctUntilChanged' to StateFlow has no effect"），
+            // 而本项目的编译配置把 deprecation 当错误 → 直接构建失败。
+            //
+            // 关键点：StateFlow 的去重是**全字段**的（含 album），
+            // 这正是我们要的 —— 与取词那条 `key()` 判据刻意不同。
             PlaybackMonitor.track
-                .distinctUntilChanged()
                 .collect { track ->
-                    syncTrackOnly(track)
+                    // 同样要吞掉异常：这条协程若因一次意外抛异常而死，
+                    // 状态栏的曲目信息就再也不更新 —— 与通知那条管线
+                    // 是同一个失效模式（症状看起来都像"逻辑没跑到"）。
+                    runCatching { syncTrackOnly(track) }
                 }
         }
     }

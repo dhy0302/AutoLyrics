@@ -29,6 +29,28 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.166 · build244
+
+### Build fix / 构建修复
+
+**English**
+
+No functional change. The track-sync collector added in build243 applied
+`distinctUntilChanged()` to a `StateFlow`. That overload is deprecated with no
+effect — `StateFlow` already deduplicates by `equals` — and this project treats
+deprecation as an error, so the build failed before packaging. The call is
+removed; deduplication is unchanged because `StateFlow` was already doing it.
+
+**中文**
+
+无功能变化。build243 新增的曲目同步收集器对一个 `StateFlow` 套了
+`distinctUntilChanged()`。那个重载是废弃的、且不产生任何效果 ——
+`StateFlow` 本身已按 `equals` 去重 —— 而本项目把废弃当错误，
+于是打包前就构建失败了。现已移除该调用；去重行为不变，
+因为本来就在由 `StateFlow` 完成。
+
+---
+
 ## v1.19.165 · build243
 
 ### Status-bar track info updates again on track change / 切歌后状态栏歌曲信息恢复更新
