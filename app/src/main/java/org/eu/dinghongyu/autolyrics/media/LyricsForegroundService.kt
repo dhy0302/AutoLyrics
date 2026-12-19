@@ -285,6 +285,18 @@ class LyricsForegroundService : Service() {
     private fun ensurePlaybackTickerAlive() {
         val now = SystemClock.elapsedRealtime()
 
+        // ---- 第零级：通知更新协程（v1.19.165 新增）----
+        //
+        // 用户报「切歌后状态栏的歌名/歌手/专辑全都不变」。
+        // 那类症状可能是"协程已死"而不是"逻辑没跑" ——
+        // 两者在外部观察上完全一样（都是什么都不发生）。
+        //
+        // 这里用**存活标记**判断（不是心跳时间）：没换歌时通知本来就不该更新，
+        // 用心跳会天然误判。协程真结束才翻 false。
+        //
+        // 放最前面：它最靠近用户直接看到的症状。
+        NotifyLyrics.ensureAlive(this)
+
         // ---- 第二级：歌词行下标计算（v1.18.5 新增）----
         //
         // 放在前面检查，因为它更靠近真正的症状：

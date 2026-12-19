@@ -97,18 +97,68 @@ object NotifyLyrics {
     private var job: Job? = null
 
     /**
-     * v1.18.7：上一次发出的通知标题，用于去重。
+     * 上一次发出的**曲目快照**，用于去重（v1.19.165）。
      *
-     * 原先有两个去重键（`lastText` 记歌词、`lastTrackOnlyText` 记歌名），
-     * 且两者互相清对方以免漏发形态切换。现在只有一种形态，一个键就够。
+     * ## ⚠️ 改前只比较标题（"歌名 - 歌手"），副标题的专辑完全没参与
+     *
+     * ```
+     * // 改前
+     * if (title == lastTitle && overlayOn == lastOverlayOn && locked == lastLocked) return
+     * ```
+     *
+     * 副标题是专辑名（`setContentText(track.album)`），而专辑**不在判据里**。
+     * 于是「歌名与歌手都相同、专辑不同」的切换不会重发通知：
+     *
+     *  - 同一首歌的不同版本（录音室 / 现场 / 重制）通常歌名歌手一致、专辑不同
+     *  - 合辑与单曲里同一首歌的专辑名不同
+     *  - 某些播放器在切歌瞬间只更新专辑字段
+     *
+     * 用户看到的正是「状态栏的歌名/歌手/专辑都不变，还是上一首的」。
+     *
+     * ## 现在
+     *
+     * 直接存整个 [TrackInfo] 的判据键 [trackKeyOf]，它把**所有可见字段**
+     *（歌名 / 歌手 / 专辑）都算进去。字段级比较而不是"标题字符串比较"，
+     * 这样任何影响显示的字段一变就一定重发 —— 不需要每加一个字段就回来改这里。
+     *
+     * ⚠️ 不用 `TrackInfo.equals`：它是 data class，`durationMs`/`pkg`/`origin`
+     * 也参与相等性，那些字段变化（例如同一首歌的进度上报）不需要重建通知。
      */
-    private var lastTitle = ""
+    private var lastTrackKey = ""
 
     /** v1.18.7：上次发通知时的桌面歌词开关状态——按钮文案随它翻转，故须参与去重。 */
     private var lastOverlayOn = false
 
     /** v1.19.46：上次发通知时的锁定状态——「锁定/解锁」按钮文案随它翻转，参与去重。 */
     private var lastLocked = false
+
+    /**
+     * 通知更新协程是否还活着（v1.19.165）。
+     *
+     * ## 为什么需要它
+     *
+     * 用户报「切歌后状态栏整条通知完全不刷新」。这类症状有个共同的可怕性质：
+     * **协程死了和协程活着但逻辑没跑，看起来一模一样** ——
+     * 都是"什么也没发生"。v1.18.5 那次「后台歌词停住」就是这么被误判了三版。
+     *
+     * 与其等下一次同样的故障再猜一轮，不如让**看门狗能直接看到它是否存活**：
+     * [org.eu.dinghongyu.autolyrics.media.LyricsForegroundService] 的
+     * 周期检查里调 [ensureAlive]，发现协程已死就重新 `attach`。
+     *
+     * 翻转只发生在协程真正结束/开始的那一刻，无轮询开销。
+     */
+    @Volatile
+    var pipelineAlive: Boolean = false
+        private set
+
+    /**
+     * 通知更新协程的代次（v1.19.165）。
+     *
+     * 每次 [attach] 起新协程前 `++`；旧协程在 `finally` 里只在
+     * "代次没变"时才清 [pipelineAlive]，避免迟到的清理把新协程的
+     * 存活标记抹掉（那是"看门狗每轮都白重启"的来路）。
+     */
+    private var pipelineGeneration = 0
 
     fun attach(context: Context) {
         val app = context.applicationContext
@@ -148,20 +198,91 @@ object NotifyLyrics {
         // 无参写法编译报「No value passed for parameter 'collector'」。
         // combine 的 transform 已经把每条发射处理掉了，collector 用空 lambda。
         job = AppScope.io.launch {
-            combine(
-                LyricEngine.state.map { it.track },
-                SettingsStore.settings.map { it.overlayEnabled },
-                SettingsStore.settings.map { it.overlayLocked },
-            ) { track, overlayOn, locked ->
-                postTrackOnly(track, overlayOn, locked)
-            }.collect { }
+            // ⚠️ 代次守护：`attach` 会先 `job?.cancel()` 再起新协程，而
+            // **取消是异步的** —— 旧协程的 `finally` 完全可能在
+            // 「新协程已把 pipelineAlive 置 true」之后才执行，
+            // 把标记错误地翻成 false，于是看门狗每轮都白重启一次。
+            // 与 `ShellTransitionController.generation` 同一套思路。
+            val gen = ++pipelineGeneration
+            pipelineAlive = true
+            try {
+                combine(
+                    LyricEngine.state.map { it.track },
+                    SettingsStore.settings.map { it.overlayEnabled },
+                    SettingsStore.settings.map { it.overlayLocked },
+                ) { track, overlayOn, locked ->
+                    // ⭐ v1.19.165：**每条发射都必须吞掉自己的异常**。
+                    //
+                    // ## 修的是什么（用户报：切歌后状态栏整条通知完全不刷新）
+                    //
+                    // `postTrackOnly` 里除了 `notify()` 本身，还有几处**没有**
+                    // 被 `runCatching` 包住：`baseBuilder` 的 `PendingIntent.getActivity`、
+                    // `addOverlayActions` 里的 `PendingIntent.getBroadcast`、
+                    // 以及 `Notification.Builder.build()`。任何一个抛异常
+                    //（`SecurityException` / `IllegalArgumentException` /
+                    //  个别 ROM 的 `RemoteException`），异常会顺着 collect 冒到协程，
+                    // **整条通知更新协程就此永久终止**。
+                    //
+                    // 终止之后没有任何东西会重新 `attach` 它 ——
+                    // 于是通知永远停在最后一次成功的内容上：
+                    // 切歌、歌手、专辑全都不再变。这正是用户看到的现象。
+                    //
+                    // 与 v1.18.5 那次「协程静默死亡」是同一类故障：
+                    // 症状看起来像"逻辑没跑到"，实际是"协程已经不存在了"。
+                    //
+                    // 现在把整段投放包在 `runCatching` 里。单次失败只丢这一次更新，
+                    // 下一首歌照常能进来。
+                    runCatching { postTrackOnly(track, overlayOn, locked) }
+                }.collect { }
+            } finally {
+                // 协程真结束了（被取消或异常穿透）就标记下来，
+                // 让 [ensureAlive] 能在下一轮看门狗里把它救回来。
+                // 只有「自己仍是当前这一代」才置 false —— 否则交接班时
+                // 会把新一代的存活标记抹掉（见上面 gen 的说明）。
+                if (gen == pipelineGeneration) pipelineAlive = false
+            }
         }
     }
 
     fun detach() {
         job?.cancel()
         job = null
+        // 递增代次后再清标记：旧协程的 `finally` 若迟到，会因代次不符
+        // 而跳过写 `pipelineAlive`，不会覆盖这里（也不会覆盖下一次 attach）。
+        ++pipelineGeneration
+        pipelineAlive = false
         cancel()
+    }
+
+    /**
+     * 看门狗入口：通知更新协程若已死就重启它（v1.19.165）。
+     *
+     * 由 [org.eu.dinghongyu.autolyrics.media.LyricsForegroundService] 的周期检查调用。
+     *
+     * ## 为什么必须有
+     *
+     * 用户报「切歌后状态栏整条通知完全不刷新」。根因可能是 `collect` 里
+     * 某次 `PendingIntent`/`build()` 抛异常把协程打死（已用 `runCatching`
+     * 兜住），但**兜底不能只靠"我以为不会抛"** —— 只要将来有任何一处
+     * 漏网，或者系统在低内存下取消了协程，通知就会永久冻结在一个旧标题上。
+     *
+     * 那种状态下唯一的出路是重启整条管线。这与播放轮询、歌词下标的
+     * 看门狗是同一套思路（见 `PlaybackMonitor.restartTicker` /
+     * `LyricEngine.startIndexLoop`）：**判据用存活标记，不用"上次更新时间"** ——
+     * 后者在"没换歌"时天然不动，会造成误判。
+     *
+     * @return `true` 表示确实重启了（供诊断/测试观察）
+     */
+    fun ensureAlive(context: Context): Boolean {
+        if (pipelineAlive) return false
+        // 无论此前是否 attach 过，只要协程不活就必须重建。
+        //
+        // ⚠️ 不能加「`appContext == null` 就返回」——
+        // 那个条件只在**从未** attach 时成立，而那种情况下这里恰恰是该
+        // 建立管线的地方（例如服务比 Activity 先起来）。
+        // 早先我写的就是这条，会让"第一次启动时通知不更新"变成必现。
+        attach(context)
+        return true
     }
 
     /**
@@ -203,7 +324,7 @@ object NotifyLyrics {
 
     /** 清空去重键，强制下次 collect 一定重发通知。 */
     private fun resetDedup() {
-        lastTitle = ""
+        lastTrackKey = ""
         lastOverlayOn = false
         lastLocked = false
     }
@@ -226,10 +347,11 @@ object NotifyLyrics {
         val context = appContext ?: return
         val title = track?.let { "${it.title} - ${it.artist}" } ?: tr("AutoLyrics 运行中", "AutoLyrics running", "AutoLyrics 執行中")
 
-        // v1.18.7：去重键只剩「标题 + 悬浮窗开关」。
-        // v1.19.46：锁定状态回归通知栏（第二个按钮），文案随它翻转 → 加入去重键。
-        if (title == lastTitle && overlayOn == lastOverlayOn && locked == lastLocked) return
-        lastTitle = title
+        // v1.19.165：判据改为**所有可见字段**（歌名 / 歌手 / 专辑），
+        // 不再只比标题字符串。见 [lastTrackKey] 的说明。
+        val trackKey = trackKeyOf(track)
+        if (trackKey == lastTrackKey && overlayOn == lastOverlayOn && locked == lastLocked) return
+        lastTrackKey = trackKey
         lastOverlayOn = overlayOn
         lastLocked = locked
 
@@ -242,6 +364,18 @@ object NotifyLyrics {
         addOverlayActions(builder, overlayOn, locked)
         runCatching { manager?.notify(NOTIFICATION_ID, builder.build()) }
     }
+
+    /**
+     * 通知去重用的曲目快照键（v1.19.165）。
+     *
+     * 只取**会影响通知显示**的字段：歌名、歌手、专辑。
+     *
+     * ⚠️ 刻意不含 `durationMs` / `pkg` / `origin`：
+     * 它们是播放行为字段，一首歌播放期间会变，放进来会让通知被无意义地重建。
+     * 同理不能用 `TrackInfo.equals`（data class 全字段相等）。
+     */
+    internal fun trackKeyOf(track: org.eu.dinghongyu.autolyrics.data.TrackInfo?): String =
+        if (track == null) "" else "${track.title}\u0001${track.artist}\u0001${track.album}"
 
     /**
      * 两种形态共用的通知骨架：小图标 + 标题 + **点击跳歌词页**。

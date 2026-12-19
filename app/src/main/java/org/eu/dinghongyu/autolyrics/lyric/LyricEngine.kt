@@ -171,12 +171,107 @@ object LyricEngine {
         scope.launch {
             combine(PlaybackMonitor.track, configFlow) { track, config -> track to config }
                 .distinctUntilChanged { a, b ->
+                    // ⚠️ 这个 `distinctUntilChanged` **只决定要不要重新取词**，
+                    // 不能顺带决定「要不要更新 state.track」（见下面的说明）。
+                    //
+                    // 判据用 `key()`（歌名|歌手），刻意不含专辑：
+                    // 同一首歌的不同专辑（重制/现场/合辑）歌词内容一致，
+                    // 为它们重新联网是浪费。
                     a.first?.key() == b.first?.key() && a.second == b.second
                 }
                 .collect { (track, config) ->
                     load(track, config.enabled, config.order, config.override)
                 }
         }
+
+        // ⭐ v1.19.165：**曲目信息的同步必须独立于取词去重**。
+        //
+        // ## 修的是什么（用户报：切歌后状态栏的歌名/歌手/专辑都不变）
+        //
+        // 改前 `_state.track` **只**在 [fetch] 里写。而 `fetch` 只在上面那条
+        // 管线的 `collect` 里被调用，且被 `distinctUntilChanged(key)` 拦着 ——
+        // 判据是 `title|artist`，**不含专辑**。
+        //
+        // 于是「歌名与歌手都相同、只有专辑不同」的切换会被整条链路吞掉：
+        //
+        // ```
+        // PlaybackMonitor.track 变了（album 不同）
+        //   → distinctUntilChanged 认为"同一首歌" → 不 emit
+        //   → load()/fetch() 不执行
+        //   → _state.track 仍是旧的
+        //   → 通知订阅 state.track → 标题/副标题都不动
+        // ```
+        //
+        // 典型场景：同一首歌的录音室版与现场版、单曲与合辑、切歌瞬间
+        // 播放器先只更新专辑字段。用户看到的就是「状态栏还留着上一首的信息」。
+        //
+        // ## 为什么不能直接改上面那个判据去包含专辑
+        //
+        // `distinctUntilChanged` 的语义是「值没变就别重复干活」，而这里
+        // "活"是**联网取词**。把专辑塞进去会让同一首歌的每个版本都重新联网一次，
+        // 换来的是完全相同的歌词 —— 那是纯浪费。
+        //
+        // 所以拆成两条：取词继续按 `key()` 去重，**状态同步单独一条**、
+        // 按完整快照（data class equals）去重。两件事本来就不该共用一个判据。
+        scope.launch {
+            PlaybackMonitor.track
+                .distinctUntilChanged()
+                .collect { track ->
+                    syncTrackOnly(track)
+                }
+        }
+    }
+
+    /**
+     * 只同步曲目信息，**不触发取词**（v1.19.165）。
+     *
+     * 与 [fetch] 的区别：它不联网、不动 [Status]、不改 `lyric`，
+     * 只把「当前是哪首歌」告诉订阅方（通知栏、桌面悬浮窗的标题）。
+     *
+     * 这样「同一首歌换了个专辑」能让通知立刻更新，同时不产生任何请求。
+     */
+    private fun syncTrackOnly(track: TrackInfo?) {
+        // 曲目没变就什么都不做（含首次为 null 的情形）。
+        if (_state.value.track == track) return
+
+        if (track == null || track.isBlank()) {
+            // 播放信息消失：保留状态机现有的 status/lyric 语义，
+            // 只清掉曲目 —— 与 [load] 里那条「无 track」分支保持一致。
+            _state.value = State(
+                status = if (PlaybackMonitor.listenerConnected) Status.IDLE else Status.NO_PERMISSION
+            )
+            _index.value = -1
+            return
+        }
+
+        // 曲目变了但**取词不必重跑**：沿用现有的 status / lyric / attempts，
+        // 只换 track 字段。
+        //
+        // ⚠️ 若这次是真的换歌（`key()` 也变了），上面那条管线会自己跑
+        // `load()` → `fetch()`，用完整的新 State 覆盖这里 —— 所以这里
+        // 不需要判断"要不要取词"。两条路径都会到达同一个终点，且都是幂等的。
+        //
+        // ## ⚠️ 必须防「用旧 State 覆盖新结果」
+        //
+        // 本方法与 [fetch] 会写同一个 `_state`。若顺序变成
+        // 「fetch 写完新歌词 → 本方法拿着更早读到的 `cur` 回写」，
+        // 新歌词就被旧值覆盖了。
+        //
+        // 判据：**重新读一次当前值**，只有曲目确实还是我们要写的这一份时才写。
+        // 再叠一道"曲目没变就直接返回"，让重复调用完全无害。
+        val now = _state.value
+        if (now.track == track) return
+
+        // 中间态风险：这里先写一个仍带**旧歌词**的 State，而 `fetch()`
+        // 紧接着会写 LOADING（清空 lyric）。若中间那一帧被渲染出来，
+        // 就是「新歌名配旧歌词」闪一下。
+        // 所以只有当新旧曲目的 `key()` **相同**（同一首歌的不同专辑）时
+        // 才沿用旧歌词 —— 那种情况歌词本来就该是同一份。否则清空等 fetch 填。
+        val sameSong = now.track?.key() == track.key()
+        _state.value = now.copy(
+            track = track,
+            lyric = if (sameSong) now.lyric else null,
+        )
     }
 
     /**

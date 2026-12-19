@@ -29,6 +29,77 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.165 · build243
+
+### Status-bar track info updates again on track change / 切歌后状态栏歌曲信息恢复更新
+
+**English**
+
+With the desktop overlay turned off, switching to a completely different track
+left the status-bar notification showing the previous song's title, artist and
+album — the notification simply never refreshed.
+
+There were two independent causes, and both had to be fixed.
+
+**1. The track information never reached the notification pipeline.**
+`LyricEngine` wrote the current track into its own state only as a side effect
+of *fetching lyrics*, and that fetch was gated by a
+"same song?" check keyed on title + artist. The display state therefore had no
+update path of its own: it inherited whatever the fetch decided. Track
+information is now synced by its own collector, independent of the lyric fetch,
+so display updates can never again be blocked by a lyric-fetch decision.
+
+**2. A single failure in the notification pipeline killed it permanently.**
+The notification builder calls (`PendingIntent.getActivity`,
+`PendingIntent.getBroadcast`, `Notification.Builder.build()`) were not guarded.
+Any one of them throwing — `SecurityException`, `IllegalArgumentException`, or a
+vendor-ROM `RemoteException` — propagated out of the collector and terminated the
+whole update coroutine. Nothing ever restarted it, so the notification froze on
+the last successful content forever. Each emission is now isolated, and the
+watchdog that already supervises the playback ticker and the lyric index now also
+supervises this pipeline via an explicit liveness flag, restarting it if it dies.
+
+Also fixed while in there: the notification's dedup key only compared the title
+string, while the album is rendered as the subtitle — so an album-only change was
+invisible to it. The key now covers every displayed field. Duration is
+deliberately excluded, since players correct it mid-track.
+
+`TrackDisplaySyncTest` pins the two different "did the track change?" criteria and
+proves they diverge on the album-only case; `NotifyTrackKeyTest` pins the dedup
+key, including a guard against field-concatenation ambiguity.
+
+**中文**
+
+桌面歌词关着的时候，切到一首完全不同的歌，状态栏通知仍显示上一首的歌名、
+歌手和专辑 —— 通知根本没刷新。
+
+有两个互相独立的成因，都得修。
+
+**1. 曲目信息压根没进到通知链路。** `LyricEngine` 只在**取词**的副作用里
+才把当前曲目写进自己的状态，而那次取词被一个「是不是同一首歌」的判断挡着
+（判据是歌名 + 歌手）。显示状态自己没有更新路径，完全继承取词的决定。
+现在曲目信息由**独立的收集器**同步，与取词解耦 ——
+显示更新不会再被取词决策挡住。
+
+**2. 通知管线里一次异常就会把它永久打死。** 构建通知的几处调用
+（`PendingIntent.getActivity`、`PendingIntent.getBroadcast`、
+`Notification.Builder.build()`）都没有防护。其中任何一个抛异常
+（`SecurityException`、`IllegalArgumentException`，或某些 ROM 的
+`RemoteException`）都会冒出 collector，**终止整条更新协程**。而没有任何东西
+会重启它，于是通知永远冻结在最后一次成功的内容上。现在每条发射都单独隔离，
+并且原本监督播放轮询与歌词下标的看门狗，现在也通过显式存活标记监督这条管线，
+发现它死了就重启。
+
+顺带修掉：通知的去重键只比较标题字符串，而专辑是作为副标题渲染的 ——
+只有专辑变化时它看不见。现在判据覆盖所有显示字段。时长刻意排除在外，
+因为播放器会在一首歌播放期间修正它。
+
+`TrackDisplaySyncTest` 钉住两个不同的「曲目变没变」判据，并证明它们在
+"只有专辑不同"时会给出不同结论；`NotifyTrackKeyTest` 钉住去重键，
+含一条防字段拼接歧义的守卫。
+
+---
+
 ## v1.19.164 · build242
 
 ### English lyrics keep their spaces (QQ Music) / QQ 音乐英文歌词不再粘连
