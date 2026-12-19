@@ -178,7 +178,7 @@ class CustomFontWeightTest {
     }
 
     /**
-     * ⭐⭐⭐ **每一档都必须真的产生可见变化**（防"死档"）。
+     * ⭐⭐⭐ **每一档都必须真的产生可见变化**（防「死档」）。
      *
      * ## 这条守的是一个实测发现的缺陷
      *
@@ -202,7 +202,7 @@ class CustomFontWeightTest {
         for (i in 1 until titleWeights.size) {
             assertNotEquals(
                 "档位 ${CustomFont.WEIGHT_STEPS[i - 1]} 与 ${CustomFont.WEIGHT_STEPS[i]} " +
-                    "渲染出的标题字重相同（都是 ${titleWeights[i]}）—— 这是一档"死档"，" +
+                    "渲染出的标题字重相同（都是 ${titleWeights[i]}）—— 这是一档「死档」，" +
                     "滑条该档位不会产生任何视觉变化",
                 titleWeights[i - 1],
                 titleWeights[i],

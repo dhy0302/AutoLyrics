@@ -29,6 +29,37 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.181 · build259
+
+### Build fix: a quote inside a test string / 构建修复：测试字符串里的引号
+
+**English**
+
+No functional change. build258 failed to compile the test source set because one
+assertion message used ASCII double quotes around 「死档」 inside a Kotlin string
+literal, which terminated the string early:
+
+```
+e: CustomFontWeightTest.kt:205 Unresolved reference '死档' on receiver of type 'String'
+```
+
+Replaced with 「」 and verified every changed file has balanced quotes on every
+line. All changes from build258 are unchanged.
+
+**中文**
+
+无功能变化。build258 的测试源码集编译失败：有一条断言文案在 Kotlin 字符串
+字面量里用 ASCII 双引号包了「死档」，把字符串提前截断：
+
+```
+e: CustomFontWeightTest.kt:205 Unresolved reference '死档' on receiver of type 'String'
+```
+
+已改为「」，并逐行核对了所有改动文件的引号配对。
+build258 的全部功能改动保持不变。
+
+---
+
 ## v1.19.180 · build258
 
 ### Font management: multiple fonts, weight slider, delete per font / 字体管理：多字体、字重滑条、逐个删除
