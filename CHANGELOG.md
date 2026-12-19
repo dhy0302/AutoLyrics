@@ -29,6 +29,84 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.177 · build255
+
+### CI: the emulator step now installs and runs the tests itself / CI：模拟器步骤改为自己安装、自己执行
+
+**English**
+
+No app behaviour changed. This finishes the "zero instrumentation tests" story
+with a conclusion that is worth stating plainly: **`connectedDebugAndroidTest`
+cannot be trusted to install and run the tests on this runner.**
+
+build254 proved the test APK was not on the device. So build255 installed it
+explicitly, verified it with `pm list instrumentation`, and re-ran the task. The
+result was a contradiction:
+
+```
+17:16:37  pm list instrumentation
+          → instrumentation:org.eu.dinghongyu.autolyrics.test/...AndroidJUnitRunner
+17:16:51  adb shell am instrument
+          → INSTRUMENTATION_FAILED: Unable to find instrumentation info
+```
+
+Eleven seconds apart, with only `connectedDebugAndroidTest` in between. It tears
+down what was just installed and does not put it back, then reports success.
+
+So the script now stops depending on it. The main path installs both APKs with
+`adb install -r -t`, confirms the runner is visible, and drives it with
+`adb shell am instrument -w -r`. It then parses the raw status stream and writes
+a `testsuites` XML with the **real** executed count, which the summary step reads
+exactly as it read UTP's output — the reporting contract is unchanged, and
+nothing is inflated.
+
+UTP still runs first as the fast path: when it does produce a report with tests,
+that result is used and the fallback never triggers. It is only abandoned when it
+returns zero.
+
+Four failure modes are distinguished, each with its own message and `exit 1`:
+test APK missing, run never completed, individual `-1/-2` failures, and "started
+nothing at all". A real failure can never be absorbed by the fallback.
+
+Verified under dash with a fake `adb`/`gradlew`: UTP 49 tests (fallback not used),
+UTP zero → direct path 1 test, per-test failure, missing instrumentation, zero
+started, main APK install failure.
+
+**中文**
+
+App 行为无变化。这一版收尾「Instrumentation 零条」疑案，结论值得直说：
+**在这台 runner 上，`connectedDebugAndroidTest` 不能指望它把测试装好并跑起来。**
+
+build254 已经证明测试 APK 不在设备上。于是 build255 显式装好、用
+`pm list instrumentation` 复核、再重跑那个任务。结果是一个自相矛盾的组合：
+
+```
+17:16:37  pm list instrumentation
+          → instrumentation:org.eu.dinghongyu.autolyrics.test/...AndroidJUnitRunner
+17:16:51  adb shell am instrument
+          → INSTRUMENTATION_FAILED: Unable to find instrumentation info
+```
+
+相隔 11 秒，中间只有那次 `connectedDebugAndroidTest`。它把刚装好的东西拆掉、
+不装回去，然后报告成功。
+
+所以脚本不再依赖它。主路径用 `adb install -r -t` 装两个 APK、确认 runner 可见、
+再用 `adb shell am instrument -w -r` 驱动，然后解析原始状态流，
+按**真实执行条数**写出 `testsuites` XML。汇总步骤读它的方式与读 UTP 输出完全一样 ——
+报告契约不变，数字也不虚报。
+
+UTP 仍作为快速路径先跑：它若真产出了带用例的报告，就直接采用，兜底不触发；
+只有返回 0 条时才放弃它。
+
+四种失败模式各自有独立信息和 `exit 1`：测试 APK 缺失、运行未完成、
+逐条 `-1/-2` 失败、以及"一条都没启动"。真实失败不会被兜底吞掉。
+
+已在 dash 下用假 `adb`/`gradlew` 验证：UTP 49 条（不走兜底）、
+UTP 0 条 → 直接通道 1 条、用例失败、找不到 instrumentation、
+未启动任何测试、主 APK 安装失败。
+
+---
+
 ## v1.19.176 · build254
 
 ### CI: found it — the test APK was never installed / CI：找到根因了——测试 APK 从未被安装
