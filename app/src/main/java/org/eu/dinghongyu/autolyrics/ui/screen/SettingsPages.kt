@@ -105,7 +105,7 @@ fun LyricPageSettings() {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    tr("默认跟随全局白天/夜间切换；歌词颜色按背景自动求解（Salt 同款半透明字色）", "Follows the global light/dark switch; lyric color is solved from the background (Salt-style translucent text)", "預設跟隨全域白天／夜間切換；歌詞顏色依背景自動求解（Salt 同款半透明字色）"),
+                    tr("默认跟随全局白天/夜间切换；歌词颜色按背景自动求解（半透明字色）", "Follows the global light/dark switch; lyric color is solved from the background (translucent text)", "預設跟隨全域白天／夜間切換；歌詞顏色依背景自動求解（半透明字色）"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
@@ -139,7 +139,7 @@ fun LyricPageSettings() {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     if (s.inAppTextColor == 0) {
-                        tr("默认按背景自动取色（Salt 同款半透明字色，每首歌随封面变化）。在这里改色会固定成你选的颜色。", "Auto-picked from the background (Salt-style translucent text, varies per cover). Picking a color fixes it.", "預設依背景自動取色（Salt 同款半透明字色，每首歌隨封面變化）。在此改色會固定為你選擇的顏色。")
+                        tr("默认按背景自动取色（半透明字色，每首歌随封面变化）。在这里改色会固定成你选的颜色。", "Auto-picked from the background (translucent text, varies per cover). Picking a color fixes it.", "預設依背景自動取色（半透明字色，每首歌隨封面變化）。在此改色會固定為你選擇的顏色。")
                     } else {
                         "已固定为 ${colorLabel(Color(s.inAppTextColor), s.inAppTextColor)}，不再随背景自动取色；未唱部分自动降低亮度。"
                     },
@@ -211,8 +211,8 @@ fun LyricPageSettings() {
                 tr("歌词居中显示", "Center lyrics", "歌詞置中顯示"),
                 s.lyricCentered,
                 subtitle = tr(
-                    "每行歌词水平居中；默认居左（与 Salt / Apple Music 一致）",
-                    "Center each line; off means left-aligned like Salt / Apple Music", "每行歌詞水平置中；預設靠左（與 Salt / Apple Music 一致）",
+                    "每行歌词水平居中；默认居左",
+                    "Center each line; off means left-aligned", "每行歌詞水平置中；預設靠左",
                 ),
             ) { v -> SettingsStore.update { it.copy(lyricCentered = v) } }
         }
@@ -233,7 +233,7 @@ fun LyricPageSettings() {
             SwitchRow(
                 tr("流动背景", "Flowing background", "流動背景"),
                 s.fluidBackground,
-                subtitle = tr("以封面驱动的 Salt 式流光（三层旋转 + 模糊合成）；关闭则为静态磨砂封面", "Cover-driven Salt-style flowing light (three rotating layers, blurred); off uses a static blurred cover", "以封面驅動的 Salt 式流光（三層旋轉 + 模糊合成）；關閉則為靜態磨砂封面"),
+                subtitle = tr("以封面驱动的流光背景（三层旋转 + 模糊合成）；关闭则为静态磨砂封面", "Cover-driven flowing light background (three rotating layers, blurred); off uses a static blurred cover", "以封面驅動的流光背景（三層旋轉 + 模糊合成）；關閉則為靜態磨砂封面"),
             ) { v -> SettingsStore.update { it.copy(fluidBackground = v) } }
             SettingDivider()
             SwitchRow(

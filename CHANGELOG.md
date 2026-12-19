@@ -29,6 +29,75 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.182 · build260
+
+### Font weight slider now actually changes the text, and source notes are reworded / 字重滑条真正生效，并改写来源说明
+
+**English**
+
+**The weight slider did not work.** It was reported, and the report was right.
+`familyOf` registered the same font file at seven different weights:
+
+```kotlin
+FontFamily(Font(file, W100), Font(file, W200), ..., Font(file, W700))
+```
+
+All seven entries point at **one set of glyph outlines**. Compose's font family
+only picks *which entry* to use for a given weight — it does not thicken glyphs
+because the entry claims a heavier weight. Weight is a label, not an instruction.
+So every step rendered pixel-identically: the number changed, the text did not.
+
+The family is now built with `Typeface.create(family, weight, false)` per step
+(via `AndroidFont`, so each entry supplies both a weight *and* a Typeface that
+has really been derived at that weight). On API 28+ the system picks the closest
+weight inside the font, and falls back to synthetic bolding for single-weight
+files — which is exactly the visible thickness the slider should produce. API
+26–27 have no weight overload, so they map to integer style (NORMAL/BOLD).
+
+The typography offset added in v1.19.180 has been removed. It was a second,
+independent attempt at the same thing, and stacking it on top of real weight
+derivation would double-apply. Titles keep their fixed SemiBold/Medium weights,
+so hierarchy is unaffected.
+
+**Wording.** Phrases like "reverse-engineered reproduction" and "Salt-style" have
+been removed from user-facing text — they described the implementation lineage
+rather than what the feature does. The replacements describe the behaviour
+("translucent text", "flowing light background"). Library names in the licences
+page are unchanged: those are real dependencies and must be attributed accurately.
+
+A misplaced Traditional-Chinese string in the licence entry (it contained
+Simplified text and a half-finished sentence) was fixed at the same time.
+
+**中文**
+
+**字重滑条没有生效。** 反馈是对的。
+`familyOf` 把同一个字体文件登记到了七个不同的 weight 上：
+
+```kotlin
+FontFamily(Font(file, W100), Font(file, W200), ..., Font(file, W700))
+```
+
+这七项指向的是**同一份字形轮廓**。Compose 的字体家族只负责"按 weight 挑哪一项"，
+它**不会**因为挑中的项声称了更重的 weight 就把字形变粗 —— weight 是标签，不是指令。
+于是每一档渲染结果逐像素相同：数字变了，字没变。
+
+现在每个档位都用 `Typeface.create(family, weight, false)` 构造（经 `AndroidFont`，
+使每一项同时提供 weight **和**一个真正按该 weight 派生过的 Typeface）。
+API 28+ 会让系统在字体内部选最接近的字重，单字重字体则走合成加粗 ——
+这正是滑条应当产生的可见粗细变化。API 26~27 没有带 weight 的重载，
+映射到整数 style（NORMAL/BOLD）。
+
+v1.19.180 加入的 typography 偏移已移除。它是针对同一件事的第二次独立尝试，
+叠在真实字重派生之上会重复施加。标题仍保持固定的 SemiBold/Medium 字重，层级不受影响。
+
+**文案。** 用户可见文本里"逆向复刻""Salt 式"这类表述已删除 ——
+它们描述的是实现来源，而不是功能本身做什么。替换后的文案描述行为
+（"半透明字色""流光背景"）。许可证页的库名保持不变：那是真实依赖，必须如实标注。
+
+顺带修掉许可证条目里一处繁体中文错位（内容其实是简体，且句子没写完）。
+
+---
+
 ## v1.19.181 · build259
 
 ### Build fix: a quote inside a test string / 构建修复：测试字符串里的引号

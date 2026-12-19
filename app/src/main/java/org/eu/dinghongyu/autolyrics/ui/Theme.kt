@@ -239,54 +239,53 @@ private val DayColors = lightColorScheme(
 internal fun autoLyricsTypography(
     fontFamily: FontFamily,
     /**
-     * v1.19.180：字重档位（100..900，步长 100）。400 = 不平移。
+     * v1.19.182：**此处不再随字重滑条变化**，只负责维持视觉层级。
      *
-     * ## 为什么是「整体平移」而不是「统一设为该值」
+     * ## 为什么把平移去掉了（重要设计变更）
      *
-     * 若把所有档位都设成 400，标题就不再比正文粗 —— 视觉层级全塌。
-     * 用户调的是"整体观感偏粗/偏细"，不是"把所有文字压平成同一粗细"。
+     * v1.19.180 曾在这里做"整体平移"（偏移 = weight - 400），同时
+     * `CustomFont` 又把同一字体文件登记到 7 个 weight 上 —— 两套机制叠加，
+     * 而且**都没能让字形真的变粗**（同一份 outline 贴不同标签而已）。
      *
-     * 所以这里把每档原有的字重（SemiBold/Medium/Normal）当作**相对关系**，
-     * 整体加一个偏移量：偏移 = weight - 400。这样
+     * v1.19.182 起字形由 `CustomFont.weightedFamily` 负责：它用
+     * `Typeface.create(family, weight, false)` 按档位**真正派生**字形。
+     * 于是这里只保留固定的相对关系（标题 SemiBold / 正文 Normal），
+     * 不再叠加偏移 —— 否则"字形已加粗"再乘一次"字重平移"，观感会过粗且难预测。
      *
      * ```
-     * 400（默认）: 标题 600、正文 400            ← 与改前完全一致
-     * 600（偏粗）: 标题 800、正文 600            ← 都变粗，层级保留
-     * 200（偏细）: 标题 400、正文 200            ← 都变细，层级保留
+     * 滑条 400 → 正文 W400 字形、标题 W600 字形
+     * 滑条 600 → 正文 W600 字形、标题 W600 字形（fontWeight 仍是 Normal/SemiBold，
+     *            但 Family 里对应的 Font 已派生为更粗的字形）
      * ```
      *
-     * ## 为什么夹到 100..900
-     *
-     * `FontWeight` 的合法区间是 1..1000。偏移后可能超出（如 600+400=1000
-     * 仍在范围内，但 900+400 就出界）。夹一下即可 —— 顶到边界后不再变化，
-     * 比抛异常或静默取模都合理。
+     * 层级始终存在：标题的 `fontWeight` 恒大于正文。
      */
-    weight: Int = 400,
+    @Suppress("UNUSED_PARAMETER") weight: Int = 400,
 ): Typography = Typography(
     titleLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.SemiBold, weight),
+        fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.SemiBold, weight),
+        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Medium, weight),
+        fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Normal, weight),
+        fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.15.sp,
@@ -297,74 +296,42 @@ internal fun autoLyricsTypography(
     ),
     bodyMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Normal, weight),
+        fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 19.sp,
         letterSpacing = 0.2.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Normal, weight),
+        fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Medium, weight),
+        fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Medium, weight),
+        fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = shiftWeight(FontWeight.Medium, weight),
+        fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.5.sp,
     ),
 )
 
-/**
- * v1.19.180：把 [base] 字重按用户档位 [weight] 整体平移。
- *
- * 偏移量 = weight - 400。400 是"不平移"，与改前的硬编码值完全一致，
- * 所以默认设置下观感与此前逐像素相同。
- *
- * 结果夹到 100..900：`FontWeight` 的合法区间虽是 1..1000，但合成/匹配
- * 都按 100 粒度做，越界值只会落到意外的一档。顶到边界后不再变化，
- * 比抛异常或静默取模都合理。
- */
-private fun shiftWeight(base: FontWeight, weight: Int): FontWeight {
-    // 偏移上限受"本项目最粗的基准字重"约束。
-    //
-    // 最粗基准是 SemiBold(600)（titleLarge/titleMedium）。若偏移 400/500，
-    // 600+500=1100 越界被夹到 900，而正文 400+500=900 也被夹到 900 ——
-    // **标题与正文同粗细，视觉层级塌掉**。这是实测到的真实现象。
-    //
-    // 要求「最粗基准 + 偏移 ≤ 900」⇒ 偏移 ≤ 300。这与
-    // `CustomFont.WEIGHT_STEPS` 把上限收在 700 是同一个约束的两面，
-    // 两处必须一起改 —— 只改一处就会出现死档或层级塌陷。
-    val delta = (weight.coerceIn(100, 900) - 400).coerceAtMost(900 - MAX_BASE_WEIGHT)
-    return FontWeight((base.weight + delta).coerceIn(100, 900))
-}
 
-/**
- * 本项目中最粗的**基准**字重（SemiBold）。
- *
- * 见 [shiftWeight]：字重整体平移时，它决定了偏移上限。
- * 若将来把标题改成 Bold(700)，这里必须同步 —— 否则 700 档会顶到天花板、
- * 层级再次塌陷。`CustomFontWeightTest.hierarchy_isPreservedAtEveryStep`
- * 会当场抓到这种不一致。
- */
-private const val MAX_BASE_WEIGHT = 600
 
 /**
  * v1.9.0：**向 SaltUI 官方规范收敛**。
@@ -488,9 +455,16 @@ fun AutoLyricsTheme(
             CompositionLocalProvider(
                 LocalTextStyle provides LocalTextStyle.current.copy(
                     fontFamily = CustomFont.family ?: FontFamily.Default,
-                    // 字重档位也要落到这里，否则"直接写 fontSize"的 Text
-                    // （歌词页、悬浮窗、调试页）不会跟随滑条变化。
-                    fontWeight = shiftWeight(FontWeight.Normal, weight),
+                    // ⚠️ 这里**不要**设 fontWeight。
+                    //
+                    // v1.19.180 曾在这里写死 `fontWeight = Normal`，后果是
+                    // 任何"直接写 fontSize 且依赖默认字重"的 Text 都被压成常规，
+                    // 而那些 Text 里有的本来就该粗（歌词当前行等）——
+                    // 它们各自的 `fontWeight = Bold` 是在**更内层**设置的，
+                    // 本层写死只会在没有内层覆盖的地方生效，行为不一致。
+                    //
+                    // 字重滑条的效果由 CustomFont.weightedFamily 负责（按档位
+                    // 派生真正的字形），不需要在这一层再动 fontWeight。
                 ),
             ) {
                 content()

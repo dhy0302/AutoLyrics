@@ -108,10 +108,9 @@ private val OSS_LIBS: List<OssLib> = listOf(
         version = "2.0.10",
         license = "Apache License 2.0",
         url = "https://github.com/Moriafly/SaltUI",
-        usage = "应用主题容器（SaltTheme）与歌词页组件的设计语言来源；",
-        usageZhTw = "應用主題容器（SaltTheme）與歌詞頁元件的設計語言來源；" +
-            "流光背景的合成管线也是对 SaltPlayer 的逆向复刻",
-        usageEn = "Design language for the theme container (SaltTheme) and lyrics-page components; the flowing-background pipeline is also a reverse-engineered reproduction of SaltPlayer",
+        usage = "提供应用主题容器（SaltTheme）与歌词页组件，是本项目界面设计语言的来源",
+        usageZhTw = "提供應用主題容器（SaltTheme）與歌詞頁元件，是本專案介面設計語言的來源",
+        usageEn = "Provides the theme container (SaltTheme) and lyrics-page components; the source of this project's UI design language",
     ),
     OssLib(
         name = "Miuix",

@@ -11,11 +11,12 @@ package org.eu.dinghongyu.autolyrics.util
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
@@ -150,14 +151,6 @@ object CustomFont {
     private fun nameFile(ctx: Context, id: String): File = File(dir(ctx), "f-$id.name")
 
     /**
-     * 把 [weight] 档位映射成实际的 [FontWeight]，供 typography 平移使用。
-     *
-     * @param delta 用户选的字重档位（如 400 = 不变、600 = 整体加粗两档）
-     */
-    fun weightFor(delta: Int): FontWeight =
-        FontWeight(delta.coerceIn(100, 900))
-
-    /**
      * 构造字体家族。
      *
      * ## 为什么要把同一个文件登记到**全部**档位
@@ -183,9 +176,75 @@ object CustomFont {
      * 各档拿到的仍是同一份轮廓。它消除的是**合成加粗带来的畸变**
      * （笔画被描边后边缘变糊，反而显得更细）。
      */
-    fun familyOf(file: File): FontFamily = FontFamily(
-        *WEIGHT_STEPS.map { Font(file, FontWeight(it)) }.toTypedArray(),
-    )
+    /**
+     * v1.19.182：**按真实字重派生 Typeface** —— 这是让字重滑条真正生效的方式。
+     *
+     * ## 为什么 [familyOf] 没有生效（必须记住的教训）
+     *
+     * 它把同一个字体文件登记到 7 个 weight：
+     *
+     * ```
+     * FontFamily(Font(file, W100), Font(file, W200), ..., Font(file, W700))
+     *                  ↑ 全部指向同一个文件的**同一份字形轮廓**
+     * ```
+     *
+     * Compose 的 FontFamily 只负责"按 weight 挑哪个 Font"，**不会**因为挑到的
+     * Font 声明了更重的 weight 就去加粗字形 —— weight 是标签，不是指令。
+     * 于是 7 档拿到完全相同的 outline，任意档位**逐像素一致**。
+     * 这就是"滑条数字变了、字一点没变"的原因。
+     *
+     * ## 现在这条路径
+     *
+     * 用 [Typeface.create] 从原字体**真正派生**每个字重：
+     *
+     * - API 28+：`Typeface.create(family, weight, false)`。系统按请求字重在
+     *   字体内部选最接近的一档；单字重字体则走**合成加粗**（笔画被描粗，
+     *   肉眼可见）—— 正是调滑条想要的效果。
+     * - API 26~27：无带 weight 的重载，退回整数 style（NORMAL / BOLD），
+     *   粒度粗但同样是真实加粗。
+     *
+     * 再用 [AndroidFont] 把它们包成 `Font` 交给 `FontFamily`。
+     * 关键差别：**每个 weight 对应一个已经加粗过的 Typeface**，
+     * 而不是同一个 Typeface 贴 7 张标签。
+     *
+     * ## 懒加载
+     *
+     * `AndroidFont` 的 loader 在真正需要排版时才被调用，
+     * 所以 7 个 Typeface 不会在装字体的瞬间全部解码。
+     */
+    fun weightedFamily(file: File): FontFamily {
+        // 每个档位一个 AndroidFont：它同时提供
+        //  · weight —— 让 FontFamily 能按 weight 选中它
+        //  · createTypeface —— 返回**按该档位真正派生过**的 Typeface
+        //
+        // 这两件事必须成对出现。只给 weight 不给派生（v1.19.180 的做法），
+        // 选中的仍是同一份字形；只给派生不给 weight，Compose 无法区分谁是谁。
+        val fonts = WEIGHT_STEPS.map { w ->
+            AndroidFont(
+                weight = FontWeight(w),
+                style = androidx.compose.ui.text.font.FontStyle.Normal,
+                loadingStrategy = object : AndroidFont.LoadingStrategy {
+                    override fun createTypeface(
+                        context: android.content.Context,
+                        request: AndroidFont.TypefaceRequestConstraint,
+                    ): Typeface = derivedTypeface(file, w)
+                },
+            )
+        }
+        return FontFamily(fonts)
+    }
+
+    /** 从 [file] 派生出字重为 [weight] 的 Typeface（带 API 分流）。 */
+    private fun derivedTypeface(file: File, weight: Int): Typeface {
+        val base = Typeface.createFromFile(file)
+        return if (Build.VERSION.SDK_INT >= 28) {
+            // 真实的字重派生：单字重字体会被系统合成加粗。
+            Typeface.create(base, weight.coerceIn(100, 900), false)
+        } else {
+            // API 26~27：只有 NORMAL / BOLD 两档可用。
+            Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
 
     /**
      * 刷新 [installed] 列表与当前生效项。必须在 IO 线程调用。
@@ -231,7 +290,7 @@ object CustomFont {
             activeId = null
             return
         }
-        family = familyOf(active.file)
+        family = weightedFamily(active.file)
         displayName = active.name
         activeId = active.id
     }
