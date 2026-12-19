@@ -37,14 +37,6 @@ object QrcParser {
     private val WORD_TAG = Regex("""[<(]\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?[)>]""")
     private val OFFSET_TAG = Regex("""\[\s*offset\s*:\s*(-?\d+)\s*]""", RegexOption.IGNORE_CASE)
 
-    /**
-     * 「文字在前、时间标签在后」：`红(0,300)豆(300,280)`。
-     *
-     * QQ 的 QRC 就是这种写法；网易云 `yrc` 的正文是反过来的
-     * `(0,300)红(300,280)豆`。两种必须分开解析，否则会把每个字的文本
-     * 配给前一个时间片，行首那个字整行丢掉（v1.19.3 用户实测案例）。
-     */
-    private val WORD_BEFORE = Regex("""([^<(]*)[<(]\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?[)>]""")
     private val LYRIC_CONTENT_XML = Regex("LyricContent\\s*=\\s*\"([^\"]*)\"")
 
     fun parse(raw: String?, translation: String? = null, sourceId: String = ""): Lyric {
@@ -216,25 +208,58 @@ object QrcParser {
      * **剥完还非空才剥**。这样既清掉行头杂质，又不吃掉带时间标签的空格词条。
      */
     private fun parseTextBeforeTag(body: String, lineStart: Long, lineDuration: Long): ParsedLine {
-        val matches = WORD_BEFORE.findAll(body).toList()
-        if (matches.isEmpty()) return ParsedLine(body.trim(), emptyList())
+        // ---- 按时间标签**切分**，而不是用"文本+标签"的复合正则 ----
+        //
+        // ## 为什么必须改（v1.19.179 修的「（ 显示不出来」）
+        //
+        // 改前用的是一条复合正则：
+        //
+        // ```
+        // ([^<(]*)[<(]\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?[)>]
+        //  ↑ 文本部分**不允许**出现 `(` 或 `<`
+        // ```
+        //
+        // 只要歌词文本里出现这两个字符之一，正则就从它**之后**重新开始匹配，
+        // 于是那个字符连同它自己的时间标签被整段丢弃。
+        //
+        // ## 真实数据（`光年之外` 第 1 行，抓自线上接口）
+        //
+        // ```
+        // [0,5791]光(0,624)年(624,305)之(929,294)外 (1224,275)(《(1499,270)太...
+        //                                              ↑ 这个 `(` 是独立词条
+        // ```
+        //
+        // 解析后 `(` 的 span 是 (40,41)，而下一个匹配从 41 开始 ——
+        // 字符 40 凭空消失。用户看到的标题就成了
+        // `《太空旅客（Passengers）》电影中国区主题曲` 少了左边那个 `(`。
+        //
+        // ## 新做法
+        //
+        // 用 [WORD_TAG] 找出所有标签的**位置**，标签之间的内容就是文本。
+        // 文本里出现什么字符都不影响定位，因为切分点只由标签决定。
+        //
+        // 这样 `(`、`<`、`>` 全部能正常保留 —— 它们只是普通字符。
+        val tags = WORD_TAG.findAll(body).toList()
+        if (tags.isEmpty()) return ParsedLine(body.trim(), emptyList())
 
-        val items = ArrayList<Triple<Long, Long, String>>(matches.size)
-        for (m in matches) {
-            // ⚠️ 不 trim：尾空格是词间分隔符（见方法注释）。
-            val text = m.groupValues[1]
-            val start = m.groupValues[2].toLongOrNull() ?: continue
-            val duration = m.groupValues[3].toLongOrNull() ?: 0L
+        val items = ArrayList<Triple<Long, Long, String>>(tags.size)
+        for (t in tags) {
+            val start = t.groupValues[1].toLongOrNull() ?: continue
+            val duration = t.groupValues[2].toLongOrNull() ?: 0L
+            // ⚠️ 文本是「上一个标签结束 → 本标签开始」之间的内容。
+            // 注意首个标签之前的内容属于**行首杂质**（见下面的处理），
+            // 但这里先原样收下，交由统一的"剥完还非空才剥"判据处理。
+            val textStart = if (items.isEmpty()) 0 else tags[items.size - 1].range.last + 1
+            val text = body.substring(textStart, t.range.first)
             items += Triple(start, duration, text)
         }
         if (items.isEmpty()) return ParsedLine(body.trim(), emptyList())
 
         // 行末未打标签的尾巴：挂到最后一个字上，否则又丢一个词
-        val lastMatchEnd = matches.last().range.last + 1
-        val tail = if (lastMatchEnd < body.length) body.substring(lastMatchEnd) else ""
-        if (tail.isNotEmpty()) {
+        val lastTagEnd = tags.last().range.last + 1
+        if (lastTagEnd < body.length) {
             val last = items.last()
-            items[items.size - 1] = Triple(last.first, last.second, last.third + tail)
+            items[items.size - 1] = Triple(last.first, last.second, last.third + body.substring(lastTagEnd))
         }
 
         // ---- 整行首尾的空白：有条件地剥 ----

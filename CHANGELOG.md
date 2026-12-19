@@ -29,6 +29,86 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.179 · build257
+
+### QQ lyrics no longer drop `(` from titles / QQ 歌词标题里的 `(` 不再丢失
+
+**English**
+
+Any QQ Music lyric line containing a half-width `(` or `<` lost that character
+and its timing. Movie/soundtrack title lines showed it most clearly:
+
+```
+before: 《太空旅客（Passengers）》电影中国区主题曲     ← left ( missing
+after : (《太空旅客（Passengers）》电影中国区主题曲)
+```
+
+The parser used one combined regex — capture the text, then the timestamp tag:
+
+```
+([^<(]*)[<(]\s*(\d+)\s*,\s*(\d+)...
+ ↑ the text part must not contain `(` or `<`
+```
+
+QQ splits per character and gives that character its own tag, so a literal `(`
+appears as a standalone entry:
+
+```
+[0,5791]光(0,624)年(624,305)...外 (1224,275)(《(1499,270)太...
+                                          ↑ this `(` is one entry
+```
+
+Because the text class forbids `(`, the match restarted *after* it and the
+character plus its timing vanished. In the real payload the gap between the end
+of one match (offset 40) and the start of the next (offset 41) is exactly that
+missing character.
+
+Text is no longer captured by a regex at all. `WORD_TAG` only locates the
+timestamps, and the text is whatever sits between them — so any character,
+including `(` and `<`, passes through untouched. Full-width `（` was never
+affected, and it still isn't: it is plain text, not a delimiter, and a test
+pins that (a full-width `（0,300）` must not be mistaken for a timestamp).
+
+Cache round-trips preserve the brackets, so re-fetching a lyric is enough to fix
+an already-cached line.
+
+**中文**
+
+QQ 音乐里任何含半角 `(` 或 `<` 的歌词行，都会丢掉那个字符**连同它的时间**。
+影视主题曲标题最能看出问题：
+
+```
+修复前：《太空旅客（Passengers）》电影中国区主题曲     ← 少了左括号
+修复后： (《太空旅客（Passengers）》电影中国区主题曲)
+```
+
+解析器用的是「文本 + 时间标签」的复合正则：
+
+```
+([^<(]*)[<(]\s*(\d+)\s*,\s*(\d+)...
+ ↑ 文本部分不允许出现 `(` 或 `<`
+```
+
+QQ 是逐字断句、每个字一个标签，所以一个真正的 `(` 会作为独立词条出现：
+
+```
+[0,5791]光(0,624)年(624,305)...外 (1224,275)(《(1499,270)太...
+                                          ↑ 这个 `(` 是一个词条
+```
+
+文本类不允许 `(`，正则便从它**之后**重新开始匹配 —— 那个字符连同它的时间
+一起消失。真实载荷里，一次匹配结束于偏移 40、下一次从 41 开始，
+中间缺的正是这个字符。
+
+现在文本根本不由正则捕获：`WORD_TAG` 只负责定位时间戳，
+标签之间的内容就是文本 —— 所以包括 `(` 和 `<` 在内的任何字符都原样通过。
+全角 `（` 从来不受影响，现在依然不受影响：它是普通文本而非分隔符，
+并有测试钉住这一点（`（0,300）` 不能被误认成时间标签）。
+
+缓存往返不丢括号，所以已经缓存过的行重新取一次词即可修正。
+
+---
+
 ## v1.19.178 · build256
 
 ### Serious fix: the foreground service crashed on Android 10–13 / 严重修复：前台服务在 Android 10–13 上崩溃

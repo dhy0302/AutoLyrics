@@ -259,4 +259,96 @@ class NewSourcesTest {
             lyric.lines[0].words.none { it.text.contains(' ') },
         )
     }
+
+    /**
+     * ⭐⭐⭐ **歌词里出现半角 `(` 时不能丢字符**（v1.19.179 修的「（ 显示不出来」）。
+     *
+     * ## 载荷的真实形态（`光年之外`，抓自线上接口）
+     *
+     * ```
+     * [0,5791]光(0,624)年(624,305)之(929,294)外 (1224,275)(《(1499,270)太...
+     *                                              ↑ 这个 `(` 是独立词条
+     * ```
+     *
+     * ## 改前的缺陷
+     *
+     * 用的是复合正则 `([^<(]*)[<(]\s*(\d+)...`，文本部分**不允许**出现
+     * `(` 或 `<`。于是只要歌词里含这两个字符之一，正则就从它**之后**
+     * 重新开始匹配 —— 那个字符连同它自己的时间标签被整段丢弃。
+     *
+     * 用户看到的就是电影名少了左边括号：
+     * `《太空旅客（Passengers）》电影中国区主题曲` 。
+     *
+     * ## 现在的判据
+     *
+     * 切分点只由**时间标签的位置**决定，标签之间的内容原样保留。
+     * 所以文本里出现什么字符都不影响解析。
+     */
+    @Test
+    fun qrcHalfWidthParen_isNotSwallowed() {
+        // 取自真实载荷（已简化掉无关词条）
+        val text = "[0,5791]光(0,624)年(624,305)之(929,294)外 (1224,275)(《(1499,270)太(1770,277)空(2047,225)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("应解析出一行", 1, lyric.lines.size)
+        assertEquals(
+            "独立成词条的 `(` 必须保留（改前会在 `光年之外 ` 之后直接跳到 `《`）",
+            "光年之外 (《太空",
+            lyric.lines[0].text,
+        )
+        // 载荷里 `(` 与紧随其后的 `《` 之间没有标签，所以它们合成**同一个词条**。
+        // 断言按这个真实形态写 —— 写成"存在独立 `(` 词条"会假失败。
+        assertTrue(
+            "那个 `(` 必须在某个词条里（改前它整段消失）。实际 ${lyric.lines[0].words.map { it.text }}",
+            lyric.lines[0].words.any { it.text.contains('(') },
+        )
+    }
+
+    /**
+     * 完整标题行（`光年之外`）—— 括号两侧都要在。
+     *
+     * 这一条直接对应用户截图里的那句标题。
+     */
+    @Test
+    fun qrcMovieTitle_keepsBothParens() {
+        val text = "[0,5791]光(0,624)年(624,305)之(929,294)外 (1224,275)(《(1499,270)太(1770,277)空(2047,225)" +
+            "旅(2273,253)客(2526,244)（Passengers）(2770,230)》(3001,236)电(3237,234)影(什么"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        val got = lyric.lines[0].text
+        assertEquals(
+            "标题里的半角 `(` 与全角 `（）` 都要保留",
+            "光年之外 (《太空旅客（Passengers）》电影(什么",
+            got,
+        )
+        // 反向守卫：左右括号计数必须配平在文本上可见
+        assertTrue("左括号不能少（改前就是少了这个）", got.contains("("))
+        assertTrue("全角括号不能丢", got.contains("（") && got.contains("）"))
+    }
+
+    /**
+     * 尖括号同理 —— 它也是改前正则的排除字符。
+     */
+    @Test
+    fun qrcAngleBracket_isNotSwallowed() {
+        val text = "[0,3000]a<b(0,300)c(300,300)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("`<` 不能被当成时间标签的起始而吃掉前面的文本", "a<bc", lyric.lines[0].text)
+    }
+
+    /**
+     * 全角 `（` 绝不能被误当成时间标签的分隔符。
+     *
+     * QRC 的标签是 ASCII `(`，全角 `（` 是普通字符。
+     * 若正则写成「任意括号」，中文歌词（大量使用 `（`）会整体解析错乱。
+     */
+    @Test
+    fun qrcFullWidthParen_isPlainText() {
+        // 全角括号内部恰好长得像时间标签，也不能被切开
+        val text = "[0,3000]a（0,300）b(300,300)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals(
+            "全角括号里的内容不是时间标签，必须原样保留",
+            "a（0,300）b",
+            lyric.lines[0].text,
+        )
+    }
 }
