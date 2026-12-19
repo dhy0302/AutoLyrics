@@ -124,9 +124,8 @@
          ## 关于 Play Console
          历史笔记（v1.19.91）记过「specialUse 需要审核时书面说明理由」。
          本项目靠 GitHub Releases 分发 APK，**不经过 Play**，该顾虑不成立。
-         `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 一旦将来上架再补即可，
-         现在不写也无害（系统只要求提交时随包声明，本包无需审核）。
-         详见 BUILD.md 的记录。 -->
+         下面的 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 是 Google 建议的子类型声明，
+         写上它能让系统/审核端明确知道用途，对未上架的应用无副作用。 -->
         <service
             android:name=".media.LyricsForegroundService"
             android:exported="false"

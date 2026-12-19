@@ -55,6 +55,7 @@ import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.ui.components.ColorWheel
 import org.eu.dinghongyu.autolyrics.ui.components.LyricText
 import org.eu.dinghongyu.autolyrics.ui.components.rememberKaraokeClock
+import org.eu.dinghongyu.autolyrics.util.CustomFont
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
 /**
@@ -216,7 +217,33 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
 
     // v1.8.0：跟随新主题的象牙白。原来这里是硬编码的浅蓝 #7DD3FC，
     // 与 App 内页面的墨黑+象牙白是另一套配色，悬浮窗浮在桌面上会显得来自别的 App。
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFE8E4DC))) {
+    //
+    // ⭐⭐ v1.19.172：**必须把自定义字体也传给 typography**。
+    //
+    // ## 修的是什么（用户反馈：「更换字体后，悬浮窗的字体还是换不了」）
+    //
+    // `OverlayWindow` 在 `setContent` 里用
+    // `CompositionLocalProvider(LocalTextStyle provides ... fontFamily = 自定义)`
+    // 注入过字体，看起来够了 —— 但**这个 MaterialTheme 在它内层**。
+    //
+    // `MaterialTheme` 的实现里会调 `ProvideTextStyle(typography.bodyLarge)`，
+    // 那一步**重新设置 `LocalTextStyle`**，把外层注入的值覆盖掉。
+    // 而这里原本没传 `typography`，于是用 Material3 默认 Typography
+    //（`fontFamily` = 系统默认）⇒ 悬浮窗里所有 Text 又回到系统字体。
+    //
+    // App 内没这个问题，因为那个 `MaterialTheme` 传了
+    // `typography = autoLyricsTypography(CustomFont.family)`（见 Theme.kt）。
+    //
+    // 所以这里补上同一个 Typography。两层保障：
+    //  · typography 管「用 MaterialTheme.typography.* 的 Text」
+    //  · 外层 LocalTextStyle 管「直接写 fontSize 的 Text」
+    // 两者都在，才是真的全覆盖。
+    MaterialTheme(
+        colorScheme = darkColorScheme(primary = Color(0xFFE8E4DC)),
+        typography = org.eu.dinghongyu.autolyrics.ui.autoLyricsTypography(
+            CustomFont.family ?: androidx.compose.ui.text.font.FontFamily.Default,
+        ),
+    ) {
         // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
         //
         // 悬浮窗的 root 是 MATCH_PARENT，所以 maxHeight 就是窗口真实可用高度

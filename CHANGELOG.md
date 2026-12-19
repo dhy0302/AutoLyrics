@@ -29,6 +29,59 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.172 · build250
+
+### Custom font now reaches the overlay; bold no longer looks thin / 自定义字体现在能进悬浮窗，粗体不再发细
+
+**English**
+
+Two separate defects, both reported by users.
+
+**The overlay ignored the chosen font.** `OverlayWindow` does inject it, but
+`OverlayContent` wraps its content in its own `MaterialTheme` — and
+`MaterialTheme` internally calls `ProvideTextStyle(typography.bodyLarge)`, which
+*resets* `LocalTextStyle`. The injection was on the outside, the reset on the
+inside, so every `Text` in the overlay fell back to the system font. That
+`MaterialTheme` now passes the same `typography` the app already uses, so both
+layers agree. (Both layers are needed: `typography` covers Text that uses
+`MaterialTheme.typography.*`, `LocalTextStyle` covers Text that writes
+`fontSize = 21.sp` directly — this project has plenty of both.)
+
+**Bold text looked thin.** `FontFamily(typeface)` registers a single weight
+(W400). The app uses `FontWeight.Bold` heavily — the current lyric line, the
+overlay title, toolbars. With no W700 in the family, Compose falls back to
+synthetic bolding, which smears the outlines and reads as *lighter*, not heavier.
+The family now registers Normal / Medium / SemiBold / Bold explicitly so each
+weight has a real match and the synthetic path is never used.
+
+Note: this does not conjure a real bold face out of a single-weight font file —
+if the file has no W700 outlines, all four entries point at the same glyphs and
+nothing gets thicker. What it removes is the distortion of synthetic bolding.
+
+**中文**
+
+两个独立缺陷，都来自用户反馈。
+
+**悬浮窗不理会所选字体。** `OverlayWindow` 确实注入了字体，但
+`OverlayContent` 内部又套了自己的 `MaterialTheme` —— 而 `MaterialTheme`
+的实现会调 `ProvideTextStyle(typography.bodyLarge)`，那一步**重置
+`LocalTextStyle`**。注入在外层、重置在内层，于是悬浮窗里每个 `Text`
+都退回系统字体。现在那个 `MaterialTheme` 传入与 App 相同的 `typography`，
+两层达成一致。（两层都需要：`typography` 管用
+`MaterialTheme.typography.*` 的 Text，`LocalTextStyle` 管直接写
+`fontSize = 21.sp` 的 Text —— 本项目两类都很多。）
+
+**粗体看起来偏细。** `FontFamily(typeface)` 只登记一个字重（W400）。
+项目大量使用 `FontWeight.Bold` —— 当前歌词行、悬浮窗标题、工具栏。
+家族里没有 W700 时，Compose 退化为合成加粗：描边会把轮廓糊开，
+观感反而**更轻**。现在显式登记 Normal / Medium / SemiBold / Bold 四档，
+每档都有真实的字型可匹配，不再走合成路径。
+
+说明：这不会让单字重字体文件凭空长出真 Bold —— 文件里没有 W700 轮廓时，
+四档指向同一份字形，屏幕上不会变粗。它消除的是合成加粗带来的畸变。
+
+---
+
 ## v1.19.171 · build249
 
 ### The real root cause: the process was being frozen / 真正的根因：进程被系统冻结

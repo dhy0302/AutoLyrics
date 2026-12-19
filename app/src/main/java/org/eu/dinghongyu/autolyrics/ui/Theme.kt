@@ -223,9 +223,17 @@ private val DayColors = lightColorScheme(
  *
  * 为什么不逐个组件传 FontFamily：项目里有上百个 Text，逐个改既不现实
  * 也容易漏；Typography 是所有 Text 的默认字体来源，改这一处即全覆盖。
+ *
+ * ⚠️ v1.19.172：改为 `internal`（原 `private`）—— 悬浮窗是一个**独立的
+ * ComposeView**，它内部自带一个 `MaterialTheme`（见 `OverlayContent`）。
+ * `MaterialTheme` 会用 `typography.bodyLarge` 重置 `LocalTextStyle`，
+ * 把外层 `OverlayWindow` 注入的自定义字体**覆盖回系统字体**。
+ * 所以那里必须也传一份带自定义字体的 Typography，不能再依赖外层的
+ * `CompositionLocalProvider` —— 这就是"换了字体但悬浮窗不变"的根因。
+ *
+ * 同时去掉 `@Composable`：它只是构造一个数据对象，不含任何组合读取。
  */
-@Composable
-private fun autoLyricsTypography(fontFamily: FontFamily): Typography = Typography(
+internal fun autoLyricsTypography(fontFamily: FontFamily): Typography = Typography(
     titleLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,

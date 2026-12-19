@@ -15,7 +15,9 @@ import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import java.io.File
 
 /**
@@ -61,6 +63,43 @@ object CustomFont {
     private fun nameFile(ctx: Context): File = File(File(ctx.filesDir, "fonts"), "custom_font.name")
 
     /**
+     * 把已解析的 [Typeface] 包成带**字重声明**的 FontFamily（v1.19.172）。
+     *
+     * ## 为什么不能直接 `FontFamily(typeface)`
+     *
+     * 那个重载只登记**一个字重**（默认 400/W400）。而本项目大量使用
+     * `FontWeight.Bold`（当前歌词行、悬浮窗标题、工具栏文案…），
+     * Compose 在家族里找不到 W700 字型时只能做**合成加粗**
+     *（在字形轮廓外描一层），效果比真 Bold 弱 ——
+     * 用户反馈的「字体有点细」正是这个观感。
+     *
+     * ## 现在的做法：把同一个字形按多档字重登记
+     *
+     * ```
+     * Font(typeface, FontWeight.Normal)
+     * Font(typeface, FontWeight.Medium)
+     * Font(typeface, FontWeight.SemiBold)
+     * Font(typeface, FontWeight.Bold)
+     * ```
+     *
+     * 这样每一档都有**明确的字型**可匹配，Compose 不再走合成加粗路径。
+     *
+     * ⚠️ 这不会让单字重字体凭空多出真 Bold 字形 —— 字体文件里没有 W700 时，
+     * 四档拿到的仍是同一份轮廓，屏幕上不会变粗。它消除的是
+     * **合成加粗带来的畸变/发虚**（笔画被描边后边缘变糊，反而显得更细）。
+     *
+     * 若字体文件自带多字重（可变字体或 TTC），`Typeface.createFromFile`
+     * 只会取默认那一份 —— 想完整支持需要解析字体表并逐字重加载，
+     * 代价远大于收益，这里不做（详见 [CustomFont] 类注释的体积取舍）。
+     */
+    private fun familyOf(typeface: Typeface): FontFamily = FontFamily(
+        Font(typeface, FontWeight.Normal),
+        Font(typeface, FontWeight.Medium),
+        Font(typeface, FontWeight.SemiBold),
+        Font(typeface, FontWeight.Bold),
+    )
+
+    /**
      * 进程启动时调用一次：若私有目录已有字体则加载。
      *
      * 不放在 [App.onCreate] 会怎样：用户重启 App 后 [family] 是 null，
@@ -70,7 +109,7 @@ object CustomFont {
         val f = fontFile(ctx)
         if (!f.exists()) return
         val loaded = runCatching { Typeface.createFromFile(f) }.getOrNull() ?: return
-        family = FontFamily(loaded)
+        family = familyOf(loaded)
         displayName = runCatching { nameFile(ctx).readText().trim() }
             .getOrNull()?.takeIf { it.isNotBlank() } ?: f.name
     }
@@ -175,7 +214,7 @@ object CustomFont {
         if (hadOld) runCatching { backup.delete() }
 
         runCatching { nameFile(ctx).writeText(name) }
-        family = FontFamily(typeface)
+        family = familyOf(typeface)
         displayName = name
         return name
     }
