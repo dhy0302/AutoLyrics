@@ -177,6 +177,25 @@ class ShellTransitionController {
      * @return `false` 表示本次是返回键（`EDGE_NONE`），调用方应改走普通返回。
      */
     fun beginGesture(swipeEdge: Int): Boolean {
+        // ⚠️ **先**把"上一次是否有动画在跑"取下来（v1.22.9）。
+        //
+        // 改前这段是：
+        //
+        // ```
+        // isBusy = isGestureDriven
+        // ...
+        // if (!isBusy) _sep = 1f     // ← 永远为假
+        // ```
+        //
+        // 判据在 `isBusy` 被写成 `true` **之后**才读，所以对真实手势
+        // 永远不成立 —— 复位从来没发生过。
+        //
+        // 后果：上一次手势提交把 `sep` 留在 0，下一次手势开始时
+        // 静止舞台（`from == null`）切到「离开页 + 预览页」，
+        // 离开页的 `x = +W·(1-0) = +W` —— **当前页瞬间被推到屏幕外**，
+        // 露出底下的歌词页，一秒的空白/闪动，直到首个 `onGestureProgress` 到达。
+        val wasBusy = isBusy
+
         // 可打断：停掉可能还在跑的动画，但**保留当前 sep**。
         //
         // ⚠️ 只 cancel 协程，**不要**调 `anim.stop()` —— 那是 suspend 函数，
@@ -196,33 +215,20 @@ class ShellTransitionController {
         isGestureDriven = swipeEdge != EDGE_NONE
         isBusy = isGestureDriven
 
-        // ⚠️ **静止时**必须把起点置 1（v1.22.7）。
+        // 静止态必须把起点摆回 1（`sep` 的静止值）。
         //
-        // 改前只在"返回键"（`!isGestureDriven`）时置 1，理由是
-        // "拖动手势会立刻用 onGestureProgress 覆盖它"。
+        // ## 为什么静止时可能不是 1
         //
-        // 但 v1.22.7 起转场收尾**不再复位 sep**（复位会造成一帧闪屏），
-        // 所以静止态 `sep` 可能停在 **0**。此时开始手势：
+        // [commit] 收尾**故意不复位**（复位会让旧页闪回，见其说明），
+        // 所以提交之后 `sep` 停在 0。下一次手势若不摆回 1，
+        // 舞台切到「离开页 + 预览页」的那一帧，离开页就在 `+W`（屏外）。
         //
-        // ```
-        // composition: main=当前页, overlay=上一级, transitionLive=true
-        // 手势公式  : main x = +W·(1-sep) = +W·(1-0) = +W
-        // ⇒ 当前页被推到屏幕外，第一帧错位/空白
-        // ```
-        //
-        // `onGestureProgress` 的首次回调要等系统下一帧，中间那几帧可见。
-        //
-        // ## 但**不能无条件**置 1
+        // ## 为什么**不能无条件**置 1
         //
         // settle 动画跑到一半用户重按时（"可打断"），`sep` 可能是 0.4；
         // 置 1 会把它重置，页面跳回原位再重来。
-        //
-        // 判据用 `isBusy`：静止时为 false，动画在跑时为 true。
-        // 必须在这里判断 —— 下面 `isBusy = isGestureDriven` 就把它改掉了。
-        if (!isBusy) _sep = 1f
+        if (!wasBusy) _sep = 1f
 
-        isGestureDriven = swipeEdge != EDGE_NONE
-        isBusy = isGestureDriven
         return isGestureDriven
     }
 
@@ -243,61 +249,55 @@ class ShellTransitionController {
 
     // ---------------- 收敛 ----------------
 
-    /**
-     * 松手提交：从当前 sep 走到 0（当前页完全离场），然后切页。
-     *
-     * # ⚠️ 这里**故意不复位 `_sep`**
-     *
-     * v1.22.3 修的就是这一行。改前收尾是 `_sep = 1f`，
-     * 后果有两层，叠加起来就是用户说的「已经回到歌词页了，动画又重复一遍」：
-     *
-     * 1. **旧页闪回**：sep 从 0 跳回 1，而此刻 `displayed` 仍是旧页
-     *    ⇒ 它的 `x = +W·(1-sep)` 从 +W 跳回 0 —— 刚滑走的页面瞬间闪回满屏。
-     * 2. **下一帧又完整播一遍**：`nav.back()` 引起的重组在下一帧，
-     *    那时 `isSettling` 已被清成 false，`ShellTransitionHost` 把这次
-     *    切换当成普通点击，重新跑 300ms。
-     *
-     * 现在把"复位 sep"和"换页"交给 `ShellTransitionHost` 在**同一帧**
-     * 一起做（见 [consumeHandoff] 的调用点）：
-     * 只有 `displayed` 已经变成新页时，`sep = 1` 才让新页落在 0 位，
-     * 而旧页此时已不再渲染 —— 两件事同帧发生，任何一个中间态都不会被看到。
-     */
-    fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
-        isBusy = true
-        val gen = ++generation
-        job = scope.launch {
-            try {
-                // 走到 0：当前页完全离场（x=+W）、新页完全就位（x=0）
-                animateTo(0f)
+/**
+ * 松手提交：从当前 sep 走到 0（当前页完全离场），然后切页。
+ *
+ * # ⚠️ 这里**故意不复位 `_sep`**
+ *
+ * v1.22.3 修的就是这一行。改前收尾是 `_sep = 1f`，后果是
+ * **旧页闪回**：sep 从 0 跳回 1，而此刻画面上主层仍是旧页
+ * ⇒ 它的 `x = +W·(1-sep)` 从 +W 跳回 0 —— 刚滑走的页面瞬间闪回满屏。
+ *
+ * 现在 `sep = 1` 的复位只发生在**下一次转场开始时**
+ *（[playEnter] / [beginGesture]），那时舞台已经换好，复位无害。
+ *
+ * 收尾后画面是「离开页在 +W 屏外、目标页在 0」，与切页后要显示的
+ * 完全一致 —— 所以这一刻静止也不会被察觉。
+ */
+fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
+    isBusy = true
+    val gen = ++generation
+    job = scope.launch {
+        try {
+            // 走到 0：当前页完全离场（x=+W）、新页完全就位（x=0）
+            animateTo(0f)
 
-                // ⚠️ 顺序至关重要：先置标记，再切页。
-                // 反过来的话 `nav.back()` 引起的重组可能先发生（Compose 允许
-                // 在同一个协程恢复点内推进状态观察），Host 就会漏掉标记。
-                handoff = true
-                handoffAt = android.os.SystemClock.uptimeMillis()
-                onSettled()
+            // ⚠️ 顺序至关重要：先置标记，再切页。
+            // 反过来的话 `nav.back()` 引起的重组可能先发生（Compose 允许
+            // 在同一个协程恢复点内推进状态观察），Host 就会漏掉标记。
+            handoff = true
+            handoffAt = android.os.SystemClock.uptimeMillis()
+            onSettled()
 
-                // ⚠️ 这里**不能**写 `_sep = 1f`（见上面的说明）。
-                // sep 留在 0，画面此刻是「新页在 0、当前页在 +W 外」——
-                // 与切页后要显示的完全一致，所以这一帧静止也不会被察觉。
-            } finally {
-                // ⚠️ `finally` 不是可选的。
-                //
-                // `animateTo` 会在中途被 `beginGesture` / `finishImmediately`
-                // 取消（抛 CancellationException）。改前收尾写在协程末尾，
-                // 被取消时**整段跳过** —— `isBusy` 永久留在 true，
-                // 那片全屏交互屏蔽层就再也不会消失，App 直接点不动。
-                //
-                // ⚠️ 但要先比对代次：取消是**后执行**的，它可能在下一个
-                // 协程已经置了 isBusy=true 之后才跑到，那次 false 会让
-                // 屏蔽层在转场中途消失（串页入口）。见 [generation]。
-                if (gen == generation) {
-                    isBusy = false
-                    isGestureDriven = false
-                }
+            // ⚠️ 这里**不能**写 `_sep = 1f`（见上面的说明）。
+        } finally {
+            // ⚠️ `finally` 不是可选的。
+            //
+            // `animateTo` 会在中途被 `beginGesture` / `finishImmediately`
+            // 取消（抛 CancellationException）。改前收尾写在协程末尾，
+            // 被取消时**整段跳过** —— `isBusy` 永久留在 true，
+            // 那片全屏交互屏蔽层就再也不会消失，App 直接点不动。
+            //
+            // ⚠️ 但要先比对代次：取消是**后执行**的，它可能在下一个
+            // 协程已经置了 isBusy=true 之后才跑到，那次 false 会让
+            // 屏蔽层在转场中途消失（串页入口）。见 [generation]。
+            if (gen == generation) {
+                isBusy = false
+                isGestureDriven = false
             }
         }
     }
+}
 
     /**
      * 消费「本次切换已经由手势播完」的标记（v1.22.3）。

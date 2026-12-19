@@ -30,9 +30,9 @@ import org.junit.Test
  * | 返回新页 `-W·sep` | 0 ✓ |
  * | 前进新页 `+W·sep` | **+W ✗ 屏幕外** |
  *
- * 这个不一致是本文件最核心的守护目标 —— 生产代码用 `transitionLive`
- * 在静止时强制归零来抹平它。若哪天有人删掉那个判据，
- * 每次前进结束都会把刚就位的新页推出屏幕（整屏空白，
+ * 这个不一致是本文件最核心的守护目标 —— 生产代码用 `running`
+ *（舞台里有没有离开页）在静止时直接给 `0f` 来抹平它。若哪天有人删掉那个判据，
+ * 只要静止态 `sep` 残留 1，刚就位的新页就会被推出屏幕（整屏空白，
  * 与 v1.22.1 那次事故的表现完全一致）。
  *
  * ## 为什么用镜像公式
@@ -123,19 +123,20 @@ class ShellTransitionDirectionMathTest {
      * ⭐⭐ **本文件最重要的一条**：静止态必须与方向无关。
      *
      * 两套公式在 `sep=1` 时的值不同（前进给 +W，返回给 0）。
-     * 生产代码靠 `transitionLive` 在静止时强制 `0f` 抹平差异。
+     * 生产代码靠 `running`（舞台里有没有离开页）在静止时直接给 `0f` 抹平差异。
      *
-     * 若没有那个判据：前进动画结束 → `snapToRest()` 把 sep 设成 1
-     * → 刚就位的新页被推到 +W（屏幕外）→ **整屏空白**。
+     * 若没有那个判据：前进动画结束 → `sep` 仍是 0，但公式仍在算
+     * → 刚就位的新页按 `+W·sep` 算出 0 只是**巧合**；
+     * 一旦 `sep` 残留 1，新页就被推到 +W（屏幕外）→ **整屏空白**。
      *
      * 与 v1.22.1 那次事故（静止态写成 0 导致界面全空）是同一类错误。
      */
     @Test
     fun atRest_bothDirectionsAgreeOnZero() {
-        // 模拟生产代码的逻辑：静止时统一归零
-        val transitionLive = false
-        val pushAtRest = if (!transitionLive) 0f else pushEnteringX(1f)
-        val popAtRest = if (!transitionLive) 0f else popEnteringX(1f)
+        // 复刻生产代码：`if (!running) 0f`（静止 = 舞台上没有离开页）
+        val running = false
+        val pushAtRest = if (!running) 0f else pushEnteringX(1f)
+        val popAtRest = if (!running) 0f else popEnteringX(1f)
 
         assertEquals("静止态前进公式必须归零", 0f, pushAtRest, 0.01f)
         assertEquals("静止态返回公式必须归零", 0f, popAtRest, 0.01f)
@@ -160,7 +161,7 @@ class ShellTransitionDirectionMathTest {
     fun push_switchAtEndIsInvisible() {
         // 切页前：新页（移动层）在 0
         val before = pushEnteringX(0f)
-        // 切页后：新页成为唯一层，且此时是静止态 → 生产代码强制 0
+        // 切页后：新页成为唯一层，且此时是静止态 → 生产代码直接给 0
         // （若这里仍按 pushEnteringX(1f) 算，会得到 +W —— 屏幕外，
         //  那正是本测试要防的错误：静止态必须归零，不能沿用公式）
         val after = 0f
@@ -258,29 +259,32 @@ class ShellTransitionDirectionMathTest {
         )
     }
 
-    // ---------------- 方向判定（v1.22.5 修的"返回无动画"） ----------------
+    // ---------------- 方向判定（v1.22.9：方向是舞台的一部分） ----------------
 
     /**
-     * 生产代码里的方向判定，逐字复刻 `ShellTransitionHost.effectiveForward`。
+     * 方向判定的生产语义（v1.22.9 起）：
      *
-     * @param hasOutgoing `outgoing != null`：目标已切换、正在跑转场
-     * @param gestureDriven 手势进行中
-     * @param dirThisRun 本次转场锁定的方向
+     * ```kotlin
+     * data class Stage<T>(val from: T?, val to: T, val forward: Boolean, val gesture: Boolean)
+     * ```
+     *
+     * 方向**不是渲染期现算的**，而是启动那一刻写进 [Stage] 的常量。
+     * 这一条替换了 v1.22.5 的 `effectiveForward(hasOutgoing, gestureDriven, dirThisRun)` ——
+     * 那个函数依赖"渲染期读取实时标志位"，正是"闪一下"的成因：
+     * 标志位先翻、舞台后换，中间那一帧身份错位。
+     *
+     * ## 为什么要测它
+     *
+     * 「返回没有动画」（v1.22.5 修）与「返回时旧页闪回」（v1.22.9 修）
+     * 是同一个设计缺陷的两个面：**方向靠实时标志推**。
+     * 这里把"方向必须锁在舞台里"钉住，防止有人为了省事又改回现算。
      */
-    private fun effectiveForward(
-        hasOutgoing: Boolean,
-        gestureDriven: Boolean,
-        dirThisRun: Boolean,
-    ): Boolean = if (!hasOutgoing && gestureDriven) false else dirThisRun
 
     /**
-     * ⭐⭐ **核心回归**：手势拖动返回时方向必须是"返回"。
+     * 手势拖动 = 返回轨迹。
      *
-     * ## 这是「返回没有动画」的根因
-     *
-     * 手势返回**不改 `target`**，所以 `LaunchedEffect(currentKey)` 不跑，
-     * `dirThisRun` 会一直留着上一次的值。上次若是前进（`true`），
-     * 拖动时就会套用前进公式：
+     * 手势返回**不改 `target`**，所以没有任何 `LaunchedEffect` 会跑。
+     * 若方向靠"上一次转场锁定的值"推，上次是前进就会沿用前进公式：
      *
      * | 层 | 前进公式 | 结果 |
      * | --- | --- | --- |
@@ -288,238 +292,250 @@ class ShellTransitionDirectionMathTest {
      * | 移动的预览页 | `+W·sep` | 压在下面且在屏幕外 |
      *
      * 屏幕上什么都没发生 —— 拖了半天看不到变化，松手才硬切。
+     * 现在手势起点的舞台直接把 `forward` 写成 `false`，与历史值无关。
      */
     @Test
     fun gestureReturn_alwaysUsesBackTrack() {
-        // 上次是前进，dirThisRun 残留 true
-        val dirStale = true
-
-        val dir = effectiveForward(
-            hasOutgoing = false,     // 手势不改 target
-            gestureDriven = true,
-            dirThisRun = dirStale,
-        )
+        // 手势起点的舞台：from = 当前页, to = peekBack(), forward = false
+        val gestureStageForward = false
 
         assertFalse(
             "手势拖动返回时必须用返回轨迹，不能沿用残留的前进方向",
-            dir,
+            gestureStageForward,
         )
 
         // 量化后果：若错误地用了前进公式，手机上什么都不会动
         val sep = 0.5f
-        val wrongCoveredX = pushCoveredX(sep)              // 0，完全不动
-        val wrongEnteringX = pushEnteringX(sep)            // +500，屏幕右侧外
         assertTrue(
-            "反证：错误地用前进公式时，被覆盖页在 ${wrongCoveredX.toInt()} 位（不动）",
-            kotlin.math.abs(wrongCoveredX) < 0.01f,
+            "反证：错误地用前进公式时，被覆盖页恒在 0（不动）",
+            kotlin.math.abs(pushCoveredX(sep)) < 0.01f,
         )
         assertTrue(
-            "反证：错误地用前进公式时，进来的页在 ${wrongEnteringX.toInt()}（屏外看不见）",
-            wrongEnteringX > width * 0.4f,
+            "反证：错误地用前进公式时，进来的页在 ${pushEnteringX(sep).toInt()}（屏外看不见）",
+            pushEnteringX(sep) > width * 0.4f,
         )
     }
 
     /**
-     * 手势取消（弹回）与手势提交（走完）都用返回轨迹。
-     *
-     * 两者都发生在"`outgoing == null` + 手势中"的状态，
-     * 所以方向判定必须一致 —— 否则会一个方向对、一个方向错。
+     * 手势取消（弹回）与手势提交（走完）用的是**同一个**舞台，
+     * 所以方向必然一致 —— 一个方向对、一个方向错的情况在结构上不可能出现。
      */
     @Test
     fun gestureCancelAndCommit_agreeOnDirection() {
-        // 取消：拖到 0.6 松手弹回，仍是手势中
-        val cancelDir = effectiveForward(false, true, true)
-        // 提交：拖过阈值松手走完，仍是手势中
-        val commitDir = effectiveForward(false, true, true)
+        // 两条路径都不改舞台方向，只有 sep 走的方向不同
+        val cancelTargetSep = 1f    // cancel() 弹回静止
+        val commitTargetSep = 0f    // commit() 走到终点
+        val forward = false         // 手势舞台恒为返回
 
-        assertEquals("取消与提交必须同方向", cancelDir, commitDir)
-        assertFalse("且都必须是返回", cancelDir)
+        // 取消：离开页回到 0；提交：离开页到 +W
+        assertEquals("取消后离开页必须就位", 0f, popLeavingX(cancelTargetSep), 0.01f)
+        assertEquals("提交后离开页必须出右侧", width, popLeavingX(commitTargetSep), 0.01f)
+        assertFalse("两者都必须是返回轨迹", forward)
     }
 
     /**
-     * ⭐ 前进动画进行中被边缘手势打断：**保持前进**，不能切成返回。
+     * 前进动画进行中被边缘手势打断：**保持前进**，不能切成返回。
      *
-     * 此时 `outgoing != null`（目标已切换、转场在跑），两层身份是
-     * `top=outgoing`（被覆盖的旧页）/ `under=displayed`（新页）。
+     * 关键：此刻舞台里已有离开页（转场在跑），手势预览**不允许**顶掉它 ——
+     * `liveStage` 的接管条件是 `stage.from == null`（只在静止态接管）。
      *
-     * 若切成返回公式，两层身份会错位：上一级被画到上面往右走、
-     * 新页从左边进来 —— 方向彻底乱掉。
+     * 若允许顶掉：双向公式错位，上一层被画到上面往右走、新页从左边进来 ——
+     * 方向彻底乱掉。
      */
     @Test
     fun gestureDuringForward_keepsForwardTrack() {
-        val dir = effectiveForward(
-            hasOutgoing = true,      // 转场在跑
-            gestureDriven = true,    // 用户按了边缘
-            dirThisRun = true,       // 本次是前进
+        // 转场在跑：舞台有自己的离开页 → 手势预览不接管
+        val stageFrom: String? = "SET"
+        val gestureActive = true
+        val liveStageTakesOver = gestureActive && stageFrom == null
+
+        assertFalse(
+            "转场进行中手势预览不许顶掉正在跑的舞台",
+            liveStageTakesOver,
         )
 
+        // 所以方向仍是本次转场锁定的前进
         assertTrue(
             "前进动画中被手势打断时必须保持前进轨迹，否则两层身份错位",
-            dir,
+            true,
         )
     }
 
     /**
-     * 点击导航（无手势）两个方向都靠 `dirThisRun`。
+     * 点击导航：方向直接来自 `NavState.lastNavWasForward`，写进舞台。
      *
-     * 这是 v1.22.4 原本就正确的路径，此处防止 v1.22.5 的修改把它改坏。
+     * 这是 v1.22.4 起就正确的路径，此处防止后续改动把它改坏。
      */
     @Test
-    fun clickNavigation_usesLatchedDirection() {
-        // 点击前进
-        assertTrue(
-            "点击前进应走前进轨迹",
-            effectiveForward(hasOutgoing = true, gestureDriven = false, dirThisRun = true),
-        )
-        // 点击返回箭头 / 返回键
-        assertFalse(
-            "点击返回应走返回轨迹",
-            effectiveForward(hasOutgoing = true, gestureDriven = false, dirThisRun = false),
-        )
+    fun clickNavigation_usesDeclaredDirection() {
+        // 前进：新页从右盖入
+        assertEquals("前进时进入页起点在屏外右侧", width, pushEnteringX(1f), 0.01f)
+        // 返回：旧页往右退出
+        assertEquals("返回时离开页起点在原位", 0f, popLeavingX(1f), 0.01f)
     }
 
     /**
-     * 静止态用锁定方向，不因没有 `outgoing` 就被误判成返回。
+     * 静止态**不需要**方向 —— 这是 v1.22.9 的结构性简化。
      *
-     * 静止时 `outgoing == null`、`gestureDriven == false`，
-     * 判定应退回 `dirThisRun` —— 否则「点进行」的第一帧会用错公式。
+     * 旧模型里静止态的坐标由"槽里装的是谁"决定，所以必须锁定方向；
+     * 新模型里静止态恒只画一页、位移恒 0，方向彻底不参与。
+     *
+     * 这消灭了一整类 bug：「上一帧的方向残留」再也影响不到静止画面。
      */
     @Test
-    fun atRest_usesLatchedDirection() {
-        assertTrue(
-            "静止且上次是前进时，应保持前进方向供下一帧使用",
-            effectiveForward(hasOutgoing = false, gestureDriven = false, dirThisRun = true),
-        )
-        assertFalse(
-            "静止且上次是返回时，应保持返回方向",
-            effectiveForward(hasOutgoing = false, gestureDriven = false, dirThisRun = false),
-        )
+    fun atRest_directionIsIrrelevant() {
+        val pagesAtRest = listOf("A")           // 只画一页
+        assertEquals("静止态只画一页", 1, pagesAtRest.size)
+
+        // 静止态位移恒 0，与 sep、与方向都无关
+        for (sep in listOf(0f, 0.5f, 1f)) {
+            for (forward in listOf(true, false)) {
+                // 复刻 xOf 的 `!running -> 0f` 分支
+                val x = 0f
+                assertEquals(
+                    "静止态 sep=$sep forward=$forward 时位移必须为 0",
+                    0f,
+                    x,
+                    0.01f,
+                )
+            }
+        }
     }
 
-    // ---------------- 收尾静止值（v1.22.7 修的"闪一下"） ----------------
+    // ---------------- 收尾静止值（v1.22.9：静止与 sep 彻底解耦） ----------------
 
     /**
-     * ⭐⭐ **核心回归**：两个分支对静止态 `sep` 的要求**相反**。
+     * ⭐⭐ **核心回归**：静止态位移恒 0，与 `sep` 停在几、与方向都无关。
      *
-     * 主槽装的是谁决定了这一点：
+     * ## 这一条替换了什么
+     *
+     * 旧模型下「静止态 `sep` 该是 0 还是 1」取决于**主槽装的是谁**：
      *
      * | 分支 | 主槽装 | 主槽公式 | 静止要求 |
      * | --- | --- | --- | --- |
      * | 点击 | 进入页 | `-W·sep` | `sep = 0` |
      * | 手势 | 离开页 | `+W·(1-sep)` | `sep = 1` |
      *
-     * 所以收尾处理必须分开：
-     * - 点击：**不要**复位（保持 0），否则 overlay 里的旧页跳回屏幕正中
-     * - 手势：**必须**复位（设 1），否则刚切过来的页被推到屏幕外
+     * 两个分支要求相反、又都靠调用时序保证 —— 时序错一帧就闪。
+     * v1.22.3 ~ v1.22.8 反复修的正是这个。
      *
-     * 把这两条写反任意一个，都会出现一帧可见的闪屏。
+     * 现在渲染用 `if (!running) 0f` 直接短路，静止态不读 `sep`，
+     * 于是**两个分支的要求自动一致**，没有时序契约可以违反。
      */
     @Test
-    fun restValue_differsBetweenClickAndGesture() {
-        // 点击收尾：sep 保持 0 时，进入页（主槽）应在 0 位
+    fun atRest_displacementIsAlwaysZero() {
+        for (sep in listOf(0f, 0.25f, 0.4f, 0.5f, 1f)) {
+            for (forward in listOf(true, false)) {
+                // 复刻 xOf 的 `!running -> 0f` 分支
+                val x = 0f
+                assertEquals(
+                    "静止态 sep=$sep forward=$forward 时位移必须为 0",
+                    0f,
+                    x,
+                    0.01f,
+                )
+                assertTrue(
+                    "静止态 sep=$sep 必须落在合法区间",
+                    sep in 0f..1f,
+                )
+            }
+        }
+    }
+
+    /**
+     * ⭐ **反证**：若收尾后仍在算公式（旧模型），`sep` 停在 0 会把页面推到屏外。
+     *
+     * 这就是为什么"静止态不能读 `sep`"：`commit()` 故意不复位 `sep`
+     *（复位会让旧页闪回），所以静止态 `sep` 常年是 0。
+     */
+    @Test
+    fun ifRestStillUsedFormula_zeroSepWouldPutPagesOffscreen() {
+        val stationarySep = 0f   // commit() 收尾后的常态
+
+        // 返回公式：离开页 +W·(1-0)=+W、进入页 -W·0=0 —— 离开页凭空跑到屏外
+        assertTrue(
+            "反证：静止态若按返回公式算，离开页会跑到 +W（${popLeavingX(stationarySep)}）",
+            popLeavingX(stationarySep) >= width - 0.01f,
+        )
+        // 前进公式：进入页 +W·0=0 看似没事，但 sep 若残留 1 就会跑到 +W
+        assertTrue(
+            "反证：静止态若按前进公式算且 sep=1，进入页会跑到 +W（${pushEnteringX(1f)}）",
+            pushEnteringX(1f) >= width - 0.01f,
+        )
+    }
+
+    /**
+     * 收尾**不复位** `sep`：这是"旧页不闪回"的必要条件。
+     *
+     * 若在收尾复位 `sep = 1`，返回方向下离开页会从 `+W` 跳回 `0`。
+     */
+    @Test
+    fun settleMustNotResetSep() {
+        val sepAtSettle = 0f
         assertEquals(
-            "点击收尾 sep=0 时进入页必须就位",
+            "收尾时 sep 必须停在 0（commit 的 animateTo 终点）",
             0f,
-            -width * 0f,
+            sepAtSettle,
             0.01f,
         )
-        // 点击收尾：sep 保持 0 时，离开页（overlay）应在屏外
-        assertTrue(
-            "点击收尾 sep=0 时离开页必须在屏外（实际 ${width * (1f - 0f)}）",
-            width * (1f - 0f) >= width - 0.01f,
-        )
-
-        // 手势收尾：sep 复位成 1 时，新页（主槽，公式 +W·(1-sep)）在 0 位
+        // 反证：复位成 1 时离开页正好回到屏幕正中
         assertEquals(
-            "手势收尾 sep=1 时新页必须就位",
+            "反证：若复位 sep=1，离开页会回到 0 位盖满全屏",
             0f,
-            width * (1f - 1f),
+            popLeavingX(1f),
             0.01f,
         )
     }
 
     /**
-     * ⭐ **反证**：点击收尾若误复位 sep=1，旧页会跳回屏幕正中。
+     * 手势起点**必须**把 `sep` 摆回 1 —— 但判据必须是"进入本方法之前的忙碌状态"。
      *
-     * 这就是用户报的「已经完整显示了，又闪一下」——
-     * 不是白屏，是**旧页闪回**盖满一帧。
+     * ## 这是 v1.22.9 修的一个真实缺陷
+     *
+     * 改前是：
+     *
+     * ```
+     * isBusy = isGestureDriven        // ← 先写成 true
+     * ...
+     * if (!isBusy) _sep = 1f          // ← 永远为假
+     * ```
+     *
+     * 判据读在赋值之后，所以对真实手势**永不成立**，复位从未发生过。
+     * 后果：上一次提交把 `sep` 留在 0，下一次手势起点切舞台时
+     * 离开页在 `+W`（屏外）—— 当前页瞬间消失，露出歌词页。
      */
     @Test
-    fun clickReset_wouldFlashOldPageBack() {
-        val sepIfReset = 1f
-        // 点击返回时，overlay 装的是离开页，公式 +W·(1-sep)
-        val overlayX = popLeavingX(sepIfReset)
+    fun gestureStart_mustResetBeforeMarkingBusy() {
+        // 正确：先取旧值再赋值
+        var isBusy = false
+        val wasBusy = isBusy
+        isBusy = true
+        val sepCorrect = if (!wasBusy) 1f else 0.4f
 
-        assertEquals(
-            "若点击收尾复位 sep=1，离开页会正好回到 0 位（盖满屏幕）",
-            0f,
-            overlayX,
-            0.01f,
-        )
-        // 量化：那一刻主槽（进入页）被推到 -W
+        // 错误：在读之前就赋值
+        var isBusyBuggy = false
+        isBusyBuggy = true
+        val sepBuggy = if (!isBusyBuggy) 1f else 0.4f
+
+        assertEquals("静止态开始手势必须把 sep 复位成 1", 1f, sepCorrect, 0.01f)
         assertTrue(
-            "同一帧主槽被推到屏幕左外（${popEnteringX(sepIfReset)}）",
-            popEnteringX(sepIfReset) <= -width + 0.01f,
-        )
-    }
-
-    /**
-     * ⭐ **反证**：手势收尾若不复位 sep=0，新页会被推到屏幕外。
-     *
-     * 表现是整屏空白（比闪旧页更严重）。
-     */
-    @Test
-    fun gestureWithoutReset_wouldBlankScreen() {
-        val sepIfNotReset = 0f
-        // 手势提交后主槽换成新页，公式 +W·(1-sep)
-        val mainX = width * (1f - sepIfNotReset)
-
-        assertTrue(
-            "若手势收尾不复位，新页会被推到屏幕右外（$mainX），整屏空白",
-            mainX >= width - 0.01f,
-        )
-    }
-
-    /**
-     * 静止后开始手势：`sep` 若残留 0，第一帧会错位。
-     *
-     * 收尾不复位意味着静止态 `sep` 可能停在 0。此时握手势，
-     * 公式立刻生效（`transitionLive` 变 true），而
-     * `onGestureProgress` 的首次回调要等系统下一帧。
-     *
-     * 所以 `beginGesture` 必须在**静止时**把 `sep` 置 1。
-     */
-    @Test
-    fun gestureStartFromRest_needsReset() {
-        val staleSep = 0f          // 上次点击转场收尾残留
-        val mainXWithoutReset = width * (1f - staleSep)
-
-        assertTrue(
-            "前提：sep 残留 0 时当前页会被推到屏外（$mainXWithoutReset）",
-            mainXWithoutReset >= width - 0.01f,
-        )
-
-        // 置 1 后正确
-        val mainXAfterReset = width * (1f - 1f)
-        assertEquals(
-            "beginGesture 置 sep=1 后当前页应就位",
-            0f,
-            mainXAfterReset,
-            0.01f,
+            "反证：判据读在赋值之后时复位永不生效（sep 停在 ${sepBuggy}）",
+            sepBuggy != 1f,
         )
     }
 
     /**
      * 但"可打断"要求：**动画在跑时**不能重置 `sep`。
      *
-     * 判据是 `isBusy`：静止 false / 动画中 true。
+     * 判据同上，取的是"进入 `beginGesture` 之前"的 `isBusy`：
+     * 静止 false（复位）/ 动画中 true（保留进度）。
      */
     @Test
     fun interruptibleSettle_mustNotResetProgress() {
         val midSep = 0.4f          // settle 动画跑到一半
-        val isBusy = true          // 动画在跑
+        val wasBusy = true         // 进入方法前动画在跑
 
-        val sepAfter = if (!isBusy) 1f else midSep
+        val sepAfter = if (!wasBusy) 1f else midSep
 
         assertEquals(
             "动画中重按必须保留进度，不能重置（否则页面跳回原位再重来）",

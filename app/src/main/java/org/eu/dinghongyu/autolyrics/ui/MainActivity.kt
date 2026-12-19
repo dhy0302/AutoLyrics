@@ -627,14 +627,14 @@ private fun MainScaffold(
                 // 补偿场景，属于增强而非替代。
                 // v1.22.3：controller 负责"从当前 sep 收敛到 0，然后切页"。
                 //
-                // 切换时 ShellTransitionHost 通过 `consumeHandoff()` 得知
-                // "这一遍动画已经由手势播完了"，于是**只换页、不再播** ——
-                // 改前用 `isSettling` 判断，而它在切页之后立刻翻 false，
-                // Host 下一帧才读到，于是完整重播了第二遍。
+                // 切换时 ShellTransitionHost 从**舞台结构**得知这一遍已经播完了
+                //（舞台里正装着「离开页 + 目标页」，且目标变成那个目标页），
+                // 于是只收拢成一页、不再播 —— 收拢那一刻离开页在 +W 屏外、
+                // 目标页在 0，像素不变，所以收拢早一帧晚一帧都看不见。
                 //
-                // ⚠️ `gesturePreview` 在这之后清空是安全的：Host 内部会
-                // 锁存它直到 `isBusy` 变 false，否则 commit 的 300ms 期间
-                // 底层会空掉、露出歌词页底板。
+                // ⚠️ `gesturePreview` 在这之后清空是安全的：那一次组合里
+                // 舞台已经被锁成双页（`from = 当前页 / to = 预览页`），
+                // 清空后 `liveStage` 走 `stage` 分支，画面不变。
                 transitionCtl.commit(scope) { nav.back() }
                 gesturePreview = null
             }

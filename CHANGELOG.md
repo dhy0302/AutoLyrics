@@ -29,6 +29,90 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.163 · build241
+
+### No more one-frame flash of the previous page / 上一页不再闪一帧
+
+**English**
+
+The symptom: the lyrics page had already appeared, then the page you just left
+flashed over it for an instant, then the lyrics page came back. It was most
+reliable with the predictive-back gesture.
+
+The cause was **not** the displacement maths. The transition state lived in
+three separate variables, and "is this page leaving or entering" was derived
+during rendering from a live flag (`isGestureDriven`). On commit, that flag is
+cleared in `finally` while the page swap waits for the next recomposition —
+leaving exactly one frame where the page being slid away was classified as
+*entering*. Its offset jumped from `+W` (off-screen) back to `0`, and its
+z-index flipped to the top layer, so it covered the whole screen for one frame.
+A frame later the swap landed and it vanished. With `ShellTarget.None` as the
+destination there is no opaque page underneath to hide it, which is why
+"back to the lyrics page" was the only case that showed.
+
+The whole transition is now **one** immutable value (leaving page, target page,
+direction, whether it came from a gesture) written in a single assignment.
+Role, z-order and offset are pure functions of it, so no intermediate
+combination can ever be observed.
+
+The invariant that makes this robust: **every** transition-state change leaves
+the pixels identical to the frame before it. Because of that, it no longer
+matters whether the state change lands one frame earlier or later — timing
+races are confined to something invisible.
+
+Also fixed while verifying that invariant: resting offsets no longer read the
+progress value at all. Previously the resting offset depended on whether the
+progress was 0 or 1, which differed by direction and had to be guaranteed by
+call ordering — a contract that v1.22.3 through v1.22.8 kept breaking.
+
+Two further defects found on the way:
+
+- `beginGesture` reset the progress **after** marking itself busy, so the
+  condition was never true for a real gesture. After a committed gesture left
+  the progress at 0, the next gesture would start with the current page pushed
+  off-screen for a moment.
+- A slot collision previously stopped drawing both slots (blank screen). It now
+  draws the primary slot only.
+
+Covered by `TransitionStageTest`, which asserts pixel-identical state changes
+for gesture commit, gesture cancel, gesture start, click settle in both
+directions, and transition start in both directions — plus a proof that
+collapsing at a mid-way progress would be visible, so the test cannot pass by
+accident.
+
+**中文**
+
+现象：歌词页已经出来了，紧接着刚离开的那一页在它上面闪一下，然后才回到歌词页。
+用预测性返回手势时最容易复现。
+
+根因**不是**位移公式。转场状态原本拆在三个变量里，而「这一页是离开还是进入」
+是在渲染期靠一个实时标志（`isGestureDriven`）推出来的。提交时那个标志在
+`finally` 里先被清掉，而换页要等下一次重组 —— 中间恰好留下一帧：正在滑走的
+那一页被判成*进入*，位移从 `+W`（屏外）跳回 `0`，z 序同时翻到最上层，于是它
+满屏盖住了歌词页。一帧后换页生效，它才消失。目标页是 `ShellTarget.None` 时
+底下没有任何不透明页替你挡着，所以只有「返回歌词页」这一条路径看得出来。
+
+现在整场转场是**一个**不可变值（离开页、目标页、方向、是否来自手势），
+一次赋值写完。角色、z 序、位移都是它的纯函数，任何中间组合都不可能被观测到。
+
+让它稳的关键不变式：**每一次**转场状态切换，画面都必须与切换前一帧像素相同。
+正因为如此，切换早一帧还是晚一帧都看不出来 —— 所有时序竞态都被隔离在
+「看不见」的范围里。
+
+顺带修掉验证该不变式时暴露的两个缺陷：
+
+- 静止态位移不再读进度值。以前静止坐标取决于进度是 0 还是 1，而这两个值按方向
+  要求相反、只能靠调用顺序保证 —— 这个契约 v1.22.3 到 v1.22.8 一直在破。
+- `beginGesture` 把进度复位写在「标记自身忙碌」**之后**，判据对真实手势永远
+  不成立。上一次手势提交把进度留在 0 后，下一次手势起手会把当前页瞬间推出屏外。
+- 两槽装同一页时以前是「两槽都不画」（整屏空白），现在只画主槽。
+
+`TransitionStageTest` 覆盖：手势提交、手势取消、手势起点、点击收尾（两个方向）、
+转场起点（两个方向）的像素一致性，另加一条「在中途进度收拢必然可见」的反证，
+确保测试不会假通过。
+
+---
+
 ## v1.19.162 · build240
 
 ### No flicker when returning to the lyrics page / 返回歌词页时不再闪动

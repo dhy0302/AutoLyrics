@@ -40,31 +40,49 @@ class SlotAssignmentTest {
         var s0: String? = null
         var s1: String? = null
 
+        /**
+         * v1.22.9 版分配规则（与生产代码逐行对应）：
+         *
+         * 1. 已经装着某页的槽**原地不动**（零重建）
+         * 2. 转场中离开页与目标页必须分处两槽，谁已在某槽就留哪
+         * 3. 静止态：目标页只要在任一槽里就不搬；两槽都没有才落到主槽
+         *
+         * ⚠️ 第 3 条的"两槽都没有才落到主槽"不能省 —— 首次组合两槽皆空，
+         * 少了它两槽都不画，整屏空白。
+         */
         fun assign(displayed: String, overlay: String?, showOverlay: Boolean) {
-            // 先安置 overlayContent（离开页最不该被打断）
-            if (showOverlay && overlay != null) {
-                if (s0 != overlay && s1 != overlay) {
-                    if (s0 != displayed) s0 = overlay else s1 = overlay
+            val leaving = if (showOverlay) overlay else null
+            val arriving = displayed
+            val keep0 = s0
+            val keep1 = s1
+
+            if (leaving != null && leaving != arriving) {
+                when {
+                    // 已在某槽 → 不动
+                    keep0 == leaving || keep1 == leaving -> Unit
+                    // 目标页占了主槽 → 离开页进副槽
+                    keep0 == arriving -> s1 = leaving
+                    else -> s0 = leaving
                 }
-            }
-            // 再安置 displayed
-            if (s0 != displayed && s1 != displayed) {
-                val cur0 = s0
-                if (cur0 == null || overlay == null || cur0 == overlay) {
-                    if (cur0 == null) s0 = displayed else s1 = displayed
-                } else {
-                    s1 = displayed
+                when {
+                    s0 == arriving || s1 == arriving -> Unit
+                    s0 == leaving -> s1 = arriving
+                    s1 == leaving -> s0 = arriving
+                    else -> s0 = arriving
+                }
+            } else {
+                if (s0 != arriving && s1 != arriving) {
+                    s0 = arriving
                 }
             }
         }
 
-        /** 本帧实际渲染的页面（`activeInSlot` 的镜像）。 */
+        /** 本帧实际渲染的页面（`shows()` 的镜像）。 */
         fun active(displayed: String, overlay: String?, showOverlay: Boolean): List<String> {
             val collision = s0 != null && s0 == s1
             if (collision) return emptyList()
-            return listOfNotNull(s0, s1).filter {
-                it == displayed || (showOverlay && it == overlay)
-            }
+            val from = if (showOverlay) overlay else null
+            return listOfNotNull(s0, s1).filter { it == displayed || it == from }
         }
     }
 
