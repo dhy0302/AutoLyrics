@@ -294,9 +294,20 @@ fun NavigationRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     staggerIndex: Int = -1,
+    /**
+     * v1.22.6：错峰入场的**稳定标识**（不随语言变化）。
+     *
+     * ⚠️ 不能用 [title]：切换语言后文案变了，会被当成"没播过"而重播。
+     * 调用方应传枚举名 / 常量，例如 `page.name`。
+     */
+    staggerKey: String = title,
 ) {
     // staggerIndex ≥ 0 时启用错峰入场（M3E / MIUIX 风格下生效）。
-    val staggerMod = if (staggerIndex >= 0) Modifier.staggerIn(staggerIndex) else Modifier
+    val staggerMod = if (staggerIndex >= 0) {
+        Modifier.staggerIn(staggerIndex, rowKey = staggerKey)
+    } else {
+        Modifier
+    }
     val pressSource = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,

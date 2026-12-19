@@ -315,9 +315,6 @@ internal fun <T> ShellTransitionHost(
         // 前进时若仍让旧页在上：sep=0.5 时新页占 [540,1620]、
         // 旧页占 [0,1080]，重叠区 [540,1080] 里 zIndex 高的旧页赢
         // ⇒ 新页可见部分只剩 [1080,1620]，**全在屏幕外**，屏幕一片空。
-        val topPage: T = outgoing ?: displayed
-        val underPage: T? = if (outgoing != null) displayed else latchedPreview
-
         /**
          * 实际用于渲染的方向（v1.22.5）。
          *
@@ -329,112 +326,138 @@ internal fun <T> ShellTransitionHost(
          *
          * ## 为什么"手势 = 返回"这一条不够
          *
-         * 手势返回**不改 `target`**（`displayed` 原地被拖开），
-         * `LaunchedEffect(currentKey)` 不跑，`dirThisRun` 会一直留着上次
-         * 的值。上次若是前进（true），就会套用前进公式：被覆盖的页面恒不动、
-         * 移动页压在下面 —— **屏幕上完全看不到动画**。
-         * 这就是「返回没有动画」的根因。
+         * 手势返回**不改 `target`**，`LaunchedEffect(currentKey)` 不跑，
+         * `dirThisRun` 会一直留着上次的值。上次若是前进（true），
+         * 就会套用前进公式：被覆盖的页面恒不动、移动页压在下面 ——
+         * **屏幕上完全看不到动画**。这是「返回没有动画」的根因。
          *
          * ## 判定必须看 `outgoing`
          *
-         * `outgoing != null` = 目标已经切换、正在跑转场，此时两层身份是
-         * `top=outgoing`（被覆盖的旧页）/ `under=displayed`（新页），
-         * 方向必须用本次锁定的 `dirThisRun`。
-         *
-         * 只有"`outgoing == null` 且手势中"才是真正的拖动态
-         *（`top=displayed` / `under=latchedPreview`），方向必须是返回。
-         *
-         * | 场景 | outgoing | 手势 | 判定 |
-         * | --- | --- | --- | --- |
-         * | 静止 | null | 否 | `dirThisRun` |
-         * | 点击前进中 | 旧页 | 否 | `dirThisRun` = true |
-         * | 点击返回中 | 旧页 | 否 | `dirThisRun` = false |
-         * | 手势拖动返回 | null | 是 | **false** |
-         * | 前进动画中被边缘手势打断 | 旧页 | 是 | `dirThisRun` = true（保持前进） |
-         *
-         * 最后一行是关键：前进跑到一半用户按边缘时，**不能**切成返回公式，
-         * 否则两层身份错位（上一级被画到上面），方向彻底乱掉。
-         * 让前进自然跑完是可预期且安全的。
+         * 手势拖动期间 `outgoing` 为 null，方向必须是返回；
+         * 一旦目标切换、转场开始跑，方向用本次锁定的 [dirThisRun]。
          */
-        val effectiveForward =
-            if (outgoing == null && controller.isGestureDriven) false else dirThisRun
+        val gestureLive = controller.isGestureDriven && outgoing == null
+        val effectiveForward = if (gestureLive) false else dirThisRun
 
-        // 同一个页面不能同时占两个存档 key（SaveableStateHolder 会抛异常），
-        // 所以只在两者确实不同时才渲染底层。
-        val showUnder = underPage != null && underPage != topPage
-
-        // 前进且两层都在时，进来的新页（= underPage = displayed）压在上面。
-        // 手势期间（outgoing == null）只可能是返回，故不参与。
-        val enteringOnTop = effectiveForward && outgoing != null && showUnder
-
-        // ⭐ 静止态必须与方向**无关**地落在 0 位。
-        //
-        // 两套公式在 `sep = 1` 时的值不同：
-        //
-        // | 公式 | sep=1 |
-        // | --- | --- |
-        // | 返回 `+W·(1-sep)` | 0 ✓ |
-        // | 前进 `+W·sep`     | **+W ✗ 新页被推到屏幕外** |
-        //
-        // 而 `snapToRest()` 正是把 sep 复位成 1。若不特殊处理，
-        // 每次前进结束都会把刚就位的新页推出屏幕 —— 整屏空白。
-        //
-        // 所以静止态（没有转场在跑）一律平移 0：这是两套公式唯一的公共点。
-        // 判定用"有没有第二层在跑"，而不是 `!isBusy` —— 后者在动画
-        // 收尾那一帧才翻 false，中间会闪一帧右外的位置。
+        // 有没有第二层在跑（决定要不要平移）
         val transitionLive = outgoing != null || latchedPreview != null
 
-        // ---- Box A：underPage ----
+        // ---- 结构：页面**永不换槽**（v1.22.6）----
         //
-        //  | 方向 | 画的是 | x |
-        //  | --- | --- | --- |
-        //  | 前进 | 新页（进来） | `+W·sep`   sep=1 在右外，sep=0 到 0 |
-        //  | 返回 | 新页（进来） | `-W·sep`   sep=1 在左外，sep=0 到 0 |
+        // ## 为什么必须这样（"字刷新 + 白屏一闪"的根因）
         //
-        // 两者都是"新页"，只是进来的方向相反。
+        // v1.22.3~v1.22.5 把页面按 `outgoing != null` 在两个固定 Box
+        // 之间来回搬：
+        //
+        // ```
+        // 静止     A 空       B 一级页
+        // 返回中   A 一级页   B 二级页      <- 一级页搬到 A
+        // 结束后   A 空       B 一级页      <- 又搬回 B
+        // ```
+        //
+        // Compose 对这两个位置是**两棵独立子树**，而一帧内的顺序是
+        // **先 compose 新位置、后 dispose 旧位置**。于是：
+        //
+        // 1. 新位置的 `SaveableStateProvider` 去 holder 里读
+        //    → 旧位置还没 dispose、状态还没写回 → **读不到**
+        // 2. `rememberSaveable` 回到初值 → 错峰入场从头播（**字刷新**）
+        // 3. 新子树此刻还没有内容 → **白屏闪一下**，下一帧才画出来
+        //
+        // 这解释了"加了 rememberSaveable 还是刷新"：状态没丢，
+        // 是**读的时机早于写**。唯一解法是让页面别搬家。
+        //
+        // ## 现在的做法
+        //
+        // | 槽位 | 永远装 |
+        // | --- | --- |
+        // | 主槽（先声明，底层） | `displayed` |
+        // | 副槽（后声明，覆盖层） | `outgoing` / `latchedPreview` |
+        //
+        // `displayed` 换值时只是**换内容**，位置不变、子树不重建。
+        // 于是"留下的那页"零次销毁 —— 字不刷新、不闪白。
+        //
+        // z 序用各自的 `zIndex` 表达 —— **只改绘制顺序，不动组合结构**，
+        // 所以不会触发重建。
+
+        // 主槽在上？前进时新页（主槽）盖住旧页；其余情况副槽在上。
+        val mainOnTop = effectiveForward && outgoing != null
+
+        // 副槽的内容：点击转场时是离开的页，手势时是预览的页
+        val overlayContent: T? = outgoing ?: latchedPreview
+        // 同一页面不能同时占两个存档 key（SaveableStateHolder 会抛异常）
+        val showOverlay = overlayContent != null && overlayContent != displayed
+
+        // ---- 位移 ----
+        //
+        // ⚠️ 必须先想清"这个槽装的是进入页还是离开页"，
+        // 因为**手势路径与点击路径的身份是对调的**：
+        //
+        // | 路径 | 主槽(displayed) | 副槽(overlay) |
+        // | --- | --- | --- |
+        // | 点击前进 | 进入页（从右盖入） | 离开页（被覆盖，不动） |
+        // | 点击返回 | 进入页（从左浮现） | 离开页（往右退出） |
+        // | 手势返回 | **离开页（往右退出）** | **进入页（从左浮现）** |
+        //
+        // 手势时 `displayed` 是被拖动的当前页（离开方），
+        // `latchedPreview` 是它下面的上一级（进入方）—— 身份正好反过来。
+        //
+        // 公式（`W` = 屏宽，`sep` 1→0）：
+        //
+        // | 角色 | 公式 | sep=1 | sep=0 |
+        // | --- | --- | --- | --- |
+        // | 进入页·前进 | `+W·sep` | +W（右外） | 0（就位） |
+        // | 进入页·返回 | `-W·sep` | -W（左外） | 0（就位） |
+        // | 离开页·前进 | `0` | 0 | 0（不动） |
+        // | 离开页·返回 | `+W·(1-sep)` | 0（就位） | +W（右外） |
+        //
+        // 静止态（`!transitionLive`）一律 0：前进的进入页公式在 `sep=1`
+        // 会给 `+W`，而 `snapToRest()` 正是复位成 1 —— 不归零的话
+        // 每次前进结束都会把刚就位的新页推出屏幕。
+
+        // ---- 副槽：overlay ----
         Box(
             Modifier
                 .fillMaxSize()
-                .zIndex(if (enteringOnTop) 1f else 0f)
+                .zIndex(if (mainOnTop) 0f else 1f)
                 .graphicsLayer {
                     translationX = when {
                         !transitionLive -> 0f
-                        effectiveForward -> size.width * controller.sep  // 前进：从右侧进来
-                        else -> -size.width * controller.sep           // 返回：从左侧浮现
+                        // 手势：副槽 = 进入页，从左侧浮现
+                        gestureLive -> -size.width * controller.sep
+                        // 点击前进：副槽 = 离开页，不动
+                        effectiveForward -> 0f
+                        // 点击返回：副槽 = 离开页，往右退出
+                        else -> size.width * (1f - controller.sep)
                     }
                 },
         ) {
-            val under = underPage
-            if (showUnder && under != null) {
-                stateHolder.SaveableStateProvider(transitionKey(under)) {
-                    content(under)
+            val over = overlayContent
+            if (showOverlay && over != null) {
+                stateHolder.SaveableStateProvider(transitionKey(over)) {
+                    content(over)
                 }
             }
         }
 
-        // ---- Box B：topPage ----
-        //
-        //  | 方向 | 画的是 | x |
-        //  | --- | --- | --- |
-        //  | 前进 | 被覆盖的旧页 | **恒为 0**（完全不动） |
-        //  | 返回 | 正在离开的旧页 | `+W·(1-sep)` 往右退出屏外 |
-        //
-        // 前进时为什么恒为 0：给旧页加左移视差会让屏幕最左侧露出
-        // 歌词页底板（新页那时还盖不到左边）。详见 [forward] 参数说明。
+        // ---- 主槽：displayed（位置固定，永不搬动）----
         Box(
             Modifier
                 .fillMaxSize()
-                .zIndex(if (enteringOnTop) 0f else 1f)
+                .zIndex(if (mainOnTop) 1f else 0f)
                 .graphicsLayer {
-                    translationX = if (effectiveForward || !transitionLive) {
-                        0f                                    // 前进 / 静止：原地不动
-                    } else {
-                        size.width * (1f - controller.sep)    // 返回：往右退出
+                    translationX = when {
+                        !transitionLive -> 0f
+                        // 手势：主槽 = 离开页，往右退出
+                        gestureLive -> size.width * (1f - controller.sep)
+                        // 点击前进：主槽 = 进入页，从右侧进来
+                        effectiveForward -> size.width * controller.sep
+                        // 点击返回：主槽 = 进入页，从左侧浮现
+                        else -> -size.width * controller.sep
                     }
                 },
         ) {
-            stateHolder.SaveableStateProvider(transitionKey(topPage)) {
-                content(topPage)
+            stateHolder.SaveableStateProvider(transitionKey(displayed)) {
+                content(displayed)
             }
         }
 

@@ -297,6 +297,8 @@ fun SettingsScreen(
                         onClick = { onOpenPage(page) },
                         // MIUIX/M3E 风格下目录行错峰入场
                         staggerIndex = index,
+                        // v1.22.6：用枚举名做稳定标识 —— 切语言时不重播。
+                        staggerKey = page.name,
                     )
                 }
             }

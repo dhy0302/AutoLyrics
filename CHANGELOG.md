@@ -29,6 +29,50 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.160 · build238
+
+### Settings no longer re-animate or flash white when returning / 返回设置页时不再重放入场、不再闪白
+
+**English**
+
+Two symptoms, one structural cause: pages were being moved between two
+different composition positions on every transition.
+
+When the slot a page renders in changes, Compose treats it as two separate
+subtrees. Within one frame it composes the new position *before* disposing the
+old one, so the new position reads the saved state before the old position has
+written it back. The page therefore started from scratch — which replays the
+staggered entrance of every row (the "text refreshing" you saw) — and for one
+frame the new subtree had no content yet (the white flash).
+
+The layout now keeps the page in place: the main slot always renders the
+current page and only its *content* changes, while the secondary slot holds the
+leaving or preview page. Which slot is drawn on top is expressed with
+`zIndex` alone, so drawing order changes without touching composition
+structure.
+
+The staggered entrance also stopped relying on any state-restoration
+mechanism. It now asks a process-wide record whether that row has already
+animated. A row animates once per page per process — which is what a welcome
+animation should always have been.
+
+**中文**
+
+两个症状，一个结构性原因：每次转场都在把页面从一个渲染位置搬到另一个。
+
+页面所在的槽位一变，Compose 就当它是两棵独立子树。而一帧内的顺序是
+**先 compose 新位置、后 dispose 旧位置**，于是新位置在旧位置写回之前就去读存档，
+读到的是空的 —— 页面从头开始，那排目录行的错峰入场便重播一遍（你看到的
+「字刷新」）；而新子树在那一帧还没有内容，就是那下白屏。
+
+现在页面不再搬家：主槽永远渲染当前页，只换**内容**；副槽装离开的页或预览页。
+谁盖在上面只用 `zIndex` 表达，只改绘制顺序、不动组合结构。
+
+错峰入场也不再依赖任何状态恢复机制，改为询问一个进程级的播放记录：
+这一行播过没有。每一行每页每进程只播一次 —— 欢迎动效本就该如此。
+
+---
+
 ## v1.19.159 · build237
 
 ### Back transitions animate again / 返回动画恢复

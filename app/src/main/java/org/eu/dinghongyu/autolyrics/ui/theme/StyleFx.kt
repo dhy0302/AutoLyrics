@@ -15,7 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -63,33 +63,59 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
  * 挂在进入页面时希望「依次浮现」的行上：初始 alpha 0 / 下移 16dp，
  * 按 index 依次延迟（30ms 起，每项 +45ms，封顶 280ms）后弹起。
  *
- * ## ⚠️ v1.22.3：`shown` 必须是 `rememberSaveable`
+ * @param index 同一页面内的行序，决定延迟长短
+ * @param rowKey **稳定的行标识**（不随语言/状态变化），用于记录"播过了没"。
+ *   不能用 `title` —— 切换语言就变了，会重播。
  *
- * 改前用的是 `remember`，它**不跨重建保留**。设置页在转场中会换槽位
- *（`displayed` ↔ `outgoing`），槽位变化会让页面被重建，于是：
+ * ## ⚠️ v1.22.6：不要再依赖 `remember` / `rememberSaveable`
+ *
+ * 前两版分别用了 `remember` 和 `rememberSaveable`，都没解决问题 ——
+ * 因为真正的失效机制不是"状态没保存"，而是**保存的读写在跨位置时反了**。
+ *
+ * 页面在转场中会从一个渲染位置搬到另一个（见
+ * `ShellTransitionHost` 的结构说明）。Compose 一帧内的顺序是
+ * "先 compose 新位置、后 dispose 旧位置"，所以：
  *
  * ```
- * 返回设置页 → 页面重建 → shown 回到 false
- *          → 整个目录的错峰入场**从头再播一遍**
+ * 新位置读 holder['settings']  -> 旧位置还没 dispose，状态还没写回 -> 读不到
+ * 新位置于是回到初值             -> 错峰入场从头播 -> 字刷新
  * ```
  *
- * 表现就是用户报的「设置页面的字重新刷新」：字从淡到实、从下往上浮，
- * 一行一行再来一次。
+ * `rememberSaveable` 只能保证"状态存在"，保证不了"读的时候已经到了"。
  *
- * 换成 `rememberSaveable` 后，重建时 `shown` 直接恢复为 true，
- * `animateFloatAsState` 的初始值就是目标值 —— 不播动画，也不再闪。
+ * ## 现在：进程级一次性标志
  *
- * 注意不能只靠"外层 key 稳定"来避免重建：即使 key 稳定，页面也可能
- * 因为被换到另一个槽位而重新组合。存档是唯一可靠的跨槽位手段。
+ * 直接问一个**与组合树无关**的集合：这一行播过没有？
+ *
+ * - 播过 → `shown` 初值就是 true，`animateFloatAsState` 不播
+ * - 没播过 → 正常延迟后播放，并记入集合
+ *
+ * 这符合错峰入场的本质：它是"页面首次出现时的欢迎动效"，
+ * 天然应该**每页每进程一次**，而不是"每次重建一次"。
+ *
+ * 代价：进程重启前不会再播第二次。这正是期望行为 ——
+ * 用户报的「字刷新」就是它被多播了。
  */
 @Composable
-fun Modifier.staggerIn(index: Int): Modifier {
-    var shown by rememberSaveable { mutableStateOf(false) }
-    // 已显示过就不再排队：否则重建后会白等 30~280ms 才"到齐"，
-    // 期间 alpha 仍是 0（虽然 animateFloatAsState 不会播，但延迟期间
-    // progress 的初值取决于 target，这里提前返回更干净）。
-    LaunchedEffect(Unit) {
+fun Modifier.staggerIn(index: Int, rowKey: String): Modifier {
+    val animKey = "stagger:$rowKey:$index"
+
+    // 状态三档：
+    //   没记过       -> 首次出现，排队播放入场（shown=false）
+    //   记过（任意） -> 用户已经见过这个入场，直接显示，不再播
+    //
+    // 初值直接从播放记录里读，**不经过任何 Compose 状态恢复机制** ——
+    // 所以不受"换位置重建"影响。
+    var shown by remember(animKey) { mutableStateOf(StaggerPlayed.contains(animKey)) }
+
+    LaunchedEffect(animKey) {
         if (shown) return@LaunchedEffect
+        // ⚠️ **先记账，后延迟**。
+        //
+        // 反过来的话有个漏洞：延迟期间（最长 280ms）页面若被销毁重建
+        // （转场换位置就会），新实例查记录仍"没播过" -> 又排一次队，
+        // 延迟被重置、字迟迟不出现。
+        StaggerPlayed.mark(animKey)
         val delayMs = minOf(
             StyleTokens.STAGGER_BASE_MS + index * StyleTokens.STAGGER_STEP_MS,
             StyleTokens.STAGGER_MAX_MS,
@@ -99,11 +125,45 @@ fun Modifier.staggerIn(index: Int): Modifier {
     }
     val progress by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = if (LocalUiStyle.current == UiStyle.M3E) StyleTokens.m3eSpring() else StyleTokens.styleSpring(),
+        animationSpec = if (LocalUiStyle.current == UiStyle.M3E) {
+            StyleTokens.m3eSpring()
+        } else {
+            StyleTokens.styleSpring()
+        },
         label = "staggerIn",
     )
     return graphicsLayer {
         alpha = progress
         translationY = (1f - progress) * 16.dp.toPx()   // GraphicsLayerScope 继承 Density，可直接换算
+    }
+}
+
+/**
+ * 错峰入场的"已播放"记录（v1.22.6）。
+ *
+ * ## 为什么是全局对象而不是 Compose 状态
+ *
+ * 它必须**独立于组合树的生命周期**：
+ *
+ * | 机制 | 能否跨"换位置"保留 |
+ * | --- | --- |
+ * | `remember` | ✗ 换位置即重建 |
+ * | `rememberSaveable` | ✗ 能存，但读的时机早于写 |
+ * | 全局集合 | ✓ 与组合树无关 |
+ *
+ * ## 线程与内存
+ *
+ * 只在组合/应用线程访问（`LaunchedEffect` 与组合体），
+ * 所以用普通 `mutableSetOf` 即可。
+ *
+ * 条目数上限 = 所有入口行数之和（当前约 20 条），可忽略。
+ */
+private object StaggerPlayed {
+    private val played = mutableSetOf<String>()
+
+    fun contains(key: String): Boolean = key in played
+
+    fun mark(key: String) {
+        played.add(key)
     }
 }
