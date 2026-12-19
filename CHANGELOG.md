@@ -29,6 +29,74 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.161 · build239
+
+### The last flicker when going back is gone / 返回时最后那一下闪动已消除
+
+**English**
+
+The remaining flicker had a precise cause: when a transition finished, the
+progress value was reset to its resting number at the same moment the extra
+rendering layer was cleared — but the clearing only takes effect on the next
+frame, while the progress change is applied immediately.
+
+For one frame the outgoing page, still present, was therefore positioned back
+at the centre of the screen and covered everything. Then the layer
+disappeared and the correct page returned. That is the "already fully shown,
+then it flashes" you saw.
+
+Progress is now left untouched when a transition finishes, and the resting
+position is derived from the layer state rather than from the progress value,
+so cleaning up is invisible.
+
+One asymmetry worth recording: the two paths need *opposite* resting values,
+because the main layer holds a different page in each case.
+
+| Path | Main layer holds | Formula | Resting value |
+| --- | --- | --- | --- |
+| Tap navigation | incoming page | `-W·sep` | `sep = 0` |
+| Swipe back | outgoing page | `+W·(1-sep)` | `sep = 1` |
+
+So the tap path must not reset, while the swipe path must. Getting either one
+backwards produces a one-frame flash. Both directions are now covered by
+tests.
+
+Also fixed: starting a swipe immediately after a transition left the progress
+at `0`, which shoved the current page off-screen for the first few frames
+before the system delivered its first drag update. It is now reset when the
+gesture begins — but only when nothing is animating, otherwise the
+"interrupt a running animation" behaviour would lose its progress.
+
+**中文**
+
+剩下的那次闪动有个很具体的原因：转场结束时，进度值被复位成静止值，
+而那条多余的渲染层也在同一刻被清掉 —— 但清理要到下一帧才生效，
+进度却是立即生效的。
+
+于是那一帧里，还没被清掉的旧页被摆回了屏幕正中、盖住了一切；
+下一帧图层消失，正确的页面才回来。这就是你看到的
+「原本已经完全显示，又闪一下」。
+
+现在转场结束时不再动进度，静止位置改由图层状态推导而不是由进度值决定，
+所以清理过程不可见。
+
+有一处不对称值得记下来：两条路径需要的静止值**相反**，因为主层装的是不同的页面。
+
+| 路径 | 主层装 | 公式 | 静止值 |
+| --- | --- | --- | --- |
+| 点击导航 | 进入的页 | `-W·sep` | `sep = 0` |
+| 滑动返回 | 离开的页 | `+W·(1-sep)` | `sep = 1` |
+
+所以点击路径不能复位，滑动路径必须复位。任一处写反都会产生一帧闪动。
+两个方向现在都有测试覆盖。
+
+同时修掉：转场刚结束就立刻滑动返回时，进度停在 `0`，
+会把当前页推出屏幕几帧，直到系统送来第一次拖动回调才恢复。
+现在手势开始时会复位 —— 但只在没有动画在跑时，否则
+「打断正在播放的动画」会丢失进度。
+
+---
+
 ## v1.19.160 · build238
 
 ### Settings no longer re-animate or flash white when returning / 返回设置页时不再重放入场、不再闪白

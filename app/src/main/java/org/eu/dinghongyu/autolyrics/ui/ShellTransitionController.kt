@@ -85,7 +85,7 @@ import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
  * 一个**只被消费一次**的标记：[handoff]。
  *
  * Host 在 `LaunchedEffect` 里调 [consumeHandoff]，拿到 true 就
- * 只把 `displayed` 换掉 —— **不播动画**，并把 `sep` 复位（[snapToRest]）。
+ * 只把 `displayed` 换掉 —— **不播动画**，也不动 `sep`（v1.22.7）。
  * 这两步在同一帧完成，所以复位那个跳变不可见：换页后"当前页"已是新页，
  * `sep` 归 1 只是让 `x = +W·(1-1) = 0`，位置没动。
  */
@@ -196,10 +196,33 @@ class ShellTransitionController {
         isGestureDriven = swipeEdge != EDGE_NONE
         isBusy = isGestureDriven
 
-        if (!isGestureDriven) {
-            // 返回键：没有跟手过程，确保停在静止态
-            _sep = 1f
-        }
+        // ⚠️ **静止时**必须把起点置 1（v1.22.7）。
+        //
+        // 改前只在"返回键"（`!isGestureDriven`）时置 1，理由是
+        // "拖动手势会立刻用 onGestureProgress 覆盖它"。
+        //
+        // 但 v1.22.7 起转场收尾**不再复位 sep**（复位会造成一帧闪屏），
+        // 所以静止态 `sep` 可能停在 **0**。此时开始手势：
+        //
+        // ```
+        // composition: main=当前页, overlay=上一级, transitionLive=true
+        // 手势公式  : main x = +W·(1-sep) = +W·(1-0) = +W
+        // ⇒ 当前页被推到屏幕外，第一帧错位/空白
+        // ```
+        //
+        // `onGestureProgress` 的首次回调要等系统下一帧，中间那几帧可见。
+        //
+        // ## 但**不能无条件**置 1
+        //
+        // settle 动画跑到一半用户重按时（"可打断"），`sep` 可能是 0.4；
+        // 置 1 会把它重置，页面跳回原位再重来。
+        //
+        // 判据用 `isBusy`：静止时为 false，动画在跑时为 true。
+        // 必须在这里判断 —— 下面 `isBusy = isGestureDriven` 就把它改掉了。
+        if (!isBusy) _sep = 1f
+
+        isGestureDriven = swipeEdge != EDGE_NONE
+        isBusy = isGestureDriven
         return isGestureDriven
     }
 
@@ -334,7 +357,7 @@ class ShellTransitionController {
      * 否则从上一个残留值开始播会跳。
      *
      * ⚠️ 结束时**不**复位 `_sep`。复位由 `ShellTransitionHost` 在
-     * `consumeHandoff()` 分支里通过 [snapToRest] 完成 —— 那里与"换页"
+     * `consumeHandoff()` 分支里完成 —— 那里与"换页"
      * 同帧执行，才不会让旧页闪回。
      */
     fun playEnter(scope: CoroutineScope, onSettled: () -> Unit) {
@@ -355,25 +378,46 @@ class ShellTransitionController {
     }
 
     /**
-     * 把 `sep` 直接置回静止态（v1.22.3）。
+     * 把 `sep` 置回静止值 1（v1.22.3，v1.22.7 保留但**只给手势分支用**）。
      *
-     * **只能与"换页"在同一个 effect 体内调用。**
+     * ## 为什么只有手势分支需要它
      *
-     * 它做的是 `sep: 0 → 1`，而 `sep` 的含义依赖于"当前页"是谁：
+     * 主槽装的是谁，决定了静止态需要哪个 `sep`：
      *
-     * - 换页**前**调用：当前页仍是旧页 ⇒ 它从 +W 跳回 0，**满屏闪回**。
-     * - 换页**后**调用：当前页已是新页 ⇒ 新页从 +W 跳到 0？不对 ——
-     *   换页后 `displayed` = 新页，`sep` 还是 0 时它已经在 0 位，
-     *   置 1 会让它留在 0 位（因为公式 `x = +W·(1-1) = 0`）。
+     * | 分支 | 主槽装 | 公式 | 静止要求 |
+     * | --- | --- | --- | --- |
+     * | 点击 | 进入页 | `-W·sep` | `sep = 0` |
+     * | 手势 | 离开页 | `+W·(1-sep)` | `sep = 1` |
      *
-     * 也就是说：换页后再置 1，两层位置**都不变**，只是把"进度"这个
-     * 中间变量归零，供下一次转场使用。这正是我们要的。
+     * 点击分支里 `sep` 由 `animateTo(0)` 走到 0，本来就正确，
+     * **不要**在这里复位 —— 复位会让 overlay（离开页）跳回屏幕正中，
+     * 闪一下旧页。见 `ShellTransitionHost` 里 `playEnter` 收尾的说明。
+     *
+     * 手势分支里 `sep` 也是 0（`commit` 走到 0），但提交后主槽换成
+     * 上一级、公式变成 `+W·(1-sep)`，sep=0 会给 `+W`（屏幕外）——
+     * 所以**必须**在这里复位成 1，让新页落在 0 位。
      */
     fun snapToRest() {
         _sep = 1f
     }
 
-    /** 立即结束（首次组合时把画面摆正，并清掉一切残留状态）。 */
+    /**
+     * 立即结束（首次组合时把画面摆正，并清掉一切残留状态）。
+     *
+     * ## v1.22.7：收尾不再统一复位 `sep`
+     *
+     * 原来的实现在两个分支的收尾都调 `snapToRest()`，对点击分支是错的：
+     *
+     * ```
+     * 收尾帧：composition 仍是 main=新页 / overlay=旧页
+     *        但 sep 已同步改成 1
+     *        返回公式下 overlay 的 x = W·(1-1) = 0
+     *        ⇒ 旧页跳回正中盖满全屏，闪一下
+     * 下一帧：overlay 清空才恢复
+     * ```
+     *
+     * 这就是用户报的「已经完整显示了，又闪一下」。
+     */
     fun finishImmediately() {
         job?.cancel()
         // 让所有在飞的协程的 `finally` 都失效：它们的收尾会因代次不符被丢弃，

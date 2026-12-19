@@ -253,9 +253,21 @@ internal fun <T> ShellTransitionHost(
             val leaving = outgoing
             outgoing = null
             displayed = target
-            // sep 此刻还是 0。只有"当前页"已经变成新页之后再置 1，
-            // 新页的 x = +W·(1-1) = 0 才落在原位。
-            // 反过来（先置 1 再换页）就会让旧页闪回满屏。
+            // ⚠️ **手势分支必须复位 sep=1**（v1.22.7）。
+            //
+            // 两个分支对静止态的 `sep` 要求**相反**，因为主槽身份不同：
+            //
+            // | 分支 | 主槽装 | 公式 | 静止要求 |
+            // | --- | --- | --- | --- |
+            // | 点击 | 进入页 | `-W·sep` | sep=**0** |
+            // | 手势 | 离开页 | `+W·(1-sep)` | sep=**1** |
+            //
+            // 手势提交后 `displayed` 换成上一级，主槽公式变成
+            // `x = +W·(1-sep)`；此刻 sep 还是 0，会给 `+W`
+            // —— 刚切过来的页面被推到屏幕右侧外，整屏空白。
+            //
+            // 点击分支不动 sep 的原因见 `playEnter` 收尾处的说明：
+            // 那里不动才是对的，动了反而闪旧页。
             controller.snapToRest()
             latchedPreview = null
             // 手势一定代表"往回走"。这里显式写 false，而不是沿用
@@ -278,12 +290,29 @@ internal fun <T> ShellTransitionHost(
         displayed = target
 
         controller.playEnter(scope) {
-            // ⚠️ 这两个写入必须成对：动画结束时 sep = 0，
-            // 一旦清掉 outgoing，上层就变成「新页」，此时 sep=0 会把它
-            // 摆到 +W（屏外）→ 整屏空白。两者之间没有挂起点，
-            // Compose 在同一帧合并应用，所以不存在中间态。
+            // ⚠️ **只清 outgoing，不要动 `sep`**（v1.22.7）。
+            //
+            // 改前这里还调了 `snapToRest()`（把 sep 复位成 1）。
+            // 那会造成一帧"旧页闪回"：
+            //
+            // ```
+            // 收尾帧：composition 仍是 main=新页 / overlay=旧页
+            //        但 sep 已被同步改成 1
+            //        返回公式下 overlay 的 x = W·(1-1) = 0
+            //        ⇒ 旧页跳回屏幕正中、盖满全屏，闪一下
+            // 下一帧：composition 清空 overlay，才恢复
+            // ```
+            //
+            // 这就是用户报的「已经完整显示了，又闪一下」。
+            //
+            // 现在 sep 留在 0，静止态的公式本来就正确：
+            //   main(新页) x = -W·0 = 0      在 0 位 ✓
+            //   overlay 已为空               不渲染 ✓
+            // 于是收尾帧与动画末帧**像素完全一致**，清理不可见。
+            //
+            // 下一次转场开始时 `playEnter` 会 `_sep = 1f` 重置起点，
+            // 不需要在这里提前复位。
             outgoing = null
-            controller.snapToRest()
             // 只有 pop 才清：此时 `from` 已离开栈。
             // push 时 `from` 是父页，仍在栈里，清掉的话返回时
             // 它的 rememberSaveable（滚动位置、展开状态）就没了。
@@ -410,9 +439,13 @@ internal fun <T> ShellTransitionHost(
         // | 离开页·前进 | `0` | 0 | 0（不动） |
         // | 离开页·返回 | `+W·(1-sep)` | 0（就位） | +W（右外） |
         //
-        // 静止态（`!transitionLive`）一律 0：前进的进入页公式在 `sep=1`
-        // 会给 `+W`，而 `snapToRest()` 正是复位成 1 —— 不归零的话
-        // 每次前进结束都会把刚就位的新页推出屏幕。
+        // 静止态（`!transitionLive`）一律 0。
+        //
+        // 前进的进入页公式在 `sep=1` 会给 `+W`（屏幕外），而静止态
+        // 必须落在 0 —— 所以静止时不能走公式，只能强制归零。
+        //
+        // 这一条同时挡住了"收尾帧 sep 被改坏"的整类问题：
+        // 只要 overlay 已清空，静态判定就不再相信 sep。
 
         // ---- 副槽：overlay ----
         Box(

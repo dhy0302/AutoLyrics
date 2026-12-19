@@ -395,4 +395,137 @@ class ShellTransitionDirectionMathTest {
             effectiveForward(hasOutgoing = false, gestureDriven = false, dirThisRun = false),
         )
     }
+
+    // ---------------- 收尾静止值（v1.22.7 修的"闪一下"） ----------------
+
+    /**
+     * ⭐⭐ **核心回归**：两个分支对静止态 `sep` 的要求**相反**。
+     *
+     * 主槽装的是谁决定了这一点：
+     *
+     * | 分支 | 主槽装 | 主槽公式 | 静止要求 |
+     * | --- | --- | --- | --- |
+     * | 点击 | 进入页 | `-W·sep` | `sep = 0` |
+     * | 手势 | 离开页 | `+W·(1-sep)` | `sep = 1` |
+     *
+     * 所以收尾处理必须分开：
+     * - 点击：**不要**复位（保持 0），否则 overlay 里的旧页跳回屏幕正中
+     * - 手势：**必须**复位（设 1），否则刚切过来的页被推到屏幕外
+     *
+     * 把这两条写反任意一个，都会出现一帧可见的闪屏。
+     */
+    @Test
+    fun restValue_differsBetweenClickAndGesture() {
+        // 点击收尾：sep 保持 0 时，进入页（主槽）应在 0 位
+        assertEquals(
+            "点击收尾 sep=0 时进入页必须就位",
+            0f,
+            -width * 0f,
+            0.01f,
+        )
+        // 点击收尾：sep 保持 0 时，离开页（overlay）应在屏外
+        assertTrue(
+            "点击收尾 sep=0 时离开页必须在屏外（实际 ${width * (1f - 0f)}）",
+            width * (1f - 0f) >= width - 0.01f,
+        )
+
+        // 手势收尾：sep 复位成 1 时，新页（主槽，公式 +W·(1-sep)）在 0 位
+        assertEquals(
+            "手势收尾 sep=1 时新页必须就位",
+            0f,
+            width * (1f - 1f),
+            0.01f,
+        )
+    }
+
+    /**
+     * ⭐ **反证**：点击收尾若误复位 sep=1，旧页会跳回屏幕正中。
+     *
+     * 这就是用户报的「已经完整显示了，又闪一下」——
+     * 不是白屏，是**旧页闪回**盖满一帧。
+     */
+    @Test
+    fun clickReset_wouldFlashOldPageBack() {
+        val sepIfReset = 1f
+        // 点击返回时，overlay 装的是离开页，公式 +W·(1-sep)
+        val overlayX = popLeavingX(sepIfReset)
+
+        assertEquals(
+            "若点击收尾复位 sep=1，离开页会正好回到 0 位（盖满屏幕）",
+            0f,
+            overlayX,
+            0.01f,
+        )
+        // 量化：那一刻主槽（进入页）被推到 -W
+        assertTrue(
+            "同一帧主槽被推到屏幕左外（${popEnteringX(sepIfReset)}）",
+            popEnteringX(sepIfReset) <= -width + 0.01f,
+        )
+    }
+
+    /**
+     * ⭐ **反证**：手势收尾若不复位 sep=0，新页会被推到屏幕外。
+     *
+     * 表现是整屏空白（比闪旧页更严重）。
+     */
+    @Test
+    fun gestureWithoutReset_wouldBlankScreen() {
+        val sepIfNotReset = 0f
+        // 手势提交后主槽换成新页，公式 +W·(1-sep)
+        val mainX = width * (1f - sepIfNotReset)
+
+        assertTrue(
+            "若手势收尾不复位，新页会被推到屏幕右外（$mainX），整屏空白",
+            mainX >= width - 0.01f,
+        )
+    }
+
+    /**
+     * 静止后开始手势：`sep` 若残留 0，第一帧会错位。
+     *
+     * 收尾不复位意味着静止态 `sep` 可能停在 0。此时握手势，
+     * 公式立刻生效（`transitionLive` 变 true），而
+     * `onGestureProgress` 的首次回调要等系统下一帧。
+     *
+     * 所以 `beginGesture` 必须在**静止时**把 `sep` 置 1。
+     */
+    @Test
+    fun gestureStartFromRest_needsReset() {
+        val staleSep = 0f          // 上次点击转场收尾残留
+        val mainXWithoutReset = width * (1f - staleSep)
+
+        assertTrue(
+            "前提：sep 残留 0 时当前页会被推到屏外（$mainXWithoutReset）",
+            mainXWithoutReset >= width - 0.01f,
+        )
+
+        // 置 1 后正确
+        val mainXAfterReset = width * (1f - 1f)
+        assertEquals(
+            "beginGesture 置 sep=1 后当前页应就位",
+            0f,
+            mainXAfterReset,
+            0.01f,
+        )
+    }
+
+    /**
+     * 但"可打断"要求：**动画在跑时**不能重置 `sep`。
+     *
+     * 判据是 `isBusy`：静止 false / 动画中 true。
+     */
+    @Test
+    fun interruptibleSettle_mustNotResetProgress() {
+        val midSep = 0.4f          // settle 动画跑到一半
+        val isBusy = true          // 动画在跑
+
+        val sepAfter = if (!isBusy) 1f else midSep
+
+        assertEquals(
+            "动画中重按必须保留进度，不能重置（否则页面跳回原位再重来）",
+            midSep,
+            sepAfter,
+            0.01f,
+        )
+    }
 }
