@@ -29,6 +29,70 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.164 · build242
+
+### English lyrics keep their spaces (QQ Music) / QQ 音乐英文歌词不再粘连
+
+**English**
+
+English lyrics from the QQ Music source came out as one run-on token —
+`Ican'tdowntosoul`, `BreakingIfindtogo`, `Andyouknowyousayingtogo`. Because the
+line had no spaces, it also had no break points, so long lines were split
+mid-word and the tail landed on its own line (you would see `...belon` followed
+by a bare `e`).
+
+The spaces were never missing from the payload. QQ attaches the word separator
+to the **end of each word**:
+
+```
+[21711,4134]I (21711,478)came (22676,600)your (23532,137)soul(24405,801)
+            ↑ the trailing space of "I " is the separator
+```
+
+The parser called `trim()` on each word's text, which deleted exactly those
+separators. Joining then produced `Icameyourdangersoul`. Chinese lyrics were
+unaffected (no spaces to begin with), which is why this only ever showed up on
+English tracks.
+
+Word text is no longer trimmed. Line-leading and line-trailing whitespace is
+still removed, but only when something remains after trimming — a whitespace
+word can be real content, since the payload also uses spaces as *standalone*
+timed entries (`[0,7230]If(0,1205) (1205,1205)-(2410,1205)` — that space has its
+own timestamp). Trimming unconditionally would delete such an entry together
+with its timing.
+
+Verified against a real payload fetched from the live API
+(`scripts/qq_qrc_probe.py`): all 27 lines of "If" now render correctly, with no
+run-on words. Round-tripping through the disk cache (QRC → serialized KRC →
+re-read) preserves the spaces.
+
+**中文**
+
+QQ 音乐源的英文歌词会挤成一整串 —— `Ican'tdowntosoul`、`BreakingIfindtogo`、
+`Andyouknowyousayingtogo`。因为没有空格就没有断行点，长句还会被从词中间硬折行，
+尾巴单独占一行（表现为 `…belon` 后面跟一个 `e`）。
+
+空格从来不在载荷里缺席，是 QQ 把词间分隔符挂在**每个词的末尾**：
+
+```
+[21711,4134]I (21711,478)came (22676,600)your (23532,137)soul(24405,801)
+            ↑ "I " 的尾空格就是分隔符
+```
+
+解析器对每个词的文本调了 `trim()`，正好把这些分隔符删掉了，拼接后就成了
+`Icameyourdangersoul`。中文歌词不受影响（本来就不加空格），所以这个问题只在
+英文歌曲上暴露。
+
+现在不再对词文本做空白裁剪。行首/行尾的空白仍然会剥掉，但**只在剥完还非空时**才剥 ——
+空格词条本身可能是真实内容：载荷里空格也能是**带独立时间标签的条目**
+（`[0,7230]If(0,1205) (1205,1205)-(2410,1205)` 里那个空格有自己的时间戳）。
+无条件 trim 会把它连同时间一起删掉。
+
+已用真实接口抓取的载荷验证（`scripts/qq_qrc_probe.py`）："If" 的 27 行全部正确，
+没有粘连。磁盘缓存往返（QRC → 序列化成 KRC → 读回）也保留空格。
+
+---
+
 ## v1.19.163 · build241
 
 ### No more one-frame flash of the previous page / 上一页不再闪一帧

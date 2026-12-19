@@ -172,4 +172,91 @@ class NewSourcesTest {
         assertEquals("标签在前也要正确", "红豆生", lyric.lines[0].text)
         assertEquals("应保留 3 个字", 3, lyric.lines[0].words.size)
     }
+
+    /**
+     * ⭐⭐ **英文歌词词间空格必须保留**（v1.19.164 修的「Ican'tdowntosoul」）。
+     *
+     * ## 载荷的真实形态（2026-12-19 用 `scripts/qq_qrc_probe.py` 实测）
+     *
+     * ```
+     * [21711,4134]I (21711,478)came (22676,600)your (23532,137)soul(24405,801)
+     *             ↑ 空格挂在**词的尾部**
+     * ```
+     *
+     * 改前这里是 `m.groupValues[1].trim()`，把所有尾空格吃掉，
+     * 拼接结果就成了 `Icameyourdangersoul`。
+     *
+     * 中文歌词不受影响（本来不加空格），所以只在英文上暴露。
+     *
+     * ⚠️ 与 KRC 那条**不是同一个 bug**：KRC 把空格做成独立词条，
+     * 那里的坑是过滤掉纯空格词条；QRC 把空格挂在词尾，这里的坑是 trim。
+     * 共同判据只有一条：不能对词文本做空白裁剪。
+     */
+    @Test
+    fun qrcEnglish_keepsSpacesBetweenWords() {
+        val text = "[21711,4134]I (21711,478)came (22676,600)your (23532,137)soul(24405,801)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("应解析出一行", 1, lyric.lines.size)
+        assertEquals(
+            "英文词间空格必须保留（改前会粘成 Icameyourdangersoul）",
+            "I came your soul",
+            lyric.lines[0].text,
+        )
+        assertEquals("应保留 4 个词", 4, lyric.lines[0].words.size)
+        assertEquals("第一个词必须带尾空格", "I ", lyric.lines[0].words[0].text)
+    }
+
+    /**
+     * **带独立时间标签的空格词条**不能被当成"行首空白"删掉。
+     *
+     * 真实载荷里空格可以是独立词条：
+     * ```
+     * [0,7230]If(0,1205) (1205,1205)-(2410,1205)
+     *             ↑ 这个空格有自己的时间
+     * ```
+     *
+     * 若把"整行文本首尾 trim"当修法，这类行首空格词条会连时间一起丢。
+     * 现在的判据只看"第一个标签之前那段是不是纯空白"，不碰词条本身。
+     */
+    @Test
+    fun qrcStandaloneSpaceWord_keepsItsTiming() {
+        val text = "[0,7230]If(0,1205) (1205,1205)-(2410,1205)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("应解析出一行", 1, lyric.lines.size)
+        assertEquals("独立空格词条要保留", "If -", lyric.lines[0].text)
+        assertEquals("应有 3 个词条（If / 空格 / -）", 3, lyric.lines[0].words.size)
+        assertEquals("空格词条文本", " ", lyric.lines[0].words[1].text)
+        assertEquals("空格词条时间", 1205L, lyric.lines[0].words[1].startMs)
+        // 再补一个含中文的完整行，确认空格词条在多词条时也不丢
+        val full = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(
+            "[0,7230]If(0,1205) (1205,1205)-(2410,1205) (3615,1205)丁(4820,1205)可(6025,1205)",
+            null, "qq",
+        )
+        assertEquals("多词条行的文本", "If - 丁可", full.lines[0].text)
+        assertEquals("多词条行应有 6 个词条", 6, full.lines[0].words.size)
+    }
+
+    /**
+     * 行头标签前的多余空白仍要剥掉 —— 它没有时间归属、也不是词间分隔。
+     */
+    @Test
+    fun qrcLeadingBlankBeforeFirstWord_isDropped() {
+        val text = "[0,3000]   I(0,300) am(300,300)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("行头空白不该进入歌词", "I am", lyric.lines[0].text)
+    }
+
+    /**
+     * 中文歌词不能被这条逻辑影响（回归守卫）。
+     */
+    @Test
+    fun qrcChinese_isUnaffected() {
+        val text = "[0,3000]我(0,300)是(300,280)谁(580,300)"
+        val lyric = org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser.parse(text, null, "qq")
+        assertEquals("中文不能凭空多出空格", "我是谁", lyric.lines[0].text)
+        assertTrue(
+            "逐字文本里不该有空格（实际 ${lyric.lines[0].words.map { it.text }}）",
+            lyric.lines[0].words.none { it.text.contains(' ') },
+        )
+    }
 }

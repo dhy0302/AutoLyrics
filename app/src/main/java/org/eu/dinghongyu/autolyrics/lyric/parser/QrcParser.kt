@@ -181,9 +181,39 @@ object QrcParser {
     /**
      * 「文字在前」的逐字解析（QQ QRC）。
      *
-     * 每个时间标签的**前缀文本**才是它对应的字。行末若还有未打标签的
-     * 文字，按上一段的处理方式无法定位时间，直接并入最后一个字，
-     * 避免整段丢掉。
+     * # ⚠️ 词文本**绝对不能 `trim()`**（英文单词粘连的唯一来源）
+     *
+     * QQ 的英文载荷里，词与词之间的空格是**挂在词的尾部**的：
+     *
+     * ```
+     * [21711,4134]I (21711,478)came (22676,600)your (23532,137)danger (23669,736)soul(24405,801)
+     *             ↑ "I "、'came '、'your '、'danger ' 的尾空格就是词间分隔
+     * ```
+     *
+     * ## 改前为什么丢空格
+     *
+     * v1.19.163 及之前，这一行是 `m.groupValues[1].trim()`：
+     *
+     * ```
+     * words = ["I", "came", "your", "danger", "soul"]
+     * text  = joinToString("") = "Icameyourdangersoul"
+     * ```
+     *
+     * 用户看到的就是「Ican'tdowntosoul」「BreakingIfindtogo」这种整行粘连。
+     * 中文歌词不受影响（中文本来不加空格），所以这个缺陷只在英文/日文
+     * 罗马音歌词上暴露。
+     *
+     * ⚠️ 这与 `KrcParser` 那条**不是同一个 bug**：KRC 是把空格做成**独立词条**
+     *（`<176,176,0> <352,176,0>In`），那里的坑是把纯空格词条过滤掉；
+     * QRC 是把空格**挂在词尾**，这里的坑是 trim 掉。两者要分别守住，
+     * 只有一个判据相同：**不能对词文本做空白裁剪**。
+     *
+     * ## 那什么该剥
+     *
+     * 行首/行尾的空白没有语义（行首没有"上一个词"，行尾没有"下一个词"），
+     * 但它**可能和第一个词共用同一个词条**，也可能自己就是内容（见
+     * [parseTextBeforeTag] 里那段注释）。判据只有一条：
+     * **剥完还非空才剥**。这样既清掉行头杂质，又不吃掉带时间标签的空格词条。
      */
     private fun parseTextBeforeTag(body: String, lineStart: Long, lineDuration: Long): ParsedLine {
         val matches = WORD_BEFORE.findAll(body).toList()
@@ -191,7 +221,8 @@ object QrcParser {
 
         val items = ArrayList<Triple<Long, Long, String>>(matches.size)
         for (m in matches) {
-            val text = m.groupValues[1].trim()
+            // ⚠️ 不 trim：尾空格是词间分隔符（见方法注释）。
+            val text = m.groupValues[1]
             val start = m.groupValues[2].toLongOrNull() ?: continue
             val duration = m.groupValues[3].toLongOrNull() ?: 0L
             items += Triple(start, duration, text)
@@ -200,10 +231,43 @@ object QrcParser {
 
         // 行末未打标签的尾巴：挂到最后一个字上，否则又丢一个词
         val lastMatchEnd = matches.last().range.last + 1
-        val tail = if (lastMatchEnd < body.length) body.substring(lastMatchEnd).trim() else ""
+        val tail = if (lastMatchEnd < body.length) body.substring(lastMatchEnd) else ""
         if (tail.isNotEmpty()) {
             val last = items.last()
             items[items.size - 1] = Triple(last.first, last.second, last.third + tail)
+        }
+
+        // ---- 整行首尾的空白：有条件地剥 ----
+        //
+        // 行首/行尾的空白没有语义（行首没有"上一个词"，行尾没有"下一个词"）。
+        // 但它可能和第一个词共用同一个词条：
+        //
+        // ```
+        // [0,3000]   I(0,300) am(300,300)
+        //          ↑ 这三个空格和 "I" 一起被 `[^<(]*` 捕获成 "   I"
+        // ```
+        //
+        // ## ⚠️ 判据必须是"剥完还非空"
+        //
+        // 因为纯空白词条**可能是真实内容**——载荷里空格可以有独立的时间标签：
+        //
+        // ```
+        // [0,7230]If(0,1205) (1205,1205)-(2410,1205)
+        //                    ↑ 这个空格有自己的时间，是行内容的一部分
+        // ```
+        //
+        // 若无条件 trim，这类词条会变成空串；再配一句"空串就删掉"，
+        // 它连时间一起消失。`isNotEmpty()` 这个判据同时守住两件事：
+        // 剥得掉行首杂质，又不吃掉真实的空格词条。
+        if (items.isNotEmpty()) {
+            val f = items.first()
+            val fs = f.third.trimStart()
+            if (fs.isNotEmpty()) items[0] = Triple(f.first, f.second, fs)
+
+            val li = items.size - 1
+            val l = items[li]
+            val ls = l.third.trimEnd()
+            if (ls.isNotEmpty()) items[li] = Triple(l.first, l.second, ls)
         }
 
         val target = lineStart + lineDuration
