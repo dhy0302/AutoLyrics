@@ -431,108 +431,12 @@ jobs:
           # 若仍超时，说明该 runner 规格下不可行，应删步骤而不是无限调大。
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # script: 由 emulator-runner 逐行交给 `/usr/bin/sh -c` 执行 ——
+          # 不支持跨行续行、变量不跨行、if/while 全部失效。
+          # 所以真正的逻辑放在 scripts/run_instrumentation.sh 里，
+          # 这里只负责调用（理由与实测记录见该文件头部注释）。
           script: |
-            set -e
-            echo "模拟器已就绪，确认设备在线…"
-            adb devices
-            adb wait-for-device
-
-            # packages 列表是"APK 到底装上没"的唯一直接证据。
-            # 出问题时先看这几行，比猜 UTP 内部状态快得多。
-            echo "=== 已安装 instrumentation（跑测试前）==="
-            adb shell pm list instrumentation || true
-
-            echo "运行 connectedDebugAndroidTest…"
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace || RC=$?
-
-            # ---- v1.19.174：UTP 静默"发现 0 个测试"的兜底 ----
-            #
-            # ## 为什么需要这一段（实测记录）
-            #
-            # 2026-12-19 15:24 ~ 16:44 连续 5 次构建：模拟器正常启动、
-            # `adb devices` 显示 `emulator-5554 device`、JVM 单测 567 条全通过，
-            # 但 `connectedDebugAndroidTest` 只跑 2~3 秒就 BUILD SUCCESSFUL，
-            # 产出的 TEST-*.xml 是 `tests="0"`，
-            # `test-result.pb` 只有 156 字节（成功时是 16.7KB，含 49 个 testsuite），
-            # 且**一个 logcat 文件都没生成**。
-            #
-            # 结论：UTP 连上了设备、记录了设备信息，然后**测试发现返回空集**，
-            # 直接把这次运行判为成功。success 那次同一个任务是 17.6 秒。
-            #
-            # 这是 AGP 9.x 的 UTP 在 CI 上的偶发行为，不是本项目配置错误
-            #（runner、依赖、49 个用例、sourceSets 全部核对过）。
-            # 真正的问题是：**它静默成功，不报错**。
-            #
-            # 所以这里显式检查条数，为 0 就绕开 UTP、用 `am instrument`
-            # 直接驱动 runner 重跑一次 —— 这条路只依赖 adb，
-            # 不经过 UTP 的发现阶段，能拿到真实结果（成功或真实失败）。
-            XML=$(find app/build/outputs/androidTest-results/connected \
-                  -name "TEST-*.xml" 2>/dev/null | head -1)
-            RAN=0
-            if [ -n "$XML" ] && [ -e "$XML" ]; then
-              RAN=$(grep -o 'tests="[0-9]*"' "$XML" | head -1 | grep -o '[0-9]*' || echo 0)
-            fi
-            echo "UTP 报告条数：${RAN:-0}"
-
-            if [ "${RAN:-0}" -eq 0 ]; then
-              echo "::warning::UTP 未发现任何测试（tests=0），改用 am instrument 直接执行"
-              echo "=== 已安装 instrumentation（重试前）==="
-              adb shell pm list instrumentation || true
-              echo "=== 直接驱动 AndroidJUnitRunner ==="
-
-              # ⚠️ 不用管道 + PIPESTATUS。
-              #
-              # 这个 script 由 emulator-runner 逐行交给 `/usr/bin/sh -c` 执行，
-              # 而 GitHub 的 ubuntu 上 `/usr/bin/sh` 是 **dash** ——
-              # dash 没有数组，`${PIPESTATUS[0]}` 会展开成空串，
-              # 随后的 `[ "" -ne 0 ]` 直接报 "integer expression expected"，
-              # 兜底逻辑会自己崩掉。
-              #
-              # 改成重定向 + 事后 cat：多一行，但对任何 POSIX shell 都成立。
-              set +e
-              adb shell am instrument -w -r \
-                org.eu.dinghongyu.autolyrics.test/androidx.test.runner.AndroidJUnitRunner \
-                > app/build/androidtest-am-instrument.txt 2>&1
-              AM_RC=$?
-              set -e
-              cat app/build/androidtest-am-instrument.txt
-              echo "am instrument 退出码：$AM_RC"
-
-              # 判据一：找不到 instrumentation —— 测试 APK 根本没装上。
-              # 这是"配置/安装"问题，与用例无关，必须说清楚。
-              if grep -q "INSTRUMENTATION_FAILED" app/build/androidtest-am-instrument.txt; then
-                echo "::error::测试 APK 未安装到设备（见上方 INSTRUMENTATION_FAILED）—— 检查 packageDebugAndroidTest 与安装步骤"
-                exit 1
-              fi
-
-              # 判据二：进程崩溃 / 整体未完成。
-              if ! grep -q "INSTRUMENTATION_CODE" app/build/androidtest-am-instrument.txt; then
-                echo "::error::am instrument 未正常结束（无 INSTRUMENTATION_CODE），退出码 $AM_RC"
-                exit 1
-              fi
-
-              # 判据三：有失败用例（-1/-2 是失败与错误）。
-              if grep -qE "^INSTRUMENTATION_STATUS_CODE: -[12]" app/build/androidtest-am-instrument.txt; then
-                echo "::error::am instrument 报告用例失败（见上方 FAILED 明细）"
-                grep -E "INSTRUMENTATION_STATUS: (class|test|stack)=" app/build/androidtest-am-instrument.txt || true
-                exit 1
-              fi
-
-              # INSTRUMENTATION_CODE: -1 表示"跑完了但有失败"，
-              # 即使没有逐条 -2 也要当失败处理。
-              if grep -qE "^INSTRUMENTATION_CODE: -1" app/build/androidtest-am-instrument.txt; then
-                echo "::error::am instrument 整体结果为失败（INSTRUMENTATION_CODE: -1）"
-                exit 1
-              fi
-              echo "am instrument 直接执行成功（INSTRUMENTATION_CODE: -1 之外）"
-            fi
-
-            # 走到这里：要么 UTP 正常跑了，要么 am instrument 兜底跑通了。
-            # 若 gradle 自身失败（RC 非 0）且不是 0 条问题，仍要如实失败。
-            if [ -n "${RC:-}" ] && [ "$RC" -ne 0 ] && [ "${RAN:-0}" -ne 0 ]; then
-              echo "::error::connectedDebugAndroidTest 失败（退出码 $RC）"
-              exit "$RC"
-            fi
+            sh scripts/run_instrumentation.sh
 
       # 上传 instrumentation 测试报告。失败时尤其需要——否则只能看到
       # "There were failing tests" 而不知道是哪个断言。
@@ -550,13 +454,16 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: androidtest-report
+          # v1.19.174：额外收两个纯文本现场。
+          # `am instrument -r` 的输出含全部状态码，比 protobuf 报告更易读；
+          # gradle 日志用来区分「UTP 发现为空」与「安装/编译失败」。
+          # ⚠️ path 是 YAML 多行字面值，里面**不能写注释** ——
+          # `#` 会被当成 glob 模式，触发 "no files found" 告警。
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
-            # v1.19.174：兜底路径的原始输出也要留。
-            # `am instrument -r` 的输出是纯文本、含全部状态码，
-            # 比 protobuf 报告更易读 —— 排查"到底跑了几条"时它是第一手证据。
             app/build/androidtest-am-instrument.txt
+            app/build/androidtest-gradle.txt
           if-no-files-found: warn
           retention-days: 7
 

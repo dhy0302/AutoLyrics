@@ -29,6 +29,85 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.175 · build253
+
+### CI fix: the instrumentation fallback itself was broken / CI 修复：兜底脚本自己没能跑起来
+
+**English**
+
+No app behaviour changed. build252 added the fallback for "UTP discovered zero
+tests", but the script never ran:
+
+```
+[command]/usr/bin/sh -c XML=$(find app/build/outputs/androidTest-results/connected \
+/usr/bin/sh: 1: Syntax error: end of file unexpected (expecting ")")
+```
+
+`reactivecircus/android-emulator-runner` hands **each line** of `script:` to
+`/usr/bin/sh -c` separately. So a multi-line command does not exist there: no
+line continuations, no variables across lines, no `if` blocks spanning lines.
+`set -e` on its own line does nothing for the next one.
+
+The logic now lives in `scripts/run_instrumentation.sh` and the workflow only
+calls `sh scripts/run_instrumentation.sh`. That removes the constraint entirely
+and makes the script testable locally with dash.
+
+Two real defects found by testing it that way:
+
+- **`INSTRUMENTATION_CODE: -1` was treated as failure.** It is not: `-1` is
+  `RESULT_OK` in Android, so it appears on a fully passing run. The first version
+  would have failed every green run. The verdict now comes from the exit code of
+  `am instrument -w`, plus per-test `-1/-2` statuses, plus a check that at least
+  one test actually started.
+- **A gradle failure with zero UTP results was silently forgiven.** If gradle
+  failed because the APK could not be installed or compiled, running the fallback
+  and reporting success would claim the tests passed on code that never ran.
+  Gradle's log is now scanned for install/compile signatures first, and those
+  failures abort before the fallback.
+
+Verified with fake `adb`/`gradlew` under dash across nine scenarios: healthy UTP,
+zero-count fallback, gradle-failed-with-zero-count, gradle-failed-with-results,
+install failure, compile failure, empty instrumentation output, test failure, and
+missing test APK. Each yields the intended exit code.
+
+Also fixed: the artifact `path:` block contained `#` comment lines. `path` is a
+YAML literal block, so those were parsed as glob patterns.
+
+**中文**
+
+App 行为无变化。build252 加了"UTP 发现 0 条"的兜底，但脚本根本没跑起来：
+
+```
+[command]/usr/bin/sh -c XML=$(find app/build/outputs/androidTest-results/connected \
+/usr/bin/sh: 1: Syntax error: end of file unexpected (expecting ")")
+```
+
+`reactivecircus/android-emulator-runner` 把 `script:` 的**每一行**分别交给
+`/usr/bin/sh -c`。也就是说多行命令在那里不存在：不能续行、变量不跨行、
+跨行的 `if` 块全部失效，`set -e` 单独一行对下一行也不起作用。
+
+现在逻辑放进 `scripts/run_instrumentation.sh`，工作流只调
+`sh scripts/run_instrumentation.sh`。限制彻底消失，也让脚本能在本地用 dash 实测。
+
+用这种方式测出了两个真缺陷：
+
+- **把 `INSTRUMENTATION_CODE: -1` 当成失败。** 它不是 —— `-1` 在 Android 里是
+  `RESULT_OK`，全部通过时也会出现。首版会让每一次绿色的运行都报错。
+  现在结论来自 `am instrument -w` 的退出码、逐条 `-1/-2` 状态，
+  以及"至少有一条测试真的启动了"这一项。
+- **gradle 失败但 UTP 0 条时被静默放过。** 若 gradle 是因为 APK 装不上或编译
+  不过而失败，跑兜底再报成功，等于宣称测试在从未运行过的代码上通过了。
+  现在先扫描 gradle 日志里的安装/编译特征，命中就在兜底之前中止。
+
+已在本地用假 `adb`/`gradlew` 配 dash 验证九个场景：UTP 正常、0 条兜底、
+gradle 失败且 0 条、gradle 失败但有结果、安装失败、编译失败、
+instrumentation 输出为空、用例失败、测试 APK 未安装。每种都给出预期退出码。
+
+顺带修掉：artifact 的 `path:` 块里有 `#` 注释行。`path` 是 YAML 字面块，
+那几行会被当成 glob 模式。
+
+---
+
 ## v1.19.174 · build252
 
 ### CI: the instrumentation step now tells you why it ran zero tests / CI：平台测试跑 0 条时会说明原因
