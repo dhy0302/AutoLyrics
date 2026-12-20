@@ -302,6 +302,18 @@ fun DebugScreen(modifier: Modifier = Modifier) {
         // 任务书 G 阶段要求先建基准再谈优化。数据来自 LyricPerfTrace，
         // 只记录最近一次 load 的端到端时间与命中阶段（mem/disk/net/forced）。
         //
+        // v1.19.189（任务书 3.3）：`parse` 段现在**真的有数据了**。
+        //
+        // 改前 `recordParse()` 零调用点，这一行永远是 `parse -`——
+        // 一个永远没数据字段比没有更糟：它让人以为"解析很快、不是瓶颈"，
+        // 实际上根本没测过。
+        //
+        // 现在的语义（见 LyricPerfTrace.beginLoad 的 KDoc）：
+        //  · `parse 9ms` → 这次从网络载荷现场解析花了 9ms
+        //  · `parse -`   → 这次**没有现场解析**（命中缓存），不是"上次的残留"
+        //
+        // 所以看到 `mem` + `parse -` 是正确且有意义的状态，不是 bug。
+        //
         // 放在折叠标题上方而不是里面：耗时是最常看的一行，
         // 藏进折叠区会让人每次都要多点一下。
         Text(

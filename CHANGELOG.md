@@ -29,6 +29,95 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.189 · build267
+
+### Forced cache writes now respect the cache epoch / 强制来源缓存写入接入代号保护
+
+**English**
+
+Clearing the cache while a pinned-source fetch is in flight left that result in
+the memory cache. The disk side was already guarded — `writeCache()` goes
+through `CacheEpochGuard.writeIfCurrent` — but the memory write on the forced
+path was unconditional:
+
+```kotlin
+memoryPut(forcedKey, result)   // before: no epoch check
+```
+
+So the same clear action was honoured by the disk and ignored by memory. Switch
+back to that track and the lyrics were still there, which reads as "clearing the
+cache did nothing".
+
+Two more instances of the same shape were fixed: the disk-hit back-fill on both
+the forced and the automatic path also wrote to memory unconditionally. A read
+that started before a clear could hand its result to memory *after* the clear had
+emptied both layers.
+
+All four memory writes now go through `writeIfCurrent`. This only decides
+*whether the result is cached* — the result itself is still returned and shown,
+so a clear never breaks the current screen.
+
+The admission rules for the two paths were also merged into one testable
+function, `memoryAdmission(result, forced)`. They differ on purpose — pinning a
+source and getting plain text should cache it, while automatic search must not
+cache plain text or it will never look for a timed source — but the difference is
+now declared in one place instead of two separate `if` conditions that could
+drift apart unnoticed.
+
+### Parse timing actually records something / 解析耗时真正有数据
+
+**English**
+
+`LyricPerfTrace.recordParse()` had zero call sites: the debug screen's `parse`
+field always showed `-`. A diagnostic that never has data is worse than no
+diagnostic — it suggests parsing is fast when it was never measured.
+
+It is now recorded at the one place that genuinely parses a network payload into
+a `Lyric` (`RawFormat` dispatch, including the word-level→line-level fallback).
+Cached reads are deliberately excluded: their deserialisation is already counted
+in the disk stage, and writing it here too would produce a number with mixed
+meaning.
+
+`beginLoad()` was added to clear the previous parse time at the start of each
+load. Without it a cache hit would keep showing the previous run's `parse 40ms`,
+claiming a cost that this load never paid.
+
+**中文**
+
+pin 状态下取词在途时清理缓存，结果仍会留在内存缓存里。磁盘那边本来就有保护
+——`writeCache()` 走 `CacheEpochGuard.writeIfCurrent`——但 forced 路径的内存写入
+是无条件的：
+
+```kotlin
+memoryPut(forcedKey, result)   // 修复前：没有代号校验
+```
+
+于是同一个清理动作，磁盘遵守、内存忽略。切回那首歌歌词还在，看起来就是
+「清理没生效」。
+
+同形态的另外两处也一并修了：forced 与自动路径的**磁盘命中回填**同样是无条件
+写内存。清理前发起的读，可能在清理把两层都清空**之后**才把结果填回去。
+
+四处内存写入现在都走 `writeIfCurrent`。它只决定**结果要不要进缓存**——
+结果本身照常返回并显示，所以清理永远不会打断当前画面。
+
+两条路径的准入规则也合并成了一个可测试函数 `memoryAdmission(result, forced)`。
+它们本来就该不同——pin 一个源拿到纯文本就该缓存，而自动搜索不能缓存纯文本，
+否则永远找不到带时间轴的源——但差异现在声明在一处，而不是两个可能悄悄分叉的
+`if` 里。
+
+`LyricPerfTrace.recordParse()` 此前零调用点，调试页的 `parse` 永远显示 `-`。
+一个永远没有数据的诊断比没有更糟：它暗示解析很快，而实际上从没测过。
+
+现在记录在唯一真正把网络载荷解析成 `Lyric` 的地方（`RawFormat` 分派，
+含逐字→整行的回退）。缓存读**故意不计**：反序列化已经算在磁盘阶段里，
+再记一次会得到一个语义混合的数字。
+
+新增 `beginLoad()`，在每次 load 开始时清掉上一轮的解析耗时。没有它的话，
+缓存命中会继续显示上一次的 `parse 40ms`，声称一个这次根本没付出的成本。
+
+---
+
 ## v1.19.188 · build266
 
 ### Registered weights now match the slider / 登记字重与滑条档位对齐

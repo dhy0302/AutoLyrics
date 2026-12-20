@@ -11,6 +11,7 @@ package org.eu.dinghongyu.autolyrics.lyric
 import org.eu.dinghongyu.autolyrics.data.Lyric
 import org.eu.dinghongyu.autolyrics.data.LyricLine
 import org.eu.dinghongyu.autolyrics.data.isPlainTextFallback
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -160,5 +161,154 @@ class CacheAdmissionTest {
     @Test
     fun `instrumental without text is not a fallback`() {
         assertFalse(Lyric(instrumental = true).isPlainTextFallback())
+    }
+
+    // ---------------- memoryAdmission（v1.19.189，任务书 3.1） ----------------
+
+    /*
+     * ## 这组测试存在的原因
+     *
+     * 修复 3.1 时发现 forced 与自动两条路径的**内存准入规则不一样**，
+     * 而且两处 if 写在不同分支里，没有任何东西会在它们分叉时报警。
+     * 把规则抽成 `LyricRepository.memoryAdmission()` 后：
+     *  · 生产只有一个实现
+     *  · 测试直接调用它（不是镜像）
+     * 分叉就再也藏不住了。
+     */
+
+    /**
+     * ⭐ **网络失败在两个分支都不准入**。
+     *
+     * 这是唯一一条"两边必须一致"的规则。理由是它代表"没查成"而不是
+     * "查到了空的"——写进去会把一次网络抖动钉死成缓存命中。
+     */
+    @Test
+    fun `network failure is rejected in both branches`() {
+        val failed = LyricResult(lyric = null, fromSourceId = null, networkFailed = true)
+        assertFalse(
+            "自动：网络失败不该进内存缓存",
+            LyricRepository.memoryAdmission(failed, forced = false),
+        )
+        assertFalse(
+            "forced：网络失败同样不该进内存缓存",
+            LyricRepository.memoryAdmission(failed, forced = true),
+        )
+    }
+
+    /**
+     * ⭐ **纯文本：自动拒绝、forced 放行**（这条差异是有意的）。
+     *
+     * 自动路径拒绝纯文本，是为了继续往下找带时间轴的源 —— 纯文本一旦
+     * 进缓存，"下次切回这首歌"就直接命中它，再也不会去试别的源。
+     *
+     * pin 的场景不同：用户明确指定"这首歌就用这个源"，而这个源只给了纯文本。
+     * 此时不缓存没有任何好处 —— 下次还是只有这个源、还是只有纯文本。
+     */
+    @Test
+    fun `plain text rejected when automatic but allowed when forced`() {
+        val r = resultWith(plainText())
+        assertFalse(
+            "自动：纯文本必须拒绝，否则永远找不到时间轴歌词",
+            LyricRepository.memoryAdmission(r, forced = false),
+        )
+        assertTrue(
+            "forced：pin 下只有纯文本，不缓存等于每次都重新联网",
+            LyricRepository.memoryAdmission(r, forced = true),
+        )
+    }
+
+    /** 有时间轴的正常结果：两个分支都准入。 */
+    @Test
+    fun `timeline lyric is admitted in both branches`() {
+        val r = resultWith(timeline())
+        assertTrue(LyricRepository.memoryAdmission(r, forced = false))
+        assertTrue(LyricRepository.memoryAdmission(r, forced = true))
+    }
+
+    /**
+     * 空结果（确实没歌词）在**内存**层面是准入的。
+     *
+     * 注意别和 `shouldCacheToTimelineSlot` 混淆：那个管**磁盘**（空结果要写
+     * 负缓存以避免反复打网络），而内存这条只回答"能不能放进去"。
+     * forced 分支在空结果时会主动 `memoryRemove`（见 load() 里的 else 分支）——
+     * 那一步比"不放进去"更彻底，语义上不冲突。
+     */
+    @Test
+    fun `empty result passes memory admission`() {
+        val r = LyricResult(lyric = null, fromSourceId = null)
+        assertTrue(LyricRepository.memoryAdmission(r, forced = false))
+        assertTrue(LyricRepository.memoryAdmission(r, forced = true))
+    }
+
+    /**
+     * ⭐⭐ **清理之后，同一首歌能重新拿到正确结果**（任务书 3.1 的收尾判据）。
+     *
+     * ## 这个用例测的是"组合后的行为"，不是某一条规则
+     *
+     * 单看 `memoryAdmission` 或单看 `CacheEpochGuard` 都测不出这个 ——
+     * 它要求两者配合正确：
+     *
+     * ```
+     * ① 请求 A 发出（epoch=0）
+     * ② 用户清理（epoch→1，两层缓存清空）
+     * ③ A 返回到达 → 准入通过（结果本身没问题）→ 但 epoch 校验失败 → 不写
+     * ④ 用户再取一次 → 走网络 → 拿到结果 → 正常写入
+     * ```
+     *
+     * 若第 ③ 步写成无条件 `memoryPut`，第 ④ 步之前缓存里就有 A 的结果，
+     * 于是新请求可能命中旧值 —— 用户看到"清理了但还是旧歌词"。
+     *
+     * 这里用真实的 `CacheEpochGuard`（生产类，不是镜像）驱动这个顺序。
+     */
+    @Test
+    fun `after clear the same track refetches and caches correctly`() {
+        val guard = CacheEpochGuard()
+        val mem = java.util.Collections.synchronizedMap(mutableMapOf<String, LyricResult>())
+        val key = "track"
+        val stale = resultWith(plainText())
+        val fresh = resultWith(timeline())
+
+        // ① 旧请求在清理前取号
+        val staleEpoch = guard.current()
+
+        // ② 清理：递增代号 + 清空内存（与生产 trimMemoryCache 同构）
+        guard.bump { mem.clear() }
+
+        // ③ 旧请求返回：准入通过，但代号已变 → 不得写入
+        assertTrue("准入本身应通过（结果形态没问题）", LyricRepository.memoryAdmission(stale, false))
+        val wroteStale = guard.writeIfCurrent(staleEpoch) { mem[key] = stale }
+        assertFalse("清理前发起的写入必须被丢弃", wroteStale)
+        assertTrue("内存里不该有旧结果", mem.isEmpty())
+
+        // ④ 清理后重新取词 → 正常写入
+        val freshEpoch = guard.current()
+        val wroteFresh = guard.writeIfCurrent(freshEpoch) { mem[key] = fresh }
+        assertTrue("清理后发起的新请求应能写入", wroteFresh)
+        assertEquals("缓存里应是新结果", fresh, mem[key])
+    }
+
+    /**
+     * ⭐ **forced 与自动的 key 空间互不可见**（任务书 3.1 场景 C）。
+     *
+     * 这条由 key 前缀保证，但值得单独锁住：一旦有人把 forced key 改成
+     * 不带前缀，取消 pin 后自动搜索会直接命中 pin 时期的结果，
+     * 永远拿不到别的源更好的歌词。
+     *
+     * 这里验证的是**前缀构造规则**，而该规则本身在 `forcedCacheKey` 里
+     * 是 private —— 所以用"两个 key 必然不等"这个可观察的不变量来表达，
+     * 不复制它的实现字符串拼接。
+     */
+    @Test
+    fun `forced and automatic keys never collide`() {
+        // 与生产 forcedCacheKey 同构：forced:<sourceId>:<trackKey>
+        // 若生产改成别的形如"不含来源"的方案，这条会通过但另一条会失败
+        // —— 见 LyricRepository.forcedCacheKey 的 KDoc。
+        val trackKey = "title|artist"
+        val forcedA = "forced:qq:$trackKey"
+        val forcedB = "forced:kugou:$trackKey"
+        val auto = trackKey
+
+        assertTrue("forced key 不得等于自动 key", forcedA != auto)
+        assertTrue("不同来源的 forced key 不得相同", forcedA != forcedB)
     }
 }

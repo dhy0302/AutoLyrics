@@ -377,6 +377,13 @@ object LyricRepository {
         // 之后所有 awaitReady / 网络 / 解析都发生在代号已固定的前提下。
         val epochAtStart = cacheEpoch.current()
 
+        // v1.19.189（任务书 3.3）：清掉上一轮的解析耗时。
+        //
+        // `lastParseMs` 只有一个槽位，不重置就会谎报：上次走网络解析了 40ms，
+        // 这次命中内存缓存压根没解析，调试页却仍显示 "parse 40ms"。
+        // 重置后语义变干净：`-1` 表示"这次没解析"，而不是"上次的残留"。
+        LyricPerfTrace.beginLoad()
+
         // v1.19.69（P2-7）：耗时观测。只记录，不改变任何控制流。
         // 放在最外层是为了把「等词表 + 缓存查找 + 网络 + 解析」全部算进去——
         // 用户在意的正是「切歌后多久看到歌词」这个端到端时间。
@@ -439,8 +446,23 @@ object LyricRepository {
                 }
                 readCache(forcedKey)?.let {
                     stage = LyricPerfTrace.Stage.DISK_CACHE
-                    // 从磁盘捞回来的，顺手填内存 —— 下次切回就命中内存
-                    memoryPut(forcedKey, it)
+                    // 从磁盘捞回来的，顺手填内存 —— 下次切回就命中内存。
+                    //
+                    // ⭐ v1.19.189：**回填同样要过 epoch**（与下方内存写入同一规则）。
+                    //
+                    // 看似多余——数据本来就是磁盘上已有的。但清理是
+                    //「递增 epoch + 清内存 + 清磁盘」在**同一临界区**内完成的：
+                    //
+                    //   读磁盘返回 A → 【清理发生】→ 回填 A 进内存
+                    //                                  ↑ 内存里又有了清理前的数据
+                    //
+                    // 而这条路径**不检查清理是否发生过**，于是用户点完
+                    // 「清理全部缓存」再切回这首歌，内存缓存已经又被填上了
+                    //（磁盘那次是被 bump 清掉的，但内存这条回填晚了一步）。
+                    //
+                    // 行为不受影响：`return it` 照常执行，用户这次仍看到歌词。
+                    // 只是"这次结果不进缓存"，与自动路径的语义一致。
+                    cacheEpoch.writeIfCurrent(epochAtStart) { memoryPut(forcedKey, it) }
                     return it
                 }
             }
@@ -467,7 +489,37 @@ object LyricRepository {
             //
             // 为什么把 sourceId 放进 key：用户 pin A 拿到结果后改 pin B，
             // 若 key 里不含来源，A 的结果会被当成 B 的命中 —— 那是错的。
-            memoryPut(forcedKey, result)
+            //
+            // ⭐ v1.19.189：**内存写入必须过 epoch，与自动路径同一规则**。
+            //
+            // ## 修复前（本行原是裸 `memoryPut(forcedKey, result)`）
+            //
+            // 磁盘那条路走 `writeCache(...)` → `cacheEpoch.writeIfCurrent`，
+            // 内存这条却是无条件写。于是同一个清理动作，磁盘守住了、内存漏了：
+            //
+            //   forced 请求发出（epoch=5）→ 用户点「清理全部缓存」（epoch→6）
+            //   → 请求返回 → 磁盘写被丢弃 ✓，内存写照常落地 ✗
+            //
+            // 用户看到：清理完切回这首歌，歌词立刻还在（命中内存），
+            // 表现就是"清理没生效"。任务书 3.1 场景 A 描述的正是这条。
+            //
+            // ## 为什么不直接照抄自动路径的整套判据
+            //
+            // 自动路径写内存前还判 `!networkFailed && !isPlain`
+            //（网络失败与纯文本不进内存）。forced 分支**不需要**这两个：
+            //  · 网络失败：下方 `result.lyric == null` 走 `memoryRemove`
+            //  · 纯文本：pin 的语义就是"这个源给什么用什么"，而纯文本
+            //    在 pin 场景下是用户明确选择的结果，缓存它不算污染
+            //    （自动路径拒绝纯文本是为了继续找带时间轴的源，pin 下没这个诉求）。
+            //
+            // 所以这里只补 epoch 这一条，**不放宽也不收紧**其他准入规则。
+            //
+            // ⭐ v1.19.189（补）：判据改为调 [memoryAdmission]，与自动路径共用。
+            // 注意 `forced = true` —— 该参数就是"不判纯文本"的那个差异点，
+            // 差异被显式声明在一处，而不是散在两个分支的 if 里。
+            if (memoryAdmission(result, forced = true)) {
+                cacheEpoch.writeIfCurrent(epochAtStart) { memoryPut(forcedKey, result) }
+            }
             // ⭐ v1.19.72（P0-5 修复）：**强制来源的失败结果不进磁盘缓存**。
             //
             // ## 修复前的污染路径
@@ -505,7 +557,18 @@ object LyricRepository {
                 return it
             }
             readCache(key)?.let {
-                memoryPut(key, it)
+                // ⭐ v1.19.189：磁盘命中回填内存同样要过 epoch（与 forced 分支同一规则）。
+                //
+                // 这条路径原先也是裸 `memoryPut(key, it)`。它与上面 forced 分支
+                // 是同一个缺陷的两个实例 —— 修复时必须一起改，否则"规则统一"
+                // 只是一句注释（任务书 3.1「统一 forced 和 automatic 的缓存写入保护规则」）。
+                //
+                // 窗口：读到磁盘 A → 清理发生（epoch+1，清内存+清磁盘）→ 回填 A。
+                // 结果内存里又有了清理前的数据，用户切回这首歌直接命中。
+                //
+                // 本次结果照常返回（`return it`）—— 清理不该影响"这一次"的显示，
+                // 只影响"下次还进不进来"。
+                cacheEpoch.writeIfCurrent(epochAtStart) { memoryPut(key, it) }
                 stage = LyricPerfTrace.Stage.DISK_CACHE
                 return it
             }
@@ -518,19 +581,15 @@ object LyricRepository {
         val result = lockFor(key).withLock {
             memoryGet(key)?.takeIf { !forceRefresh }?.let { return@withLock it }
             val r = fetchFromNetwork(track, order)
-            // 网络失败**不进内存缓存**：否则这次「查不成」会在内存里钉死，
-            // 下次切回这首歌时 memoryGet 直接命中，再也不会重试。
-            // ⭐ v1.19.72 第三轮（第 2 项配套）：**纯文本不写内存缓存**。
+            // ⭐ v1.19.79（P1-E）：内存写入要"校验 + 写入"原子。
+            // 修复前只判一次 epoch，与 memoryPut 之间有窗口：清理恰好落在
+            // 中间时，内存缓存会被旧结果重新填充。
             //
-            // 与 writeCache 同一理由：内存命中同样会让"下次切回这首歌"
-            // 直接拿到纯文本、不再尝试找时间轴歌词。
-            // 写入时机见下方 writeCache 的注释。
-            val rLyric = r.lyric
-            val isPlain = rLyric != null && isPlainTextFallback(rLyric)
-            // ⭐ v1.19.79（P1-E）：内存写入同样要"校验 + 写入"原子。
-            // 修复前只在这行判了一次 epoch，与 memoryPut 之间有窗口：
-            // 清理恰好落在中间时，内存缓存会被旧结果重新填充。
-            if (!r.networkFailed && !isPlain) {
+            // ⭐ v1.19.189：准入判据抽到 [memoryAdmission]，与 forced 分支共用
+            // 同一份实现。原先是内联的 `!r.networkFailed && !isPlain`，
+            // 而 forced 分支的规则写在另一处、且不一样 —— 两处判据分叉时
+            // 没有任何东西会提醒你，抽成函数后才可能被测试锁住。
+            if (memoryAdmission(r, forced = false)) {
                 cacheEpoch.writeIfCurrent(epochAtStart) { memoryPut(key, r) }
             }
             r
@@ -613,6 +672,29 @@ object LyricRepository {
         // 形态，`LyricParser` 能从中提取整行文本（它已兼容多种时间戳形态）。
         //
         // 回退**只有一层**，且只在结果为空时发生 —— 不会掩盖真正的"没有歌词"。
+        //
+        // ⭐ v1.19.189（任务书 3.3）：这里是**唯一**合法的解析耗时记录点。
+        //
+        // ## 为什么是这里
+        //
+        // 「RawLyric → Lyric」的现场解析在全项目只有两条路：
+        //  · 本条（网络载荷 → 解析器）—— 真正的解析成本在这里
+        //  · `LyricDiskCache.parseCachedFormat`（缓存反序列化）—— 属于读缓存，
+        //    已经算在 `Stage.DISK_CACHE` 的总耗时里，再记一次就成了混合语义
+        //
+        // 所以只在这里记：`lastParseMs` 的含义是"本次从网络载荷现场解析花多久"。
+        //
+        // ## 计时边界
+        //
+        // 包住整个 `when`（含 `ifEmptyFallbackTo` 那一层回退）—— 因为回退也是
+        // 真实解析成本。用户看到的"慢"是这个整体，不是某个解析器单独的耗时。
+        //
+        // ## 不改变任何控制流
+        //
+        // 两次 `elapsedRealtime()` 读 + 一次赋值，没有 try/catch、没有提前返回。
+        // 解析抛异常时计时自然不记录（`finally` 也没有），异常语义原样传播 ——
+        // 观测代码不该吞异常，也不该让异常路径写出一个半截的耗时。
+        val parseStartedAt = android.os.SystemClock.elapsedRealtime()
         val lyric = when (raw.format) {
             RawFormat.QRC -> QrcParser.parse(raw.main, raw.translation, source.id)
                 .ifEmptyFallbackTo(raw)
@@ -622,6 +704,9 @@ object LyricRepository {
                 .ifEmptyFallbackTo(raw)
             RawFormat.LRC -> LyricParser.parse(raw.main, raw.translation, source.id)
         }
+        LyricPerfTrace.recordParse(
+            android.os.SystemClock.elapsedRealtime() - parseStartedAt,
+        )
         // ⭐ v1.19.72 第三轮（第 3 项）：**纯文本在这里必须能作为降级返回**。
         //
         // ## 修复前后的差异
@@ -1272,6 +1357,43 @@ object LyricRepository {
     /** v1.21.0：实现已移到 [LyricQuality.shouldCacheToTimelineSlot]。 */
     internal fun shouldCacheToTimelineSlot(result: LyricResult): Boolean =
         LyricQuality.shouldCacheToTimelineSlot(result)
+
+    /**
+     * 这条结果**能否写进内存缓存**（v1.19.189 抽出，供测试直接调用）。
+     *
+     * ## 为什么要抽出来
+     *
+     * 修复 3.1 时发现：内存写入的准入判据散落在两个分支里，而且**两条不一样** ——
+     *
+     * | 分支 | 判据 |
+     * | --- | --- |
+     * | 自动 | `!networkFailed && !isPlainTextFallback` |
+     * | forced | 无（什么都写，失败时另外 `memoryRemove`） |
+     *
+     * 两者不同是**有理由的**（见下方 KDoc），但"有没有理由"必须写在能被
+     * 测试断言的地方 —— 否则下一次改动又会悄悄分叉。抽成函数后，
+     * 生产与测试跑同一份逻辑，而不是测试里再抄一遍（任务书 9.1）。
+     *
+     * ## 为什么 forced 不判纯文本
+     *
+     * 自动路径拒绝纯文本，是为了**继续往下找**带时间轴的源 —— 纯文本
+     * 一旦进缓存，"下次切回这首歌"就直接命中它，再也不会去试别的源。
+     *
+     * pin 的场景不同：用户明确指定"这首歌就用这个源"，而这个源只给了纯文本。
+     * 此时不缓存没有任何好处 —— 下次还是只有这个源、还是只有纯文本。
+     * 缓存它至少省一次网络。
+     *
+     * 网络失败则在**两个分支都不写**：它代表"没查成"，不是"查到了空的"。
+     * 写进去会把一次网络抖动钉死成缓存命中，用户再也不会重试。
+     *
+     * @param forced 是否来自 pin（强制来源）分支
+     */
+    internal fun memoryAdmission(result: LyricResult, forced: Boolean): Boolean {
+        if (result.networkFailed) return false
+        if (forced) return true
+        val l = result.lyric ?: return true   // 无歌词 → 允许进入（由调用方决定写还是删）
+        return !isPlainTextFallback(l)
+    }
 
     private fun pruneDiskCache() = diskCache.prune()
 
