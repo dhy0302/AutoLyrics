@@ -46,16 +46,14 @@ import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
  * sep = 0   转场终点/起点：当前页已滑到 +W（屏外），新页到 0
  * ```
  *
- * 公式（见 `ShellTransitionHost`）：
- *   当前页 x = +W·(1-sep)
- *   新页   x = -W·sep
- * 新页右边缘 `-W·sep + W` 恒等于当前页左边缘 `W·(1-sep)` → 无缝。
- *
  * ⚠️ **静止态必须是 1，不能是 0。**
  *
  * 第一版把静止态设为 0，结果是：没有转场时当前页停在 `x = +W`
  *（完全在屏幕外），整个界面看不见也点不到 —— 9 项 instrumented
  * 测试当场全红（clicks 为空）。这是本次重构最严重的自我打脸。
+ *
+ * 位移公式本身**不在本类**，见 [TransitionGeometry] —— 那里是唯一实现，
+ * 本类只负责推进 [sep]。这样「公式」与「谁在写 sep」不会各自漂移。
  *
  * # 谁在写
  *

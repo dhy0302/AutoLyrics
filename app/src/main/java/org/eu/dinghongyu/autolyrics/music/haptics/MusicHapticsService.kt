@@ -606,7 +606,6 @@ class MusicHapticsService : Service() {
         stopSelf()
     }
 
-    /** 释放捕获资源（幂等）。 */
     /**
      * 释放捕获相关的全部资源（v1.20.4：加"主动停止"标记）。
      *

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,21 @@ internal fun CornerIcon(
 ) {
     Box(
         modifier = Modifier
+            // ⭐ v1.19.197：**视觉 44dp，热区 48dp**。
+            //
+            // 44dp 是设计上想要的圆片直径（48 在歌词页右上角会显得笨重，
+            // 挤占封面和标题的呼吸空间）。但点击区只有 44dp 就低于
+            // Material 的无障碍下限 48dp —— 而项目里**没有任何地方**声明
+            // `minimumInteractiveComponentSize`（已 grep 全仓库确认），
+            // 所以这 4dp 的缺口是真实的。
+            //
+            // 顺序很重要：`minimumInteractiveComponentSize` 必须在外层，
+            // `size(44.dp)` 在内层。反过来的话外框只有 44dp，
+            // 最小尺寸约束无处生效（它只会把内层撑大，而内层是固定 size）。
+            //
+            // 加在外层**不改变任何视觉**：它只在测量时把可点击范围补到 48dp，
+            // 绘制尺寸仍是 44dp，所以右上角的布局与之前完全一致。
+            .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(CircleShape)
             // 半透明底：任何背景下都能撑住图标，同时不切断背景

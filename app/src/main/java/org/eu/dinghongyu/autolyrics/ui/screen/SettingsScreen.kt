@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -329,6 +330,12 @@ private fun ThemeToggleButton(
 ) {
     Box(
         modifier = Modifier
+            // ⭐ v1.19.197：视觉 36dp，热区补到 48dp。
+            //
+            // 36dp 的圆片是为了"月牙弧度不失真"（见上方说明），视觉上不该改。
+            // 但点击区只有 36dp 低于无障碍下限，且这一页没有别的元素与之
+            // 争夺空间 —— 补热区是纯收益，不改任何视觉。
+            .minimumInteractiveComponentSize()
             .size(36.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)

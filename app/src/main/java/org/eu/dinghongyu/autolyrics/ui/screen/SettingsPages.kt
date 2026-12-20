@@ -438,6 +438,18 @@ private fun OrderArrow(up: Boolean, enabled: Boolean, onClick: () -> Unit) {
     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
     Box(
         Modifier
+            // 28dp —— **故意低于 48dp 无障碍下限**，不要"顺手"补热区。
+            //
+            // 这是密集列表行的内联控件（同一行还有源名称与 Switch）。
+            // 补到 48dp 的后果是**行高被撑高**（行高由最高子元素决定），
+            // 5 个源多占约 40dp；更糟的是上下两个箭头会紧挨在一起、
+            // 热区几乎零间距，误触率反而上升。
+            //
+            // 这种"密集控件"在 Material 里是允许的，前提是可达性由别处保证：
+            // 这里是 Switch（标准尺寸）+ 整行本身。
+            //
+            // 与它相对的是 `CornerIcon` / `ThemeToggleButton` —— 那两个是
+            // 独立按钮、周围没有竞争，所以补了 `minimumInteractiveComponentSize`。
             .size(28.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick),

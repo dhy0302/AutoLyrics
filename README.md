@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.196-build274` (version name +
+Every release has its own tag, formatted as `v1.19.197-build275` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.196-build274-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.197-build275-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
@@ -119,32 +119,59 @@ Permissions take effect immediately when you come back.
 
 ### Fetching lyrics (multi-source aggregation)
 
-Default order **QQ Music → NetEase Cloud Music → Kugou → Kuwo → Lrclib**; the
-order is adjustable in settings and each source can be enabled or disabled on
-its own. Earlier sources hit more often (QQ and NetEase have the best
-word-level coverage); Lrclib is the overseas fallback. All five are built in
-&mdash; nothing to download, no subscription.
+Five sources ship with the app. Four distinct things are easy to confuse, so
+they are spelled out separately:
 
-The pipeline for a single source:
+| Concept | What it actually is |
+| --- | --- |
+| **Default order** | `QQ → NetEase → Kugou → Kuwo → Lrclib` (`SettingsStore.DEFAULT_ORDER`) |
+| **User-adjustable order** | Reorderable in settings; each source can also be disabled independently |
+| **Enabled sources** | Defaults to all five; disabled sources are skipped entirely |
+| **Fallback chain** | **Not a fixed priority.** See below — the highest score across *all* sources wins |
+
+Earlier sources hit more often (QQ and NetEase have the best word-level
+coverage); Lrclib is the overseas fallback. All five are built in &mdash;
+nothing to download, no subscription.
+
+**How the fallback actually resolves.** It is not "try source 1, then source 2".
+Every enabled source is queried for candidates once, then the results go through
+an eight-step descending score ladder. In each round every source is re-scanned
+from the top of the order, and the first hit wins:
+
+```
+round 1: accept only score >= 1.00   (scan all enabled sources, in order)
+round 2: accept only score >= 0.97
+...
+round 8: accept only score >= 0.70   (the effective floor)
+```
+
+So the rule is **highest score first, order breaks ties** — not absolute source
+priority. A 0.99 result from NetEase beats a 0.60 result from the source listed
+above it. Order only decides between candidates of equal score.
+
+Per-source pipeline:
 
 ```
 search → score and pick the best candidate → fetch → pick a parser by format → validate
 ```
 
-If any step fails (no results / score too low / placeholder lyrics only), the
-next source is tried automatically.
+A source that returns nothing usable simply contributes no candidate; it does
+not stop the others.
 
 | Source | Format | Word-level | Notes |
 | --- | --- | --- | --- |
-| **Kugou Music** | KRC | ✅ true word-level | Every character carries start/end times, so word-level colouring is the best you can get; anonymous fetching is stable |
+| **QQ Music** | QRC / LRC | ✅ word-level | Decrypts 3DES + QRC for word-level lyrics; falls back to plaintext LRC when decryption does not succeed. **First in the default order** because its word-level coverage is the best |
 | **NetEase Cloud Music** | LRC / QRC / YRC-JSON | ✅ word-level | Since v1.18.20 the QRC body lines inside `yrc` are recognised (they used to be mistaken for metadata and dropped entirely) |
+| **Kugou Music** | KRC | ✅ true word-level | Every character carries start/end times, so word-level colouring is the best you can get; anonymous fetching is stable |
+| **Kuwo Music** | KRC / LRC | ✅ word-level | Uses the encrypted channel for word-level lyrics; falls back to the plaintext mobile endpoint (whole lines) when that channel is unavailable |
 | **Lrclib** | LRC | ❌ | Community open-source library, overseas fallback |
-| **Kuwo Music** | KRC / LRC | ✅ word-level | Since v1.18.19 it uses the encrypted channel for word-level lyrics; falls back to the plaintext mobile endpoint (whole lines) when that channel is unavailable. Last in line as a fallback |
-| **QQ Music** | QRC / LRC | ✅ word-level | Since v1.18.19 it decrypts 3DES + QRC for word-level lyrics; falls back to plaintext LRC when decryption does not work out. **First by default** (best word-level coverage) |
 
-> QQ was removed in v1.6.0 because of anonymous rate limiting. It now uses a
-> plaintext endpoint and sits at the end of the chain, so failures fall back to
-> other sources instead of breaking the main path.
+> QQ was removed in v1.6.0 because of anonymous rate limiting. It was later
+> reinstated with the QRC channel and now sits **first** in the default order.
+> That is safe because ordering is a tie-break, not a gate: if QQ returns
+> nothing, the other four still contribute candidates in the same round.
+> Failures are reported as failures — never written into the 3-day negative
+> cache as "this song has no lyrics".
 
 Every lyric source is a built-in Kotlin implementation shipped with the app.
 There is no plugin system, no subscription link, and no downloading lyric
@@ -527,7 +554,7 @@ app/src/main/java/org/eu/dinghongyu/autolyrics/
 │       ├── NeteaseSource.kt        NetEase Cloud Music
 │       ├── LrclibSource.kt         Lrclib
 │       ├── KuwoSource.kt           Kuwo (plaintext mobile endpoint)
-│       └── QQSource.kt             QQ Music (plaintext LRC)
+│       └── QQSource.kt             QQ Music (QRC word-level + LRC)
 ├── ui/
 │   ├── MainActivity.kt             Compose shell + permission guidance
 │   ├── Theme.kt                    Night/day theme

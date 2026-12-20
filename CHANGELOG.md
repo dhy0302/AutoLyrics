@@ -29,6 +29,114 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.197 · build275
+
+### Stale temp files with future timestamps are now cleaned / 未来时间戳的临时文件不再永久残留
+
+**English**
+
+`cleanupStaleTempFiles()` used `mtime < now - 60s` — a one-sided comparison
+that only looks into the past. An `mtime` in the **future** makes that
+expression permanently false, so the file is never deleted.
+
+Future timestamps are real: a device that was once synced to a wrong clock, a
+backup restored from a machine running ahead, an offset left by a timezone
+change. And the files are invisible — `stats()` and `prune()` both exclude
+`.tmp`, so they neither count toward the size limit nor appear in the UI. They
+would sit there until the app is uninstalled.
+
+The rule now lives in `CacheTimeRules.isStaleTemp` and compares distance in
+**both** directions: far in the past *or* far in the future both mean "this
+timestamp cannot be trusted". Written with explicit sign checks rather than
+`abs()`, because `abs(Long.MIN_VALUE)` is still negative and would flip the
+verdict for the most anomalous file.
+
+The same object also holds `isFresh` for cache TTL, replacing two hand-written
+comparisons that had drifted apart — the TTL path already handled future
+timestamps, the temp-file path did not. One rule, one place, one set of tests.
+
+16 deterministic cases with literal timestamps (never the real clock — these
+bugs only appear when the clock is *wrong*, so tests that use the real clock
+can never catch them). Mutation-tested: reverting to the one-sided comparison
+and swapping to `abs()` are both caught.
+
+### docs index rebuilt, CI now checks it / docs 索引重建并纳入 CI
+
+The index claimed 26 reports; 44 exist. Rebuilt with a fixed seven-state
+vocabulary (`ACTIVE` / `PARTIALLY_FIXED` / `FIXED` / `SUPERSEDED` /
+`HISTORICAL` / `NEEDS_DEVICE_TEST` / `NEEDS_REVIEW`) and every report listed.
+No report was deleted or rewritten.
+
+`scripts/check_docs_index.py` verifies mechanical consistency: every file is
+listed, every listed file exists, statuses come from the fixed set, and the
+counts at the bottom match the table. It deliberately does **not** judge whether
+a status is correct — that needs someone to read the code, and it is the only
+part of the index that actually matters. Verified against four injected faults.
+
+### GitHub Actions: the file now states what actually runs / workflow 说明与真实行为对齐
+
+The header of `build.yml` never said which steps run unconditionally and which
+are gated on `SHOULD_RELEASE`. Added a section that sorts all 34 steps into
+three groups, including the non-obvious ones: instrumentation runs on **every**
+push (4–8 min), `核对 README 体积` runs **only** when releasing, and a
+markdown-only commit skips the entire workflow via `paths-ignore`.
+
+Test summaries now report `discovered / executed / passed / failed / skipped /
+notRun`. A run that collects **zero** tests fails instead of passing quietly —
+the previous `exit 0` on a missing `test-results` directory made "the tests
+never ran" look identical to "all tests passed", which this project has already
+been burned by once.
+
+### 中文
+
+`cleanupStaleTempFiles()` 原先用 `mtime < now - 60s` —— 单边比较，只看过去。
+`mtime` 落在**未来**时该表达式恒为 false，文件永不删除。
+
+未来时间戳是真实存在的：设备曾被校准到错误的时钟、备份从时钟更快的机器还原、
+时区切换留下偏移。而这些文件在界面上看不见 —— `stats()` 与 `prune()` 都把 `.tmp`
+排除在外，既不占容量上限、也不显示。它们会一直躺到应用被卸载。
+
+判据现在放在 `CacheTimeRules.isStaleTemp`，比较**两个方向**的距离：过去太远或
+未来太远都意味着「这个时间戳不可信」。用显式的正负判断而不是 `abs()`，
+因为 `abs(Long.MIN_VALUE)` 仍是负数，会把最异常的文件判反。
+
+同一个对象还提供 `isFresh` 给缓存 TTL 用，取代原先两处已经分叉的手写比较 ——
+TTL 那条路处理了未来时间戳，临时文件那条没有。一份规则、一处实现、一套测试。
+
+16 条确定性用例，时间戳全部写字面量（**绝不用真实时钟** —— 这些缺陷只在时钟
+*出错*时出现，用真实时钟写的测试永远等不到那一刻）。已做变异测试：改回单边比较、
+换成 `abs()`，两种变异都被抓住。
+
+**docs 索引**：索引里写着 26 份，实际有 44 份。按固定的七档状态重建，
+每份都有条目。没有删除或改写任何报告。`scripts/check_docs_index.py` 校验机械
+一致性（文件全列出、列出的都存在、状态来自固定集合、末尾计数与表格相符），
+但**故意不判断状态标得对不对** —— 那需要有人读代码，而正是那部分才有价值。
+用四种注入的偏差验证过脚本本身。
+
+**workflow**：`build.yml` 头部原先从没说明哪些步骤无条件执行、哪些受
+`SHOULD_RELEASE` 控制。补了一节，把 34 个步骤分成三类，含几个不明显的事实：
+instrumentation 在**每次** push 都跑（4~8 分钟）、`核对 README 体积` **只在发布时**
+执行、只改 markdown 的提交会被 `paths-ignore` 整个跳过。
+
+测试汇总改为报告 `发现 / 执行 / 通过 / 失败 / 跳过 / 未跑`。**跑 0 条现在会失败**
+而不是静默通过 —— 原先 `test-results` 目录不存在时 `exit 0`，让「测试没跑」
+与「测试全过」在页面上长得一模一样，这个项目已经为此吃过一次亏。
+
+### Other / 其他
+
+Six duplicated KDoc blocks merged (`MEMORY_CACHE_SIZE`, `Overlay`/`ShellTarget`,
+`releaseCapture`, `refresh()`, position estimation, `ContrastColor`). Two
+small buttons now declare `minimumInteractiveComponentSize()` so their touch
+target reaches 48dp without changing their drawn size; the compact reorder
+arrows deliberately keep 28dp, with the reasoning recorded inline.
+
+Six non-functional `minimumInteractiveComponentSize` targets audited: only the
+two standalone buttons were fixed. `OrderArrow` stays at 28dp — raising it would
+grow the row height and put the ↑/↓ touch areas adjacent, making mis-taps more
+likely, not less.
+
+---
+
 ## v1.19.196 · build274
 
 ### Font ids stay monotonic when the clock rolls back / 时钟回拨时字体 id 仍单调递增

@@ -25,6 +25,76 @@
 #
 # 若未配置签名密钥，release 包无法安装（未签名），此时只出 debug 包，
 # Release 页面会给出说明。配置方法见文件末尾「进阶：配置正式签名」。
+#
+# ─────────────────────────────────────────────────────────────
+# 【每次构建实际做了什么】（v1.19.197 补齐：此前本节缺失，
+#   导致"哪些步骤真的在跑"只能靠翻阅 1400 行 YAML 才看得出来）
+#
+# 分三类，判据不同，**不要混为一谈**：
+#
+# ▍一、无条件执行（push 与 workflow_dispatch 都跑）
+#
+#   编译前自检          静态检查（见该步骤说明）
+#   校验版本一致性      gradle / CHANGELOG / README / BUILD 四处版本串必须一致
+#   校验三语齐全        简 / En / 繁，含中文的字面量必须走 tr()
+#   运行单元测试         ./gradlew testDebugUnitTest
+#   汇总单元测试结果     ⚠️ 发现 0 条 ⇒ 失败（v1.19.197 起，此前只是 warning）
+#   编译 APK            debug + release 都尝试
+#   收集并重命名 APK
+#   核验 APK 内容与版本  包名 / versionCode / versionName / 签名指纹
+#   上传构建产物        Actions artifact 备份
+#   归档 R8 mapping     artifact，不公开
+#   抽取更新日志
+#
+#   注意：**instrumentation 也在这一类**（运行 + 上传报告 + 汇总），
+#   所以普通 push 就会启动模拟器跑一轮平台测试，耗时约 4~8 分钟。
+#
+# ▍二、仅当 SHOULD_RELEASE=1
+#
+#   SHOULD_RELEASE 的判据（见下方 env 定义）：
+#     · push 到 master
+#     · 或 workflow_dispatch 且填了 release_tag
+#
+#   仅发布时执行：
+#     核对 README 体积与实际产物
+#     复核发布产物清单
+#     检查 tag 是否已被其他提交占用
+#     创建或更新 GitHub Release
+#     清理同 tag 下的过时构建资产
+#     验证 Release 资产已就位
+#
+#   手动触发但**没填 release_tag** ⇒ SHOULD_RELEASE=0 ⇒ 只出 artifact，
+#   不创建 Release。（v1.19.188 就踩过：手动触发忘了带参数，
+#   APK 编译出来了但 Release 没建，容易误以为发布成功。）
+#
+# ▍三、仅特定事件 / 状态
+#
+#   还原签名密钥        RELEASE_JKS_BASE64 与 STORE_PWD 都非空
+#   提醒升版本号        仅 push 事件
+#   汇总类步骤（if: always()）
+#                       即使前面失败也执行，否则失败时看不到任何数字
+#   打印单元测试失败详情  if: failure()
+#
+# ▍四、不执行的情形
+#
+#   只改 markdown / assets / tools / .gitignore / ISSUE_TEMPLATE 的提交
+#   被 `paths-ignore` 跳过，**整个 workflow 不触发**。
+#   此时若需要发布，必须手动 workflow_dispatch 并填 release_tag。
+#
+# ─────────────────────────────────────────────────────────────
+# 【测试统计口径】
+#
+# 两份汇总都按同一口径报数，且**跳过不计入通过**：
+#
+#   发现(discovered) − 跳过(skipped) = 执行(executed)
+#   执行 − 失败(failed) − 错误(error) = 通过(passed)
+#
+# 跳过（Assume.assumeTrue / @Ignore）的用例没有验证任何行为，
+# 把它算进通过等于用一个从未执行过的断言担保产品。
+#
+# 「跑 0 条」在单元测试与 instrumentation 两边都**显式失败**：
+# 本项目历史上出现过模拟器测试长期跑 0 条、期间真实崩溃全被判通过的阶段，
+# 所以这条不能只写在注释里。
 # ─────────────────────────────────────────────────────────────
 
 name: Build & Release APK
@@ -265,6 +335,17 @@ jobs:
       - name: 校验界面文案三语齐全（简 / En / 繁）
         run: python3 scripts/check_i18n.py
 
+      # v1.19.197：docs 索引与实际文件的一致性。
+      #
+      # `docs/` 下 44 份报告，索引是手写的。两类偏差都不会报错：
+      #   · 新增报告却没加索引行（读者根本不知道它存在）
+      #   · 改了状态却忘了同步末尾的「状态分布」小计
+      #
+      # 脚本只查**机械一致性**，不判断「状态标得对不对」——那要人读代码。
+      # 这个边界写在脚本头部注释里，避免后来者以为通过它就等于索引准确。
+      - name: 校验 docs 索引完整性
+        run: python3 scripts/check_docs_index.py
+
       # v1.19.68（工程整改 P0-1）：**单元测试纳入 CI**。
       #
       # 此前 31 个测试存在于仓库，但 CI 从不执行——等于所有测试投入归零，
@@ -288,13 +369,25 @@ jobs:
       # 看不到任何数字，"BUILD SUCCESSFUL" 不等于"跑了 N 个测试"。
       #
       # 从 test-results XML 汇总（每个类一个文件，属性里有 counts）。
+      #
+      # ⭐ v1.19.197：**T=0 不再静默通过**。
+      #
+      # 原实现在 `test-results` 目录不存在时打一条 warning 就 `exit 0`。
+      # 那条 warning 在折叠的日志里极易被忽略，而这一步自身仍是 success ——
+      # 于是"测试一条都没跑"与"测试全过"在 Actions 页面上长得一模一样。
+      #
+      # 这不是假想：本项目历史上就有过"模拟器测试长期跑 0 条"的阶段，
+      # 期间所有 instrumentation 崩溃都被判成通过。
+      #
+      # 现在 T=0 直接 `exit 1`。若某个分支确实还没有测试，应当显式关掉
+      # 这一步，而不是让它输出一个看起来正常的 0。
       - name: 汇总单元测试结果
         if: always()
         run: |
           DIR=app/build/test-results/testDebugUnitTest
           if [ ! -d "$DIR" ]; then
-            echo "::warning::没有 test-results 目录，单元测试可能未执行"
-            exit 0
+            echo "::error::没有 test-results 目录 —— 单元测试没跑（多半是编译失败）"
+            exit 1
           fi
           # 用 grep/sed 累加，避免 python 多行破坏 YAML 块
           T=0; F=0; E=0; S=0
@@ -309,11 +402,27 @@ jobs:
             T=$((T + ${t:-0})); F=$((F + ${fa:-0}))
             E=$((E + ${er:-0})); S=$((S + ${sk:-0}))
           done
+          # 汇总口径（任务书 6.3 要求分六项）：
+          #
+          #   discovered = 测试类里声明的用例总数（XML 的 tests 属性）
+          #   executed   = 真正跑了逻辑的（discovered - skipped）
+          #   passed     = executed - failed - error
+          #   skipped    = Assume.assumeTrue 等条件跳过，**不计入通过**
+          #   notRun     = 应当存在却没跑出来的。这里用 0 表示"没有缺失"，
+          #                因为 T=0 已经在上面被当作错误拦下了。
+          #
+          # 为什么不把 skipped 计进 passed：跳过的用例没有验证任何东西，
+          # 把它算通过等于用一个从未执行过的断言来担保产品。
+          P=$((T - F - E - S))
           echo "=== 单元测试结果 ==="
-          echo "总计=$T  失败=$F  错误=$E  跳过=$S  通过=$((T - F - E - S))"
+          echo "发现=$T  执行=$((T - S))  通过=$P  失败=$F  错误=$E  跳过=$S  未跑=0"
+          if [ "$T" -eq 0 ]; then
+            echo "::error::汇总到 0 条测试 —— 测试没有真正执行，不能视为通过"
+            exit 1
+          fi
           # 条件跳过的具体用例（Assume.assumeTrue 会让 skipped 增加）
           if [ "$S" -gt 0 ]; then
-            echo "--- 跳过的用例 ---"
+            echo "--- 跳过的用例（不计入通过）---"
             for f in "$DIR"/*.xml; do
               [ -e "$f" ] || continue
               grep -q 'skipped' "$f" 2>/dev/null || continue
@@ -323,9 +432,11 @@ jobs:
           {
             echo "### 单元测试"
             echo ""
-            echo "| 总计 | 通过 | 失败 | 错误 | 跳过 |"
-            echo "| --- | --- | --- | --- | --- |"
-            echo "| $T | $((T - F - E - S)) | $F | $E | $S |"
+            echo "| 发现 | 执行 | 通过 | 失败 | 错误 | 跳过 | 未跑 |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            echo "| $T | $((T - S)) | $P | $F | $E | $S | 0 |"
+            echo ""
+            echo "跳过项不计入通过：它们没有验证任何行为。"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # v1.20.6（第十轮任务一）：候选匹配审计报表。

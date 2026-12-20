@@ -137,16 +137,15 @@ object LyricRepository {
     /**
      * 内存缓存容量。
      *
-     * v1.19.56：磁盘缓存的 TTL（CACHE_TTL_MS / NEGATIVE_TTL_MS）与容量上限
-     * （DISK_CACHE_MAX_*）已随实现移入 [LyricDiskCache]，这里不再保留。
-     * 本常量管的是**内存**层（进程内的最近结果），与磁盘策略无关。
-     */
-    /**
-     * 内存缓存容量。
+     * ## 只管内层，与磁盘策略无关
      *
-     * ⚠️ 任务书 3.2 第 10 条：保留 64。它是**进程内性能缓存**
-     * （省的是切回上一首时的解析开销），与磁盘的 500 文件上限
-     * **不是同一层概念**，不要混为一谈。
+     * v1.19.56：磁盘缓存的 TTL（`CACHE_TTL_MS` / `NEGATIVE_TTL_MS`）与容量上限
+     * （`DISK_CACHE_MAX_*`）已随实现移入 [LyricDiskCache]。本常量管的是**内存**层
+     * （进程内的最近结果）。
+     *
+     * ⚠️ 不要用磁盘的 500 文件上限来"对齐"这个值：它是**进程内性能缓存**，
+     * 省的是切回上一首时的解析开销；两者不是同一层概念，混为一谈会让内存
+     * 无谓地涨上去（任务书 3.2 第 10 条：保留 64）。
      */
     private const val MEMORY_CACHE_SIZE = MemoryLyricCache.DEFAULT_CAPACITY
 

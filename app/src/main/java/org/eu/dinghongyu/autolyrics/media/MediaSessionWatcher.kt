@@ -1057,7 +1057,6 @@ object MediaSessionWatcher {
         }
     }
 
-    /** 重新扫描活跃会话，增新注册/注销回调。 */
     /**
      * 重新扫描活跃会话，增新注册/注销回调。
      *
@@ -1578,10 +1577,6 @@ synchronized(lock) { controllers.keys.any { it.substringBefore('#') == pkg } }
         )
     }
 
-    /**
-     * 播放位置推算：播放器只在状态变化/定期广播时上报 position，
-     * 播放中需要用「上报时刻到现在的墙钟时间」补上差值。
-     */
     /**
      * 位置外推（v1.21.0 第十二轮任务六：改为委托给 [PositionEstimator]）。
      *

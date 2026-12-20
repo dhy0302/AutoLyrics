@@ -220,13 +220,27 @@ internal class LyricDiskCache(
      * 创建到 rename 是毫秒级，不可能活过一分钟。
      *
      * 只应在**启动初始化**阶段调用（此时本进程还没开始写缓存）。
+     *
+     * ## ⭐ v1.19.197：判据从"过去多久"改为"离现在多远"
+     *
+     * 原实现是 `f.lastModified() < now - STALE_TMP_MS`，只覆盖**过去**。
+     * mtime 落在**未来**时（设备曾校准到未来后又被校正回来、备份从时钟更快的
+     * 机器还原、时区切换导致偏移）该比较恒为 false，这些临时文件**永不删除**。
+     *
+     * 而它们被 [stats] 与 [prune] 排除在统计之外 —— 既不会因容量超限被删，
+     * 也不在界面上体现，会一直躺到应用被卸载。
+     *
+     * 判据现在统一走 [CacheTimeRules.isStaleTemp]：离现在太远（无论哪个方向）
+     * 都属于"不可信时间"，按残骸处理。
      */
     fun cleanupStaleTempFiles() {
         val dir = dir()
-        val cutoff = System.currentTimeMillis() - STALE_TMP_MS
+        val now = System.currentTimeMillis()
         dir.listFiles { f -> f.isFile && f.name.contains(TMP_MARKER) }
             ?.forEach { f ->
-                runCatching { if (f.lastModified() < cutoff) f.delete() }
+                runCatching {
+                    if (CacheTimeRules.isStaleTemp(f.lastModified(), now, STALE_TMP_MS)) f.delete()
+                }
             }
     }
 
@@ -290,19 +304,21 @@ internal class LyricDiskCache(
             // ts <= 0 表示"没有可信的创建时间"（旧数据、写入中断、人为损坏）：
             // 一律当**失效**，而不是"age 很大所以过期"或"age 为负所以永不过期"。
             // 前者无害（重新联网一次），后者会让坏数据永久霸占缓存位。
-            if (created <= 0L) return null
-            val age = System.currentTimeMillis() - created
-            // age < 0 说明系统时间被往回调（或设备时钟被改）。
-            // 按失效处理：宁可多联网一次，也不能让缓存永不过期。
-            if (age < 0L) return null
+            //
+            // ⭐ v1.19.197：判据抽到 [CacheTimeRules.isFresh]，与磁盘缓存的
+            // 临时文件清理共用同一个对象。原先这里有 `created <= 0` 与
+            // `age < 0` 两段手写比较，而 [cleanupStaleTempFiles] 那边是另一套 ——
+            // 两处对"时间异常"的处理一度不一致（那边漏了未来时间戳）。
+            // 现在规则只有一份，测试也只需覆盖那份。
+            val now = System.currentTimeMillis()
 
             val from = jo.optString("from").takeIf { it.isNotBlank() }
             val result = if (from == null) {
                 // 负缓存：短期内不再重复请求
-                if (age > negTtl) return null
+                if (!CacheTimeRules.isFresh(created, now, negTtl)) return null
                 LyricResult(null, null)
             } else {
-                if (age > posTtl) return null
+                if (!CacheTimeRules.isFresh(created, now, posTtl)) return null
                 val lyric = parseCachedFormat(
                     jo.optString("fmt"),
                     jo.optString("main"),

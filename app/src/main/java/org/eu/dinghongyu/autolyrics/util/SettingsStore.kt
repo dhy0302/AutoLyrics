@@ -26,7 +26,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 全部用户偏好。改任何一项都会立即落盘并通知所有观察者。 */
 /**
  * 已下线的歌词源。读回旧配置时按此过滤，
  * 避免歌词源页出现不存在的幽灵条目。

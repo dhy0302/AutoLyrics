@@ -163,11 +163,6 @@ object ContrastColor {
     }
 
     /**
-     * 二分找最小 alpha，使「base 带该 alpha」与背景的对比度 >= ratio。
-     *
-     * @return alpha（0..255），无解返回 -1
-     */
-    /**
      * 二分找**最小** alpha，使「base 带该 alpha」与背景的对比度 >= ratio
      *（公开给 [AlbumTextColor]，与 Salt 的 `ෂ.Ԭ` 同款）。
      *
