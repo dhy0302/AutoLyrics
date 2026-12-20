@@ -419,25 +419,43 @@ fun TypeLanguageSettings() {
             // 普通 ttf/otf 只有单一静态轮廓 —— 那种情况下滑条能选档但字形
             // 不会变。与其让用户反复试、以为"滑条坏了"，不如提前说清楚。
             // 这是 v1.19.180 的教训：滑条数字变了、字没变，用户一问就露馅。
-            val variable = CustomFont.isVariable
+            // ⭐ 档位必须按字体**真实的 wght 范围**裁剪。
+            //
+            // 实测：可变字体的范围差异极大 —— SegUIVar 只有 300..400，
+            // NotoSansSC-VF 甚至只有 100..100。OpenType 规定超范围的轴值
+            // 会被夹到 min/max，所以"滑条允许 700 但字体只到 400"时，
+            // 用户从 400 拖到 700 字**一点不变**——第三次踩同一个坑。
+            //
+            // 做法：只在真实范围内生成档位。范围外根本不给格子，
+            // 于是每一格都必有可见效果。
+            val range = CustomFont.weightRange
+            val steps = if (range == null) {
+                emptyList()
+            } else {
+                CustomFont.WEIGHT_STEPS.filter { it in range }
+            }
             TickSliderRow(
                 label = tr("文字粗细", "Text weight", "文字粗細"),
-                subtitle = if (variable) {
-                    tr(
-                        "数字越大字越粗；400 为常规",
-                        "Higher is bolder; 400 is regular",
-                        "數字越大字越粗；400 為常規",
+                subtitle = when {
+                    range == null -> tr(
+                        "当前字体不含可变字重轴，无法调节粗细；换用可变字体（variable font）后可用",
+                        "This font has no variable weight axis, so weight cannot be adjusted; use a variable font",
+                        "目前字型不含可變字重軸，無法調整粗細；改用可變字型（variable font）後可用",
                     )
-                } else {
-                    tr(
-                        "当前字体不含可变字重轴，调整它不会改变外观；换用可变字体（variable font）后才生效",
-                        "This font has no variable weight axis, so changing this will not alter the look; it works with a variable font",
-                        "目前字型不含可變字重軸，調整它不會改變外觀；改用可變字型（variable font）後才會生效",
+                    steps.size < 2 -> tr(
+                        "当前字体的可变字重范围过窄（${range.first}–${range.last}），无可调档位",
+                        "This font's variable weight range is too narrow (${range.first}–${range.last})",
+                        "目前字型的可變字重範圍過窄（${range.first}–${range.last}），無可調檔位",
+                    )
+                    else -> tr(
+                        "数字越大字越粗，只列出当前字体支持的档位（${range.first}–${range.last}）",
+                        "Higher is bolder; only steps this font supports are shown (${range.first}–${range.last})",
+                        "數字越大字越粗，只列出目前字型支援的檔位（${range.first}–${range.last}）",
                     )
                 },
-                steps = CustomFont.WEIGHT_STEPS,
+                steps = steps,
                 value = s.customFontWeight,
-                enabled = variable,
+                enabled = steps.size >= 2,
                 onValueChange = { w ->
                     SettingsStore.update { it.copy(customFontWeight = w) }
                 },

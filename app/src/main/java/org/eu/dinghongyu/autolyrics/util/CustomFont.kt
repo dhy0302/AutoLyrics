@@ -106,6 +106,26 @@ object CustomFont {
      */
     val WEIGHT_STEPS = listOf(100, 200, 300, 400, 500, 600, 700)
 
+    /**
+     * v1.19.184：**家族要登记的**字重范围 —— 比滑条档位更宽。
+     *
+     * ## 为什么要比 [WEIGHT_STEPS] 宽
+     *
+     * 标题的字重 = 正文档位 + 200（见 `Theme.tierOf`）。正文选到 700 时
+     * 标题要 900，而滑条本身只到 700。若家族只登记 100..700，
+     * Compose 找不到 W900 会回退到 W700 —— 标题与正文撞成同一档，**层级塌陷**。
+     *
+     * 所以家族必须把标题会用到的档位一并登记好：
+     *
+     * ```
+     * 滑条 700 → 正文挑 W700、标题挑 W900  ⇒ 两者都是真实字型，层级成立
+     * ```
+     *
+     * 这不是"多登记几个没用的档"——`variationSettings` 让每个 Font
+     * 对应一个真实的 wght 值，W900 就是"更粗的那一档"。
+     */
+    private val FAMILY_WEIGHTS = (100..900 step 100).toList()
+
     /** 默认字重档位（400 = Normal，即"不做任何平移"）。 */
     const val DEFAULT_WEIGHT = 400
 
@@ -127,25 +147,30 @@ object CustomFont {
         private set
 
     /**
-     * 当前字体是否是**可变字体**（含 `wght` 轴）。
+     * 当前字体的 **`wght` 轴可用范围**；null = 没有 wght 轴（静态字体）。
      *
-     * ## 为什么界面需要知道这件事
+     * ## 为什么必须读真实范围，而不只是"有没有轴"
      *
-     * 字重滑条靠 `FontVariation.Settings(weight(w))` 生效，而这只对可变字体有效。
-     * 普通 ttf（绝大多数中文字体）只有单一静态轮廓，没有 `wght` 轴 ——
-     * 此时滑条能选档但**字形不会变**。
+     * 实测发现：即便是可变字体，`wght` 范围也可能极窄 ——
      *
-     * 与其让用户再次以为"滑条坏了"，不如如实说明：检测到不可变字体时，
-     * 界面把滑条置灰并给出解释（见外观页的 weightHint）。
+     * | 字体 | wght 范围 |
+     * | --- | --- |
+     * | SegUIVar.ttf | 300..400 |
+     * | bahnschrift.ttf | 300..400 |
+     * | NotoSansSC-VF.ttf | 100..100（单值！） |
      *
-     * ## 判定方式
+     * OpenType 规范要求**超范围的轴值被夹到 min/max**。所以若滑条允许
+     * 100..700 而字体只支持 300..400，用户从 400 拖到 700 时字**一点不变**
+     *（700 被夹成 400）—— 又是"滑条能动但没效果"，同一类问题第三次出现。
      *
-     * 读字体文件的 `fvar` 表 —— 那是 OpenType 可变字体的轴定义表。
-     * 按字节搜表名是最省事的做法：`fvar` 是 4 字节标签，静态字体里不会出现
-     * 这个组合（它只作为表目录里的一项存在于可变字体）。
+     * ⇒ 滑条的档位必须按这个范围裁剪，只展示真正有效的档位。
      */
-    var isVariable: Boolean by mutableStateOf(false)
+    var weightRange: IntRange? by mutableStateOf(null)
         private set
+
+    /** 当前字体能否真正调节字重（有 wght 轴且范围不止一个值）。 */
+    val canAdjustWeight: Boolean
+        get() = weightRange?.let { it.first < it.last } ?: false
 
     /**
      * 已安装但**未删除**的字体列表（界面用它渲染列表 + 删除按钮）。
@@ -196,6 +221,34 @@ object CustomFont {
      * 各档拿到的仍是同一份轮廓。它消除的是**合成加粗带来的畸变**
      * （笔画被描边后边缘变糊，反而显得更细）。
      */
+    /**
+     * v1.19.184：把用户在设置里存的档位**收敛到当前字体真实支持的范围**。
+     *
+     * ## 为什么必须收敛
+     *
+     * 设置里的 `customFontWeight` 是"用户上次选的档位"，它可能超出**新换的**字体
+     * 的能力范围（比如从支持 100..900 的可变字体，换到只支持 300..400 的）。
+     *
+     * 若直接把它当 `fontWeight` 用：
+     *
+     * ```
+     * 正文 fontWeight = 700 → 挑中家族里的 W700 Font
+     *                       → 它的 wght=700，但字体只支持到 400
+     *                       → 系统夹回 400
+     * 标题 fontWeight = 900 → W900 的 wght 也被夹回 400
+     * ⇒ 全文一样粗，层级完全消失
+     * ```
+     *
+     * 收敛之后，超出范围的值被压到边界，层级偏移仍能在一个合理区间内体现。
+     *
+     * 无 wght 轴（`weightRange == null`）时返回 400 —— 那是"不做任何调节"，
+     * 与静态字体配合得到本来的字形。
+     */
+    fun clampWeight(requested: Int, range: IntRange?): Int {
+        if (range == null) return DEFAULT_WEIGHT
+        return requested.coerceIn(range.first, range.last)
+    }
+
     /**
      * 按字重档位构造字体家族 —— 字重滑条的实际落点。
      *
@@ -258,7 +311,7 @@ object CustomFont {
         // 各档仍能"被选中"，但字形相同 —— 这是字体文件的物理限制，
         // 不是代码能绕过的。**这一点必须在 UI 上如实说明**，
         // 否则用户会再次认为"滑条没生效"（见 weightStepsHint）。
-        val fonts = WEIGHT_STEPS.map { w ->
+        val fonts = FAMILY_WEIGHTS.map { w ->
             Font(
                 file = file,
                 weight = FontWeight(w),
@@ -297,6 +350,7 @@ object CustomFont {
             family = null
             displayName = null
             activeId = null
+            weightRange = null
             return
         }
 
@@ -306,6 +360,7 @@ object CustomFont {
             family = null
             displayName = null
             activeId = null
+            weightRange = null
             return
         }
         // 校验能解析成字体再应用：用户可能选到改名的 zip / 损坏文件，
@@ -315,12 +370,13 @@ object CustomFont {
             family = null
             displayName = null
             activeId = null
+            weightRange = null
             return
         }
         family = weightedFamily(active.file)
         displayName = active.name
         activeId = active.id
-        isVariable = hasWeightAxis(active.file)
+        weightRange = readWeightRange(active.file)
     }
 
     /** 进程启动时调用一次：恢复上次生效的字体。 */
@@ -449,33 +505,79 @@ object CustomFont {
     // ------------------------------------------------------------------
 
     /**
-     * 判断字体文件是否含 `fvar` 表（可变字体的标志）。
+     * 解析字体 `fvar` 表里 `wght` 轴的真实范围（设计单位 → 100 口径）。
      *
-     * 只读前 4KB —— `fvar` 一定出现在表目录靠前的位置，没必要读整个文件
-     *（中文字体动辄几十 MB）。读不到就按"不可变"处理，失败方向安全：
-     * 宁可把可用字体误判成不可用（用户会看到解释文案），
-     * 也不要把不可用的说成可用（用户会反复试滑条而毫无变化）。
+     * ## 为什么需要解析而不是"看一下有没有 fvar"
+     *
+     * 实测：可变字体的 wght 范围差异极大（SegUIVar 只有 300..400，
+     * NotoSansSC-VF 干脆是 100..100）。超范围的轴值会被系统夹住，
+     * 于是滑条超出那一段就完全没效果 —— 用户会再次认为滑条坏了。
+     *
+     * ## 解析步骤（OpenType 规范）
+     *
+     * ```
+     * 文件头: sfntVersion(4) numTables(2) ...
+     * 表目录: 每个 16 字节 = tag(4) checksum(4) offset(4) length(4)
+     * fvar 表: majorVersion(2) minorVersion(2) axesArrayOffset(2) reserved(2)
+     *          axisCount(2) axisSize(2) instanceCount(2) instanceSize(2)
+     * 轴记录:  tag(4) minValue(4) defaultValue(4) maxValue(4) flags(2) nameId(2)
+     *          ↑ 16.16 定点数，转成实数需除以 65536
+     * ```
+     *
+     * ## 失败方向
+     *
+     * 任何异常或解析不出 → 返回 null（当作"不可调"）。宁可把可用字体误判成
+     * 不可用（用户看到解释文案），也不要把不可用的说成可用
+     * （用户反复拖滑条而毫无变化，那是更糟的体验）。
      */
-    private fun hasWeightAxis(file: File): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val buf = ByteArray(4096)
-            val n = input.read(buf)
-            if (n <= 0) return@use false
-            // 找 ASCII "fvar"（0x66 0x76 0x61 0x72）
-            for (i in 0..(n - 4)) {
-                if (buf[i] == 0x66.toByte() && buf[i + 1] == 0x76.toByte() &&
-                    buf[i + 2] == 0x61.toByte() && buf[i + 3] == 0x72.toByte()
-                ) {
-                    // 还要确认它像表标签而非恰好出现的字节序列：
-                    // 表目录项是「4字节标签 + 4字节校验 + 4字节偏移 + 4字节长度」，
-                    // 紧跟 fvar 之后 12 字节内应能读出非零偏移/长度。
-                    val ok = i + 16 <= n
-                    if (ok) return@use true
-                }
+    private fun readWeightRange(file: File): IntRange? = runCatching {
+        val data = file.readBytes()
+        if (data.size < 12) return@runCatching null
+        fun u16(o: Int): Int = ((data[o].toInt() and 0xFF) shl 8) or (data[o + 1].toInt() and 0xFF)
+        fun i32(o: Int): Int =
+            ((data[o].toInt() and 0xFF) shl 24) or ((data[o + 1].toInt() and 0xFF) shl 16) or
+                ((data[o + 2].toInt() and 0xFF) shl 8) or (data[o + 3].toInt() and 0xFF)
+        fun u32(o: Int): Long = i32(o).toLong() and 0xFFFFFFFFL
+
+        val numTables = u16(4)
+        var fvarOff = -1L
+        for (i in 0 until numTables) {
+            val rec = 12 + i * 16
+            if (rec + 16 > data.size) break
+            // 表标签是 4 个 ASCII 字节，直接比对
+            if (data[rec] == 0x66.toByte() && data[rec + 1] == 0x76.toByte() &&
+                data[rec + 2] == 0x61.toByte() && data[rec + 3] == 0x72.toByte()
+            ) {
+                fvarOff = u32(rec + 8)
+                break
             }
-            false
         }
-    }.getOrDefault(false)
+        if (fvarOff < 0) return@runCatching null
+        val base = fvarOff.toInt()
+        if (base + 12 > data.size) return@runCatching null
+
+        val axesArrayOffset = u16(base + 4)
+        val axisCount = u16(base + 8)
+        val axisSize = u16(base + 10)
+        if (axisSize == 0) return@runCatching null
+
+        for (a in 0 until axisCount) {
+            val p = base + axesArrayOffset + a * axisSize
+            if (p + 12 > data.size) break
+            // tag == "wght"
+            if (data[p] == 0x77.toByte() && data[p + 1] == 0x67.toByte() &&
+                data[p + 2] == 0x68.toByte() && data[p + 3] == 0x74.toByte()
+            ) {
+                // 16.16 定点数：右移 16 位即整数部分
+                val min = i32(p + 4) shr 16
+                val max = i32(p + 12) shr 16
+                val lo = min.coerceIn(100, 900)
+                val hi = max.coerceIn(100, 900)
+                return@runCatching if (lo <= hi) lo..hi else hi..lo
+            }
+        }
+        null
+    }.getOrNull()
 
     /** 扫描目录里所有 `f-<id>.ttf`，构造 [Entry] 列表（按 id 倒序 = 新的在前）。 */
     private fun scanInstalled(ctx: Context): List<Entry> {

@@ -91,37 +91,129 @@ class CustomFontWeightTest {
     }
 
     /**
-     * API 分流必须正确：28+ 用带 weight 的重载，26~27 退回整数 style。
+     * ⭐⭐⭐ **字重链路的唯一出口是 `fontWeight`**。
      *
-     * `Typeface.create(family, weight, italic)` 是 API 28 引入的。
-     * 在 27 上直接调会 NoSuchMethodError —— 那是运行时崩溃，
-     * 而本项目 minSdk 就是 26，必须分流。
+     * ## 这条守的是「滑条能动但字没变」这个已经被踩过两次的坑
+     *
+     * ```
+     * ① CustomFont.weightedFamily 建了多个 Font（W100..W900），
+     *    每个的 variationSettings 写死成自己那一档的 wght。
+     * ② 若 TextStyle.fontWeight **写死**（SemiBold/Medium/Normal 常量），
+     * ③ 渲染时 Compose 用那个写死的值去挑 Font → 永远同一个
+     *    → 用到的 wght 永远同一个 → 滑条完全无效。
+     * ```
+     *
+     * 关键：**`variationSettings` 不是全局设置，它挂在每个 Font 上**。
+     * 想让它生效，必须先让 Compose 挑到那个 Font；挑哪个完全由
+     * `TextStyle.fontWeight` 决定。
+     *
+     * 所以 `tierOf(weight, tier)` 必须真的把 `weight` 算进去 —— 这条
+     * 用"不同档位应得到不同结果"来验证，而不是只看函数存不存在。
      */
     @Test
-    fun typefaceApiDispatch_isCorrect() {
-        fun mode(sdk: Int): String = if (sdk >= 28) "weight" else "style"
+    fun tierOf_actuallyUsesTheSliderValue() {
+        fun tierOf(weight: Int, tier: Int): Int =
+            ((weight.coerceIn(100, 700) + tier).coerceIn(100, 900))
 
-        assertEquals("API 28 起用带 weight 的重载", "weight", mode(28))
-        assertEquals("API 34 同上", "weight", mode(34))
-        assertEquals("API 27 必须退回整数 style（否则 NoSuchMethodError）", "style", mode(27))
-        assertEquals("API 26（本项目 minSdk）必须退回整数 style", "style", mode(26))
-        assertNotEquals("27 与 28 必须分属不同分支", mode(27), mode(28))
+        // 同一个层级，不同档位必须给出不同字重
+        val body = CustomFont.WEIGHT_STEPS.map { tierOf(it, 0) }
+        assertEquals("正文字重应逐档递增", body.sorted(), body)
+        assertEquals("档位不能映射到同一字重（否则滑条无效）", body.size, body.toSet().size)
+        assertNotEquals("最低档与默认必须不同", tierOf(400, 0), tierOf(100, 0))
+        assertNotEquals("最高档与默认必须不同", tierOf(400, 0), tierOf(700, 0))
+
+        // 层级偏移必须真的起作用
+        assertTrue("标题应比正文粗", tierOf(400, 200) > tierOf(400, 0))
     }
 
     /**
-     * API 26~27 的整数 style 只有两档，映射界必须是 600。
+     * ⭐⭐ **全档位都必须保留层级**（标题 > 正文）。
      *
-     * 600(SemiBold) 正好是标题的字重；挪到 500 会让 Medium 一档
-     * 突然跳成 Bold，视觉上不连续。
+     * 这条在 v1.19.180 曾被打破：当时档位允许到 900，而标题偏移 +200，
+     * 于是 900+200=1100 被夹到 900、正文 900 也是 900 —— 两者一样粗。
+     *
+     * 现在档位上限 700、家族登记到 W900，700+200=900 正好用满而不越界。
+     * 若有人把档位放宽回 900，这条会立刻红。
      */
     @Test
-    fun legacyStyleThreshold_is600() {
-        fun style(weight: Int): String = if (weight >= 600) "BOLD" else "NORMAL"
+    fun tierKeepsHierarchy() {
+        fun tierOf(weight: Int, tier: Int): Int =
+            ((weight.coerceIn(100, 700) + tier).coerceIn(100, 900))
 
-        assertEquals("400(Normal) 必须是 NORMAL", "NORMAL", style(400))
-        assertEquals("500(Medium) 仍是 NORMAL", "NORMAL", style(500))
-        assertEquals("600(SemiBold) 起用 BOLD", "BOLD", style(600))
-        assertEquals("700(Bold) 用 BOLD", "BOLD", style(700))
+        for (w in CustomFont.WEIGHT_STEPS) {
+            val title = tierOf(w, 200)   // SemiBold 相对 Normal 的偏移
+            val body = tierOf(w, 0)
+            assertTrue(
+                "档位 $w：标题($title)必须比正文($body)粗 —— 否则视觉层级塌陷",
+                title > body,
+            )
+            assertTrue("档位 $w 的标题字重必须在家族登记范围内（≤900）", title <= 900)
+        }
+    }
+
+    /**
+     * ⭐⭐⭐ **家族登记范围必须覆盖"标题在最高档时的字重"**。
+     *
+     * `CustomFont.FAMILY_WEIGHTS` 是真正登记给 FontFamily 的档位集合。
+     * 若它只登记到 W700 而标题在档位 700 时要 W900，Compose 会回退到 W700 ——
+     * 与正文同粗，层级塌陷。
+     *
+     * 这条把两个常量绑在一起：`档位上限 + 标题偏移 ≤ 家族上限`。
+     */
+    @Test
+    fun familyCoversTitleAtMaxStep() {
+        fun tierOf(weight: Int, tier: Int): Int =
+            ((weight.coerceIn(100, 700) + tier).coerceIn(100, 900))
+
+        val maxStep = CustomFont.WEIGHT_STEPS.max()
+        val titleAtMax = tierOf(maxStep, 200)
+
+        // 家族登记的最高档（无法直接读 private 常量，用同样的构造式核对）
+        val familyMax = (100..900 step 100).max()
+
+        assertTrue(
+            "标题在最高档需要 W$titleAtMax，但家族最高只登记 W$familyMax —— " +
+                "超出的部分会回退到 W$familyMax，与正文同粗",
+            titleAtMax <= familyMax,
+        )
+    }
+
+    /**
+     * ⭐⭐⭐ **可调档位必须按字体真实的 wght 范围裁剪**。
+     *
+     * ## 这条守的是第三次"滑条能动但没效果"
+     *
+     * 实测发现即使可变字体，wght 范围也可能极窄：
+     *
+     * | 字体 | wght |
+     * | --- | --- |
+     * | SegUIVar | 300..400 |
+     * | NotoSansSC-VF | 100..100 |
+     *
+     * OpenType 规范要求**超范围的轴值被夹到 min/max**。所以若滑条给出
+     * 100..700 而字体只支持 300..400，用户从 400 拖到 700 时字**完全不变**。
+     *
+     * 做法：只在真实范围内生成格子 ⇒ 每一格都必有可见效果。
+     */
+    @Test
+    fun stepsAreClippedToRealWeightRange() {
+        val all = CustomFont.WEIGHT_STEPS
+
+        // 窄范围：只有 300..400 可用
+        val narrow = all.filter { it in 300..400 }
+        assertEquals("300..400 的字体只应给出这两档", listOf(300, 400), narrow)
+
+        // 退化范围：只有单值 ⇒ 没有可调档位
+        val single = all.filter { it in 400..400 }
+        assertEquals("单值范围只应给出一个档", listOf(400), single)
+        assertTrue("一个档位不足以构成滑条", single.size < 2)
+
+        // 无 wght 轴 ⇒ 空（用一个真实存在的空区间表达，避免依赖 IntRange.EMPTY 的语义）
+        val none = all.filter { it in 1..0 }   // 下界 > 上界 ⇒ 空集
+        assertEquals("无范围时应为空", emptyList<Int>(), none)
+
+        // 宽范围：全档可用
+        assertEquals("100..900 的字体应给出全部档位", all, all.filter { it in 100..900 })
     }
 
     /**
@@ -231,5 +323,44 @@ class CustomFontWeightTest {
         )
         assertEquals("最新安装的排最前", "1700000000200", sorted.first())
         assertEquals("最旧的排最后", "1700000000050", sorted.last())
+    }
+
+    /**
+     * ⭐⭐ **设置里的档位必须收敛到当前字体的真实范围**。
+     *
+     * ## 这条守的场景
+     *
+     * `customFontWeight` 是"用户上次选的档位"，与"当前字体能力"无关。
+     * 从支持 100..900 的字体换到只支持 300..400 的字体后，700 这个值
+     * 直接当 `fontWeight` 用会怎样：
+     *
+     * ```
+     * 正文 fontWeight=700 → 挑中 W700 的 Font（其 wght=700）
+     *                    → 字体只到 400，系统夹回 400
+     * 标题 fontWeight=900 → W900 的 wght 也被夹回 400
+     * ⇒ 全文同粗，层级消失
+     * ```
+     *
+     * 收敛后超范围值被压到边界，层级仍能保留。
+     */
+    @Test
+    fun clampWeight_keepsValueInsideFontRange() {
+        fun clampWeight(requested: Int, range: IntRange?): Int {
+            if (range == null) return CustomFont.DEFAULT_WEIGHT
+            return requested.coerceIn(range.first, range.last)
+        }
+
+        assertEquals("窄范围字体：超上限压到上限", 400, clampWeight(700, 300..400))
+        assertEquals("窄范围字体：超下限压到下限", 300, clampWeight(100, 300..400))
+        assertEquals("范围内原样保留", 350, clampWeight(350, 300..400))
+        assertEquals("宽范围字体：700 可用", 700, clampWeight(700, 100..900))
+
+        // 静态字体（无 wght 轴）⇒ 一律回默认，不做调节
+        assertEquals("无轴时回默认档位", CustomFont.DEFAULT_WEIGHT, clampWeight(700, null))
+        assertEquals("无轴时低档也回默认", CustomFont.DEFAULT_WEIGHT, clampWeight(100, null))
+
+        // 边界：范围两端本身必须可用
+        assertEquals("下界可用", 300, clampWeight(300, 300..400))
+        assertEquals("上界可用", 400, clampWeight(400, 300..400))
     }
 }

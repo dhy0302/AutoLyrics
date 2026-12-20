@@ -238,15 +238,36 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
     //  · typography 管「用 MaterialTheme.typography.* 的 Text」
     //  · 外层 LocalTextStyle 管「直接写 fontSize 的 Text」
     // 两者都在，才是真的全覆盖。
+    // v1.19.184：字重档位。提到外面读一次，typography 与 LocalTextStyle 共用，
+    // 避免在 lambda 里重复 collectAsState（也会让两处取到不同快照的风险归零）。
+    val overlayWeight = CustomFont.clampWeight(
+        SettingsStore.settings.collectAsState().value.customFontWeight,
+        CustomFont.weightRange,
+    )
+
     MaterialTheme(
         colorScheme = darkColorScheme(primary = Color(0xFFE8E4DC)),
         typography = org.eu.dinghongyu.autolyrics.ui.autoLyricsTypography(
             CustomFont.family ?: androidx.compose.ui.text.font.FontFamily.Default,
             // v1.19.180：字重档位与 App 内保持一致 —— 悬浮窗是独立窗口，
             // 不读 App 那个 MaterialTheme，漏传就会"App 里变粗、悬浮窗没变"。
-            SettingsStore.settings.collectAsState().value.customFontWeight,
+            overlayWeight,
         ),
     ) {
+        // ⭐ v1.19.184：`MaterialTheme` 会**重置 LocalTextStyle**
+        //（它内部调 ProvideTextStyle(typography.bodyLarge)）。
+        // 悬浮窗里也有"直接写 fontSize"的 Text，它们不读 Typography，
+        // 只继承 LocalTextStyle —— 不在这里再提供一次，那类 Text 就没有档位出口。
+        //
+        // 这正是 v1.19.172 修过的同一个坑（当时是字体族被重置），
+        // 现在是字重被重置。同一个机制，两种症状。
+        CompositionLocalProvider(
+            LocalTextStyle provides LocalTextStyle.current.copy(
+                fontFamily = CustomFont.family
+                    ?: androidx.compose.ui.text.font.FontFamily.Default,
+                fontWeight = androidx.compose.ui.text.font.FontWeight(overlayWeight),
+            ),
+        ) {
         // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
         //
         // 悬浮窗的 root 是 MATCH_PARENT，所以 maxHeight 就是窗口真实可用高度
@@ -502,6 +523,7 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
             }
             }   // ← Box 闭合
         }
+        }   // ← v1.19.184 新增的 CompositionLocalProvider 闭合
     }
 }
 

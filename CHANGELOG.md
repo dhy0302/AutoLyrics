@@ -29,6 +29,70 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.184 · build262
+
+### Weight slider: three links were broken, all three fixed / 字重滑条：三处断链，全部修好
+
+**English**
+
+build261 was still not functional. `variationSettings` is not a global setting — it
+is attached to **each individual `Font`**, and Compose only reaches it by selecting
+that `Font`, which it does using `TextStyle.fontWeight`. Three things broke that chain:
+
+1. **`weight` never reached the styles.** `autoLyricsTypography(weight)` had the
+   parameter marked `@Suppress("UNUSED_PARAMETER")` and every `fontWeight` was a
+   hard-coded constant. The slider's value had no path to the renderer at all.
+2. **Text that writes `fontSize` directly was excluded.** Lyrics and the overlay
+   don't read `Typography`; they inherit `LocalTextStyle`, which carried no weight.
+3. **The overlay reset it again.** Its inner `MaterialTheme` calls
+   `ProvideTextStyle(...)`, wiping `LocalTextStyle` — the same mechanism that broke
+   fonts in v1.19.172, now breaking weight.
+
+All three now carry the value: typography's `fontWeight` is `tierOf(weight, offset)`,
+`LocalTextStyle` gets `tierOf(weight, 0)`, and the overlay provides it inside its own
+`MaterialTheme`. Hierarchy is preserved by offsetting from each style's original
+relative weight (SemiBold +200, Medium +100, Normal +0).
+
+**Reading the font's real axis range.** Testing against the fonts on this machine
+showed that variable fonts differ enormously: `SegUIVar` and `bahnschrift` only
+cover 300–400, and `NotoSansSC-VF` reports 100–100. OpenType clamps out-of-range
+axis values, so a slider offering 100–700 against a 300–400 font changes nothing
+between 400 and 700 — the same "number moves, text doesn't" complaint a third time.
+The `fvar` table is now parsed to read the actual `wght` min/max, only supported
+steps are shown, and a stored step is clamped into range when the font changes.
+When there is no axis, or the range is narrower than two steps, the slider is
+disabled and the reason is stated.
+
+**中文**
+
+build261 仍未真正生效。`variationSettings` 不是全局设置 —— 它挂在**每一个
+`Font` 上**，Compose 只有选中那个 `Font` 才用得到它，而选中依据正是
+`TextStyle.fontWeight`。这条链上有三处断开：
+
+1. **`weight` 根本没到达样式。** `autoLyricsTypography(weight)` 的参数被标了
+   `@Suppress("UNUSED_PARAMETER")`，所有 `fontWeight` 都是写死的常量 ——
+   滑条的值与渲染层之间没有任何通路。
+2. **直接写 `fontSize` 的文本被漏掉。** 歌词与悬浮窗不读 `Typography`，
+   它们继承 `LocalTextStyle`，而那里没有带字重。
+3. **悬浮窗又重置了一次。** 它内部的 `MaterialTheme` 会调
+   `ProvideTextStyle(...)`，把 `LocalTextStyle` 抹掉 ——
+   这正是 v1.19.172 弄坏字体的同一个机制，现在弄坏字重。
+
+现在三处都带上了值：typography 的 `fontWeight` 是 `tierOf(weight, 偏移)`，
+`LocalTextStyle` 拿到 `tierOf(weight, 0)`，悬浮窗在自己的 `MaterialTheme`
+内部再提供一次。层级通过"按各样式原始相对字重加偏移"保留
+（SemiBold +200、Medium +100、Normal +0）。
+
+**读取字体真实的轴范围。** 用本机字体实测发现可变字体差异极大：
+`SegUIVar` 与 `bahnschrift` 只有 300–400，`NotoSansSC-VF` 报告的竟是 100–100。
+OpenType 会夹紧超范围的轴值，于是滑条给出 100–700 而字体只支持 300–400 时，
+400 到 700 之间拖动完全没反应 —— 又是"数字变了字没变"，第三次。
+现在解析 `fvar` 表读出 `wght` 的真实 min/max，只列出受支持的档位，
+并在切换字体时把已存的档位收敛到范围内。无轴或范围不足两档时，
+滑条置为不可用并说明原因。
+
+---
+
 ## v1.19.183 · build261
 
 ### Weight slider: use the font's variation axis, and say when it cannot apply / 字重滑条改用可变字体轴，并如实说明何时无效

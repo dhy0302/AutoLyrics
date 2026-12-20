@@ -239,53 +239,70 @@ private val DayColors = lightColorScheme(
 internal fun autoLyricsTypography(
     fontFamily: FontFamily,
     /**
-     * v1.19.182：**此处不再随字重滑条变化**，只负责维持视觉层级。
+     * v1.19.184：字重滑条的**唯一出口** —— `fontWeight` 必须随它变化。
      *
-     * ## 为什么把平移去掉了（重要设计变更）
-     *
-     * v1.19.180 曾在这里做"整体平移"（偏移 = weight - 400），同时
-     * `CustomFont` 又把同一字体文件登记到 7 个 weight 上 —— 两套机制叠加，
-     * 而且**都没能让字形真的变粗**（同一份 outline 贴不同标签而已）。
-     *
-     * v1.19.182 起字形由 `CustomFont.weightedFamily` 负责：它用
-     * `Typeface.create(family, weight, false)` 按档位**真正派生**字形。
-     * 于是这里只保留固定的相对关系（标题 SemiBold / 正文 Normal），
-     * 不再叠加偏移 —— 否则"字形已加粗"再乘一次"字重平移"，观感会过粗且难预测。
+     * ## 之前为什么不生效（三处连环失效）
      *
      * ```
-     * 滑条 400 → 正文 W400 字形、标题 W600 字形
-     * 滑条 600 → 正文 W600 字形、标题 W600 字形（fontWeight 仍是 Normal/SemiBold，
-     *            但 Family 里对应的 Font 已派生为更粗的字形）
+     * ① CustomFont.weightedFamily 建了 7 个 Font（W100..W700），
+     *    每个的 variationSettings 写死成自己那一档的 wght。
+     * ② 这里所有 TextStyle.fontWeight **写死**（SemiBold/Medium/Normal），
+     *    weight 参数被标了 @Suppress("UNUSED_PARAMETER")。
+     * ③ 渲染时 Compose 用 TextStyle.fontWeight 去 FontFamily 挑 Font
+     *    → 永远挑到同一个（正文永远是 W400）
+     *    → 用到的 wght 永远是 400
+     *    → 滑条改成 600，整条链上没有任何东西改变。
      * ```
      *
-     * 层级始终存在：标题的 `fontWeight` 恒大于正文。
+     * 关键理解：**`variationSettings` 不是"全局设置"，它挂在每个 Font 上**。
+     * 想让它生效，必须先让 Compose 挑到那个 Font；而挑哪个 Font
+     * 完全由 `TextStyle.fontWeight` 决定。
+     *
+     * ## 现在的映射
+     *
+     * `weight` 直接成为正文的 `fontWeight`，标题在其上叠一个层级偏移：
+     *
+     * ```
+     * 滑条 400 → 标题 W600、正文 W400   （与改前一致）
+     * 滑条 600 → 标题 W800、正文 W600   （都变粗，层级保留）
+     * 滑条 100 → 标题 W300、正文 W100   （都变细，层级保留）
+     * ```
+     *
+     * 层级偏移沿用各组件的原始相对关系（SemiBold 比 Normal 高 200，
+     * Medium 比 Normal 高 100），所以"标题比正文粗"在任何档位都成立。
+     *
+     * ## 上限为什么是 700
+     *
+     * 标题 = 正文档位 + 200。正文最高 700 时标题到 900，正好用满
+     * `FontWeight` 的合法上限而不越界。再高的档位会让标题被夹紧、
+     * 与正文同粗 —— 层级塌陷（v1.19.180 实测过这个现象）。
      */
-    @Suppress("UNUSED_PARAMETER") weight: Int = 400,
+    weight: Int = 400,
 ): Typography = Typography(
     titleLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = tierOf(weight, 200),
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = tierOf(weight, 200),
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = tierOf(weight, 100),
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Normal,
+        fontWeight = tierOf(weight, 0),
         fontSize = 15.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.15.sp,
@@ -296,35 +313,35 @@ internal fun autoLyricsTypography(
     ),
     bodyMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Normal,
+        fontWeight = tierOf(weight, 0),
         fontSize = 13.sp,
         lineHeight = 19.sp,
         letterSpacing = 0.2.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Normal,
+        fontWeight = tierOf(weight, 0),
         fontSize = 11.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = tierOf(weight, 100),
         fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = tierOf(weight, 100),
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = tierOf(weight, 100),
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.5.sp,
@@ -332,6 +349,32 @@ internal fun autoLyricsTypography(
 )
 
 
+
+/**
+ * v1.19.184：把「滑条档位 + 层级偏移」映射成实际字重。
+ *
+ * @param weight 滑条档位（正文的目标字重，100..700）
+ * @param tier 该样式相对正文的层级偏移
+ *   （SemiBold=+200、Medium=+100、Normal=+0，取自各组件的原始设定）
+ *
+ * ## 为什么上界夹到 900
+ *
+ * `FontWeight` 合法区间是 1..1000。正文最高 700 + 标题偏移 200 = 900，
+ * 正好是 `CustomFont.FAMILY_WEIGHTS` 登记的最高档 —— 落在这个界内，
+ * 所以**每一档都有真实字型可选，层级全程成立**：
+ *
+ * ```
+ * 滑条 400 → 标题 W600 / 正文 W400
+ * 滑条 700 → 标题 W900 / 正文 W700
+ * 滑条 100 → 标题 W300 / 正文 W100
+ * ```
+ *
+ * ⚠️ 这里的 900 必须与 `FAMILY_WEIGHTS` 的上限一致。若哪天把家族收窄
+ * （比如为了省内存只登记到 700），标题在最高档会回退到 700 撞上正文，
+ * 层级塌陷 —— `CustomFontWeightTest.tierKeepsHierarchy` 会当场抓到。
+ */
+private fun tierOf(weight: Int, tier: Int): FontWeight =
+    FontWeight((weight.coerceIn(100, 700) + tier).coerceIn(100, 900))
 
 /**
  * v1.9.0：**向 SaltUI 官方规范收敛**。
@@ -394,7 +437,13 @@ fun AutoLyricsTheme(
     // v1.19.180：字重档位来自设置（外观页的滑条写它）。
     // 只在这里读一次，向下同时喂给 typography 与 LocalTextStyle ——
     // 后者管那些直接写 fontSize 的 Text（歌词页、悬浮窗），它们不读 Typography。
-    val weight = SettingsStore.settings.collectAsState().value.customFontWeight
+    // v1.19.184：必须**收敛到当前字体的真实范围**。
+    // 设置里存的是"上次选的档位"，换到能力更弱的字体后可能超出范围 ——
+    // 超出部分会被系统夹紧，导致全文同粗、层级消失。见 CustomFont.clampWeight。
+    val weight = CustomFont.clampWeight(
+        SettingsStore.settings.collectAsState().value.customFontWeight,
+        CustomFont.weightRange,
+    )
 
     SaltTheme(
         // `saltConfigs(isDark = dark)` 的形参在 2.0.10 里不叫 isDark
@@ -455,16 +504,23 @@ fun AutoLyricsTheme(
             CompositionLocalProvider(
                 LocalTextStyle provides LocalTextStyle.current.copy(
                     fontFamily = CustomFont.family ?: FontFamily.Default,
-                    // ⚠️ 这里**不要**设 fontWeight。
+                    // v1.19.184：这里**必须**带上档位，否则一大类 Text 不受滑条影响。
                     //
-                    // v1.19.180 曾在这里写死 `fontWeight = Normal`，后果是
-                    // 任何"直接写 fontSize 且依赖默认字重"的 Text 都被压成常规，
-                    // 而那些 Text 里有的本来就该粗（歌词当前行等）——
-                    // 它们各自的 `fontWeight = Bold` 是在**更内层**设置的，
-                    // 本层写死只会在没有内层覆盖的地方生效，行为不一致。
+                    // ## 为什么不能省
                     //
-                    // 字重滑条的效果由 CustomFont.weightedFamily 负责（按档位
-                    // 派生真正的字形），不需要在这一层再动 fontWeight。
+                    // `variationSettings` 挂在每个 Font 上，而"挑哪个 Font"完全由
+                    // `TextStyle.fontWeight` 决定。本项目有大量 Text 直接写
+                    // `fontSize = 21.sp`（歌词页、悬浮窗、调试页），它们不读
+                    // Typography，只继承这里的 LocalTextStyle ——
+                    // 这一层不给 fontWeight，滑条对它们就完全没有出口。
+                    //
+                    // ## 为什么用 Normal 而不是别的
+                    //
+                    // 这一层是**默认值**，对应"正文"角色（偏移 +0）。
+                    // 更内层显式写了 `fontWeight = Bold` 的 Text（当前歌词行等）
+                    // 会覆盖它 —— 那些地方的字重是设计意图，不该被这里统一改掉。
+                    // 换句话说：这里给的是"没有被单独指定字重的文本"的档位。
+                    fontWeight = tierOf(weight, 0),
                 ),
             ) {
                 content()
