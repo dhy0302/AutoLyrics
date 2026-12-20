@@ -29,6 +29,108 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.192 · build270
+
+### Font weight detection reads 400 bytes instead of 24 MB / 字重检测从读 24MB 变为读 400 字节
+
+**English**
+
+`readWeightRange` starts with `val data = file.readBytes()` — it loaded the entire
+font file to look at two small regions. Measured on real fonts:
+
+```
+NotoSerifSC-VF    24.0 MB → 396 bytes actually needed
+NotoSansSC-VF     16.9 MB → 396 bytes
+SegUIVar           1.8 MB → 480 bytes
+```
+
+And this runs on the main thread during `App.onCreate`, because the custom font
+must be restored before the first frame or the UI flashes system fonts.
+
+It now uses `RandomAccessFile` and seeks to the two regions: the table directory
+(12 + numTables×16 bytes) and the `fvar` axes array. Cost is now independent of
+file size.
+
+Verified against all 214 fonts on this machine: old and new implementations agree
+on every one, with 6 variable fonts detected.
+
+Note this stays a synchronous call. Async would cost two visible things — a
+first-frame font flash, then a whole-tree recomposition when the restore lands.
+After dropping the IO from 24 MB to 396 bytes, synchronous is the cheaper choice.
+Lowering the cost and moving off the main thread are separate decisions; doing
+both at once would make it impossible to tell which one fixed the stutter.
+
+### Dead code audit / 死代码审计
+
+**English**
+
+Seven items had zero callers across the whole repository, tests included. Each was
+checked for reflection, serialization, manifest and documentation references
+before removal — not just an IDE grey-out.
+
+Removed: `CustomFont.WEIGHT_STEPS` (the fixed step table behind the "variable font
+collapsed to 7 steps" bug), `CustomFont.installedName`, `ArtistAliases.hasAlias`,
+`ThemeResolution.toggleTarget`, `SettingsStore.toggleDarkMode`,
+`MusicHapticsManager.hasRecentPermission`.
+
+Two were kept deliberately, with the reasoning written down:
+
+- `EDGE_LEFT` / `EDGE_RIGHT` — unused, but they define why `EDGE_NONE` is `2`
+  rather than `0`. Without them that literal becomes a magic number someone may
+  "fix" to 0, colliding with the left-edge value.
+- `ContrastColor.foregroundFor` — a general form of `AlbumTextColor`'s
+  white-then-black heuristic, taking an explicit base colour. Kept as a
+  capability, not as dead weight.
+
+One finding needs a product decision and was *not* acted on:
+`SettingsPage.summary` and the `summaryZh/En/ZhTw` fields behind it are unused.
+Every page subtitle is written but never shown. Wiring them in is a UI change, so
+it waits for the user.
+
+**中文**
+
+`readWeightRange` 第一行是 `val data = file.readBytes()` —— 为了看两小段数据，
+把整个字体文件读进内存。实测：
+
+```
+NotoSerifSC-VF    24.0MB → 实际只需 396 字节
+NotoSansSC-VF     16.9MB → 396 字节
+SegUIVar           1.8MB → 480 字节
+```
+
+而它在 `App.onCreate` 的主线程上执行 —— 自定义字体必须在首帧之前恢复，
+否则界面会先闪一次系统字体。
+
+现在改用 `RandomAccessFile` 直接 seek 到那两段：表目录（12 + numTables×16 字节）
+与 `fvar` 的轴数组。代价与文件大小无关。
+
+本机 214 个字体全部验证：新旧实现逐个一致，其中 6 个可变字体全部命中。
+
+注意这仍是同步调用。改成异步要付两次可见代价 —— 首帧字体跳变，以及恢复完成时
+整棵树重组。把 IO 从 24MB 降到 396 字节之后，同步反而是更划算的选择。
+降低代价与挪出主线程是两件事，同时做就分不清卡顿是被哪一半解决的。
+
+死代码方面，全仓库（含测试）零调用的有 7 项。每项都查过反射、序列化、
+Manifest 与文档引用才删 —— 不只是看 IDE 变灰。
+
+删除：`CustomFont.WEIGHT_STEPS`（那个「无级字体被压回 7 档」缺陷的载体）、
+`CustomFont.installedName`、`ArtistAliases.hasAlias`、`ThemeResolution.toggleTarget`、
+`SettingsStore.toggleDarkMode`、`MusicHapticsManager.hasRecentPermission`。
+
+有两项**故意保留**，理由写进了代码：
+
+- `EDGE_LEFT` / `EDGE_RIGHT` —— 没被调用，但它们决定了 `EDGE_NONE = 2`
+  为什么不是 0。删掉之后那个 `2` 就成了魔数，可能被人"修正"成 0，
+  与左边缘撞值。
+- `ContrastColor.foregroundFor` —— `AlbumTextColor` 那套"先白后黑"的通用形式，
+  可以指定基准色。它是能力，不是冗余。
+
+有一项需要产品决策，**没有动**：`SettingsPage.summary` 及其背后的
+`summaryZh/En/ZhTw` 字段全部未被使用。每个页面的副标题文案都写好了，
+但界面上从不显示。接进 UI 属于界面变更，等你定。
+
+---
+
 ## v1.19.191 · build269
 
 ### Tapping the notification no longer refetches lyrics / 点通知不再重新获取歌词

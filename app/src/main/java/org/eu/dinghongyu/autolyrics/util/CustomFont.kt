@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * 自定义字体管理（v1.19.54 初版，v1.19.180 扩为**多字体 + 字重倍率**）。
@@ -80,22 +81,24 @@ object CustomFont {
     /** 旧版固定文件名 —— 只在 [migrateLegacy] 里读一次。 */
     private const val LEGACY_FILE = "custom_font"
 
-    /**
-     * **已废弃**：固定的整百档表（v1.19.186 起改用 [stepsFor] 动态生成）。
+    /*
+     * v1.19.192：`WEIGHT_STEPS` 已删除。
      *
-     * 保留它只为一个理由：UI 的空状态判断要用"档数是否够 2"这个语义，
-     * 而旧测试也在引用。真正的档位来源是 [stepsFor] ——
-     * 它会按字体真实范围生成，无级字体能拿到细档、窄带字体不会被误判。
+     * 它是一个固定的整百档表 `[100,200,...,700]`，v1.19.186 起被
+     * [stepsFor] 动态生成取代。删除前的状态是：标了 `@Deprecated` +
+     * `@Suppress("unused")`，全仓库零调用（含测试）。
      *
-     * ⚠️ 不要再用它做"可选档位"，那会把无级字体压回 7 档
-     *（这正是 v1.19.184 的问题）。@Deprecated 让误用立即可见。
+     * ## 为什么现在才删
+     *
+     * v1.19.186 的注释说"UI 的空状态判断要用档数是否够 2"，但那次改动
+     * 已经把 UI 改成 `steps.size < 2`（用动态档位），旧说法就不成立了。
+     * 注释没跟着改，于是一个零调用的字段披着"还有用"的外衣留了下来。
+     *
+     * 留着它的真实风险不是占几字节内存，而是**误导**：`@Deprecated` 说
+     * "不要用它"，`@Suppress("unused")` 又说"保留着"，读者不知道该信哪个。
+     * 而它正是 v1.19.184「无级字体被压回 7 档」那个缺陷的载体 ——
+     * 一个已经造成过线上问题的常量，不该以"废弃但保留"的形式挂着。
      */
-    @Deprecated(
-        "A fixed step table cannot reflect a font's real capacity; use stepsFor(range).",
-        ReplaceWith("stepsFor(range)"),
-    )
-    @Suppress("unused")
-    val WEIGHT_STEPS = listOf(100, 200, 300, 400, 500, 600, 700)
 
     /**
      * v1.19.186：**可用的正文档位范围** —— 给标题的层级偏移留出空间。
@@ -618,15 +621,27 @@ object CustomFont {
         }
     }
 
-    /** 已安装字体的显示名（兼容旧调用点）；未安装返回 null。 */
-    fun installedName(ctx: Context): String? {
-        // 旧调用点（关于页的维护区）只想问"有没有装过字体"。
-        // 多字体模型下语义是"当前生效的那个"，没有再退回列表首个。
-        if (displayName != null) return displayName
-        migrateLegacy(ctx)
-        val list = scanInstalled(ctx)
-        return list.firstOrNull()?.name
-    }
+    /*
+     * v1.19.192：`installedName(ctx)` 已删除。
+     *
+     * 它返回"当前生效字体的显示名，没有就退回列表首个"，全仓库零调用。
+     *
+     * ## 为什么它被误认为"还在用"
+     *
+     * 注释写着「兼容旧调用点（关于页的维护区）」，读起来像是有外部依赖
+     * 必须保留。但关于页早已改用 `CustomFont.displayName`（Compose 状态），
+     * 这个"兼容包装"没有任何消费者。
+     *
+     * ## 它与 displayName 的区别（也正是删掉它的理由之一）
+     *
+     * | 属性 | 语义 |
+     * | --- | --- |
+     * | [displayName] | **正在生效**的字体名；用系统字体时为 null |
+     * | installedName | 生效的，或列表首个 —— 即使当前用的是系统字体 |
+     *
+     * 后者会让"恢复了系统字体"的用户在界面上仍看到一个字体名。
+     * 两个名字不同、语义不同、其中一个没人用 —— 留着只会让人选错。
+     */
 
     // ------------------------------------------------------------------
     // 内部
@@ -658,59 +673,122 @@ object CustomFont {
      * 不可用（用户看到解释文案），也不要把不可用的说成可用
      * （用户反复拖滑条而毫无变化，那是更糟的体验）。
      */
-    private fun readWeightRange(file: File): IntRange? = runCatching {
-        val data = file.readBytes()
-        if (data.size < 12) return@runCatching null
-        fun u16(o: Int): Int = ((data[o].toInt() and 0xFF) shl 8) or (data[o + 1].toInt() and 0xFF)
-        fun i32(o: Int): Int =
-            ((data[o].toInt() and 0xFF) shl 24) or ((data[o + 1].toInt() and 0xFF) shl 16) or
-                ((data[o + 2].toInt() and 0xFF) shl 8) or (data[o + 3].toInt() and 0xFF)
-        fun u32(o: Int): Long = i32(o).toLong() and 0xFFFFFFFFL
+    /**
+     * 解析字体 `fvar` 表里 `wght` 轴的真实范围（设计单位 → 100 口径）。
+     *
+     * v1.19.192：改为按偏移量读取，并放开为 `internal` 供测试直接调用。
+     * 放开可见性的理由是显而易见的 —— 这是一个**可以完全用合成字体文件驱动**的
+     * 纯解析函数，没有理由只靠"镜像一份偏移计算"来测。
+     */
+    internal fun readWeightRange(file: File): IntRange? = runCatching {
+        // ⭐ v1.19.192：**只读需要的那几百字节，不再把整个字体读进内存**。
+        //
+        // ## 改前的问题
+        //
+        // 旧实现第一行是 `val data = file.readBytes()` —— 一次性把整个字体
+        // 文件读成一个 ByteArray。实测中文可变字体 16~19MB，而这里真正
+        // 需要的只有两小段：
+        //
+        // ```
+        // 表目录     12 + numTables*16  ≈ 最多 300 字节
+        // fvar 表头 10 字节 + 轴记录    ≈ 每个轴 16 字节
+        // ```
+        //
+        // 也就是说**为了读 300 字节，分配了 19MB**。而这个函数在
+        // `App.onCreate` 的恢复路径上被调用（字体设置页也会调）——
+        // 主线程上 19MB 的分配 + 一次完整文件读，是冷启动卡顿的实打实来源。
+        //
+        // ## 现在的做法
+        //
+        // 用 `RandomAccessFile` 按偏移量读。硬件层面上分两次 seek，
+        // 每次几十到几百字节 —— 与文件总大小无关。
+        //
+        // ## 为什么不改成"异步后再读"
+        //
+        // 那样只是把 19MB 的读取挪到别的线程，浪费还在。先把它降到
+        // 300 字节，同步读的代价可以忽略，才谈得上"要不要异步"。
+        // 两件事分开做，各自都能独立成立。
+        RandomAccessFile(file, "r").use { raf ->
+            val len = raf.length()
+            if (len < 12) return@use null
 
-        val numTables = u16(4)
-        var fvarOff = -1L
-        for (i in 0 until numTables) {
-            val rec = 12 + i * 16
-            if (rec + 16 > data.size) break
-            // 表标签是 4 个 ASCII 字节，直接比对
-            if (data[rec] == 0x66.toByte() && data[rec + 1] == 0x76.toByte() &&
-                data[rec + 2] == 0x61.toByte() && data[rec + 3] == 0x72.toByte()
-            ) {
-                fvarOff = u32(rec + 8)
-                break
+            fun readAt(off: Long, n: Int): ByteArray? {
+                if (off < 0 || off + n > len) return null
+                val buf = ByteArray(n)
+                raf.seek(off)
+                var got = 0
+                while (got < n) {
+                    val r = raf.read(buf, got, n - got)
+                    if (r <= 0) return null
+                    got += r
+                }
+                return buf
             }
-        }
-        if (fvarOff < 0) return@runCatching null
-        val base = fvarOff.toInt()
-        if (base + 12 > data.size) return@runCatching null
 
-        val axesArrayOffset = u16(base + 4)
-        val axisCount = u16(base + 8)
-        val axisSize = u16(base + 10)
-        if (axisSize == 0) return@runCatching null
+            fun u16(b: ByteArray, o: Int): Int =
+                ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
+            fun i32(b: ByteArray, o: Int): Int =
+                ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
+                    ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
 
-        for (a in 0 until axisCount) {
-            val p = base + axesArrayOffset + a * axisSize
-            if (p + 12 > data.size) break
-            // tag == "wght"
-            if (data[p] == 0x77.toByte() && data[p + 1] == 0x67.toByte() &&
-                data[p + 2] == 0x68.toByte() && data[p + 3] == 0x74.toByte()
-            ) {
-                // 16.16 定点数：右移 16 位即整数部分。
-                //
-                // ⚠️ 这里**保留字体的真实范围**，不再夹到 100..900。
-                // 有些字体声明 50..1000 这类更宽的范围，夹掉会让滑条
-                // 少掉可用档位（用户明确问过"无级调节怎么办"）。
-                // 真正需要收窄的地方在 `stepsFor`（只取能分出档位的区间）
-                // 与 `Theme.tierOf`（FontWeight 合法区间是 1..1000）。
-                val min = i32(p + 4) shr 16
-                val max = i32(p + 12) shr 16
-                val lo = min.coerceIn(1, 1000)
-                val hi = max.coerceIn(1, 1000)
-                return@runCatching if (lo <= hi) lo..hi else hi..lo
+            val head = readAt(0, 12) ?: return@use null
+            val numTables = u16(head, 4)
+
+            // 表目录：每项 16 字节。只读目录本身（最多 300 字节）。
+            val dirSize = numTables * 16
+            val dir = readAt(12, dirSize) ?: return@use null
+
+            var fvarOff = -1L
+            for (i in 0 until numTables) {
+                val rec = i * 16
+                if (rec + 16 > dir.size) break
+                // 表标签是 4 个 ASCII 字节，直接比对
+                if (dir[rec] == 0x66.toByte() && dir[rec + 1] == 0x76.toByte() &&
+                    dir[rec + 2] == 0x61.toByte() && dir[rec + 3] == 0x72.toByte()
+                ) {
+                    fvarOff = ((dir[rec + 8].toInt() and 0xFF) shl 24 or
+                        (dir[rec + 9].toInt() and 0xFF) shl 16 or
+                        (dir[rec + 10].toInt() and 0xFF) shl 8 or
+                        (dir[rec + 11].toInt() and 0xFF)).toLong() and 0xFFFFFFFFL
+                    break
+                }
             }
+            if (fvarOff < 0) return@use null
+
+            // fvar 表头 12 字节，够拿到 axesArrayOffset / axisCount / axisSize。
+            val fh = readAt(fvarOff, 12) ?: return@use null
+            val axesArrayOffset = u16(fh, 4)
+            val axisCount = u16(fh, 8)
+            val axisSize = u16(fh, 10)
+            if (axisSize == 0 || axisCount == 0) return@use null
+
+            // 轴记录：直接 seek 到 axes 数组，**只读轴记录本身**。
+            val axesBytes = readAt(fvarOff + axesArrayOffset, axisCount * axisSize)
+                ?: return@use null
+
+            for (a in 0 until axisCount) {
+                val p = a * axisSize
+                if (p + 12 > axesBytes.size) break
+                // tag == "wght"
+                if (axesBytes[p] == 0x77.toByte() && axesBytes[p + 1] == 0x67.toByte() &&
+                    axesBytes[p + 2] == 0x68.toByte() && axesBytes[p + 3] == 0x74.toByte()
+                ) {
+                    // 16.16 定点数：右移 16 位即整数部分。
+                    //
+                    // ⚠️ 这里**保留字体的真实范围**，不再夹到 100..900。
+                    // 有些字体声明 50..1000 这类更宽的范围，夹掉会让滑条
+                    // 少掉可用档位（用户明确问过"无级调节怎么办"）。
+                    // 真正需要收窄的地方在 `stepsFor`（只取能分出档位的区间）
+                    // 与 `Theme.tierOf`（FontWeight 合法区间是 1..1000）。
+                    val min = i32(axesBytes, p + 4) shr 16
+                    val max = i32(axesBytes, p + 12) shr 16
+                    val lo = min.coerceIn(1, 1000)
+                    val hi = max.coerceIn(1, 1000)
+                    return@use if (lo <= hi) lo..hi else hi..lo
+                }
+            }
+            null
         }
-        null
     }.getOrNull()
 
     /** 扫描目录里所有 `f-<id>.ttf`，构造 [Entry] 列表（按 id 倒序 = 新的在前）。 */

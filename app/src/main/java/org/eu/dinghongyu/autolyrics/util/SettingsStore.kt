@@ -708,31 +708,21 @@ object SettingsStore {
         }
     }
 
-    /**
-     * 切换明暗（v1.19.72 起标记为"语义不足"，新代码请用 [setDarkTheme]）。
+    /*
+     * v1.19.192：`toggleDarkMode()` 已删除。
      *
-     * ## 为什么它不能继续用
+     * 它只能翻转**手动值**，无法知道"当前实际主题"是什么。在
+     * 「跟随系统 + 系统夜间 + 手动 false」这个组合下，翻转 `darkMode`
+     * 之后实际主题不变，用户感知为"点了没反应"—— 这就是它被
+     * [setDarkTheme] 取代的原因。
      *
-     * 它只能翻**手动值**，无法知道"当前实际主题"是什么。
-     * 在「跟随系统 + 系统夜间 + 手动 false」这个组合下，
-     * 翻转 `darkMode` 之后实际主题不变，用户感知为"点了没反应"。
+     * 删除前它是 `@Deprecated` + 全仓库零调用，且注释早已写明
+     * 「若无调用者，下个版本可删」。这一版就是那个"下个版本"。
      *
-     * 保留这个函数只是为了不破坏可能存在的旧调用点；
-     * 若无调用者，下个版本可删。
+     * ⚠️ 不要因为"行为看起来一样"就把它恢复成 `setDarkTheme(!darkMode)`：
+     * 取反的是手动值，不是生效值。外观页那个开关专门留过一段注释
+     * 解释这一点（见 `AppearanceSubPages` 的主题切换块）。
      */
-    // 注：@Deprecated 的 message 是**编译期给开发者看的警告**，不是界面文案，
-    // 所以用英文（也与项目里其它 @Deprecated 一致）。check_i18n.py 会把
-    // 中文串字面量判为"未接入 tr()"，这里不该为它开白名单。
-    @Deprecated(
-        message = "Cannot express target state; use setDarkTheme(targetDark) instead",
-        replaceWith = ReplaceWith("setDarkTheme(!effectiveDark)"),
-    )
-    fun toggleDarkMode() {
-        prefs.edit().putBoolean(KEY_DARK_TOUCHED, true).apply()
-        update { s ->
-            s.copy(darkMode = !s.darkMode, darkModeFollowSystem = false)
-        }
-    }
 
     /**
      * 读出明暗偏好，处理「默认值变了但老配置还在」的情况。

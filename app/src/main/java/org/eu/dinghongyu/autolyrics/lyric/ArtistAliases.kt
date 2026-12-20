@@ -122,13 +122,17 @@ object ArtistAliases {
         return raw
     }
 
-    /**
-     * 某个歌手是否有别名（用于判断该不该生成检索变体）。
+    /*
+     * v1.19.192：`hasAlias(artist)` 已删除。
      *
-     * 不命中时**不生成任何额外变体** —— 这是控制请求量的关键：
-     * 没有别名的普通歌曲开销与改动前完全一致。
+     * 它等价于 `aliasesFor(artist).isNotEmpty()`，全仓库零调用。
+     * 调用方（`LyricRepository` 生成检索变体那条路）直接遍历
+     * `aliasesFor()` 的结果 —— 拿到空列表自然就不生成变体，
+     * 不需要先问一句"有没有"。
+     *
+     * ⚠️ `LyricRepository` 的注释里曾引用这个函数（说是 O(1) 查表、
+     * 不遍历整张表），那处引用已一并清理。别照着注释去找一个不存在的函数。
      */
-    fun hasAlias(artist: String): Boolean = aliasesFor(artist).isNotEmpty()
 
     /**
      * 生成用于检索的 TrackInfo 变体：把 [track] 的歌手替换为 [alias]。

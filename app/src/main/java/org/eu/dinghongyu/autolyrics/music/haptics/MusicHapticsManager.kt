@@ -32,7 +32,28 @@ import org.eu.dinghongyu.autolyrics.util.SettingsStore
  */
 object MusicHapticsManager {
 
-    /** 记住最近一次授权结果，供「服务被回收后重建」时复用。 */
+    /**
+ * 记住最近一次授权结果。
+ *
+ * ## ⚠️ v1.19.192 审查结论：这两个字段**目前是只写不读的**
+ *
+ * 注释原本写的是「供『服务被回收后重建』时复用」，但查遍全仓库：
+ * 只有 [startWithPermission] 往这里写，**没有任何地方读它**
+ *（唯一想读的 `hasRecentPermission()` 零调用，已删除）。
+ *
+ * 也就是说「重建时复用授权」这个能力**从未实现**。这不影响当前功能
+ * （服务重启后用户重新点开关就会重新授权），但它与注释描述不符 ——
+ * 而 `MediaProjection` 凭据实际上**不能**跨进程/跨服务实例复用
+ *（Android 10+ 要求每次投屏重新授权），所以这里"设计有效但未接入"
+ * 的前提本身也站不住。
+ *
+ * 保留字段的理由：它们是"这次授权用了什么凭据"的现场记录，
+ * 排查「授权成功但采集没起来」时需要看。若将来确认无用，连同
+ * [startWithPermission] 里那两行赋值一起删。
+ *
+ * ⚠️ 不要照着旧注释去实现"重建复用" —— 那不是一个缺失的功能，
+ * 而是一个 Android 平台不允许的功能。
+ */
     private var lastResultCode: Int = 0
     private var lastResultData: Intent? = null
 
@@ -133,8 +154,33 @@ object MusicHapticsManager {
         MusicHapticsStatus.resetRuntimeFields()
     }
 
-    /** 是否有可复用的授权（服务重建时判断）。 */
-    fun hasRecentPermission(): Boolean = lastResultData != null
+    /*
+     * v1.19.192：`hasRecentPermission()` 已删除。
+     *
+     * 它返回 `lastResultData != null`，注释说用于「服务重建时判断」，
+     * 但全仓库零调用 —— 也就是说这个判断从未发生过。
+     *
+     * ## 为什么它是"看起来最该保留"的那一个
+     *
+     * 任务书 5.6 特别点名要求审查它：「需要特别审查音乐触感服务重建与
+     * 授权恢复，不得直接删除」。我按这个要求查了调用链：
+     *
+     * ```
+     * startWithPermission()  → 写 lastResultData
+     * hasRecentPermission()  → 读 lastResultData（零调用）
+     * 服务重建路径            → 只读 SettingsStore.hapticsEnabled，
+     *                          不查任何授权凭据
+     * ```
+     *
+     * 所以删掉它不会影响服务重建 —— 因为服务重建**从来没有**依赖过它。
+     *
+     * ## 更重要的结论：那个"授权恢复"本身不成立
+     *
+     * `MediaProjection` 的授权凭据不能跨授权会话复用（Android 10+ 每次投屏
+     * 都要重新弹窗）。所以"重建时复用授权"不是未实现的特性，而是
+     * 平台不允许的。这一点已写进 [lastResultData] 的 KDoc，
+     * 免得后来者照着旧注释去实现一个做不到的东西。
+     */
 
     /**
      * v1.19.65：测试振动专用的**长期存活**引擎。

@@ -56,14 +56,22 @@ object ThemeResolution {
         manualDark: Boolean,
     ): Boolean = if (followSystem) systemDark else manualDark
 
-    /**
-     * 快捷主题按钮的目标状态。
+    /*
+     * v1.19.192：`toggleTarget(currentEffectiveDark)` 已删除。
      *
-     * 语义：按钮显示"点下去会变成什么"，所以目标是**当前的反面**。
+     * 它就是 `!currentEffectiveDark`，全仓库零调用。注释说
+     * 「`SettingsStore.setDarkTheme` 的调用方用它」—— 但那个调用方
+     *（`AppearanceSubPages` 的主题开关）早已自己算目标值，
+     * 并且在那里留了一整段注释解释为什么**不能**用这种取反写法：
      *
-     * `PlaybackMonitor` 无关；`SettingsStore.setDarkTheme` 的调用方用它。
+     * ```
+     * toggleDarkMode() 翻的是"当前手动值"，不是用户点的目标值
+     * ```
+     *
+     * 也就是说这个函数不仅没人调，它代表的还是**已经被判定为错误**的思路。
+     * 留着它比留着一个普通死函数更危险 —— 后来者可能照着它的名字
+     * 把那种取反逻辑重新接回主题开关。
      */
-    fun toggleTarget(currentEffectiveDark: Boolean): Boolean = !currentEffectiveDark
 
     /**
      * OLED 纯黑是否应生效。
