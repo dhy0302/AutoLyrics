@@ -428,14 +428,22 @@ class CustomFontFvarTest {
     @Test
     fun `honors a non standard axes array offset`() {
         val axisSize = 20
-        val prelude = ByteArray(40)      // 表头 16 + 24 字节冗余
+        // ⚠️ 表头是 16 字节，axesArrayOffset 声明的是"从 fvar 起点算起的偏移"。
+        // 所以冗余区必须是 24 字节（16 + 24 = 40），**不是 40**。
+        //
+        // 我第一版写成 `ByteArray(40)`，于是轴记录实际落在 56 字节处，
+        // 而字段声明的是 40 —— 解析器按 40 去读，读到的是 0x00 而不是 "wght"，
+        // 于是返回 null，断言失败。
+        // Python 验算那次用的是 `bytes(24)`，所以是绿的；两边构造不同，
+        // 这类"数值对不上"只能靠逐字比对，本地等价验算抓不到。
+        val prelude = ByteArray(24)
         val out = java.io.ByteArrayOutputStream()
         out.write(u16(1)); out.write(u16(0))
         out.write(u16(16 + 24))          // axesArrayOffset = 40
         out.write(u16(0))
         out.write(u16(1)); out.write(u16(axisSize))
         out.write(u16(0)); out.write(u16(0))
-        out.write(prelude)               // 16（已写）+ 24 = 40 字节处开始
+        out.write(prelude)               // 16（表头已写）+ 24 = 40 字节处开始
         out.write("wght".toByteArray(Charsets.US_ASCII))
         out.write(i32(250 shl 16)); out.write(i32(400 shl 16)); out.write(i32(850 shl 16))
         out.write(u16(0)); out.write(u16(0))
