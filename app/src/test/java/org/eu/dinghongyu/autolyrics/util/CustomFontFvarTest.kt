@@ -102,9 +102,9 @@ class CustomFontFvarTest {
             // 表目录
             for ((tag, content, off) in placed) {
                 raf.write(tag.toByteArray(Charsets.US_ASCII))
-                raf.write(int32(0))                      // checksum（不校验）
-                raf.write(int32(off))
-                raf.write(int32(content.size))
+                raf.write(i32(0))                      // checksum（不校验）
+                raf.write(i32(off))
+                raf.write(i32(content.size))
             }
 
             // 表体
