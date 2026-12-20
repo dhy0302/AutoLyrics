@@ -54,10 +54,8 @@ import android.content.Context
  */
 enum class SettingsPage(
     private val titleZh: String,
-    private val summaryZh: String,
     @DrawableRes val icon: Int,
     private val titleEn: String = titleZh,
-    private val summaryEn: String = summaryZh,
     /**
      * v1.19.63：台湾惯用繁体。
      *
@@ -65,7 +63,6 @@ enum class SettingsPage(
      * 会显示简体。check_i18n.py 会检查这里的缺失（见 enum 白名单说明）。
      */
     private val titleZhTw: String = titleZh,
-    private val summaryZhTw: String = summaryZh,
 ) {
     /**
      * v1.19.52：外观——收纳所有「长什么样」的设置：界面风格 / 强调色（Monet）/
@@ -74,10 +71,8 @@ enum class SettingsPage(
      */
     APPEARANCE(
         titleZh = "外观",
-        summaryZh = "风格、强调色、显示方式",
         icon = R.drawable.ic_cat_display,
         titleEn = "Appearance",
-        summaryEn = "Style, accent, display",
     ),
     /**
      * v1.20.0：外观信息架构重构 —— 「主题与配色」。
@@ -91,84 +86,61 @@ enum class SettingsPage(
      */
     THEME(
         titleZh = "主题与配色",
-        summaryZh = "风格、明暗、强调色",
         icon = R.drawable.ic_cat_theme,
         titleEn = "Theme & color",
-        summaryEn = "Style, appearance mode, accent color",
         // 显式填繁体：构造参数默认回退简体，漏填会让繁体模式显示简体。
         titleZhTw = "主題與配色",
-        summaryZhTw = "風格、明暗、強調色",
     ),
     /** v1.20.0：外观分类 —— 「文字与语言」（字体 / 界面语言）。 */
     TYPE_LANGUAGE(
         titleZh = "文字与语言",
-        summaryZh = "字体、界面语言",
         icon = R.drawable.ic_cat_type_language,
         titleEn = "Text & language",
-        summaryEn = "Font, interface language",
         titleZhTw = "文字與語言",
-        summaryZhTw = "字型、介面語言",
     ),
     /** v1.20.0：外观分类 —— 「显示与交互」（悬浮窗 / 返回手势 / 详细设置）。 */
     DISPLAY(
         titleZh = "显示与交互",
-        summaryZh = "悬浮窗、返回手势、详细设置",
         icon = R.drawable.ic_cat_display_interact,
         titleEn = "Display & interaction",
-        summaryEn = "Overlay, back gesture, detailed settings",
         titleZhTw = "顯示與互動",
-        summaryZhTw = "懸浮視窗、返回手勢、詳細設定",
     ),
     LYRIC_PAGE(
         titleZh = "歌词页",
-        summaryZh = "颜色、字号、逐字、背景",
         icon = R.drawable.ic_cat_lyric,
         titleEn = "Lyrics page",
-        summaryEn = "Color, size, word-by-word, background",
     ),
     OVERLAY(
         titleZh = "桌面悬浮窗",
-        summaryZh = "字号、行数、颜色、行为",
         icon = R.drawable.ic_cat_overlay,
         titleEn = "Desktop overlay",
-        summaryEn = "Size, lines, color, behavior",
     ),
     SOURCES(
         titleZh = "歌词源",
-        summaryZh = "启用顺序与回退",
         icon = R.drawable.ic_cat_source,
         titleEn = "Lyric sources",
-        summaryEn = "Priority and fallback",
     ),
     APPS(
         titleZh = "监听范围",
-        summaryZh = "不监听的应用",
         icon = R.drawable.ic_cat_apps,
         titleEn = "App scope",
-        summaryEn = "Apps excluded",
     ),
     /** v1.15.0：歌手别名管理（用户可自填，弥补各平台歌手名写法不一） */
     ALIASES(
         titleZh = "歌手别名",
-        summaryZh = "各平台歌手名写法不一",
         icon = R.drawable.ic_cat_alias,
         titleEn = "Artist aliases",
-        summaryEn = "Names differ across platforms",
     ),
     ENGINE(
         titleZh = "取词引擎",
-        summaryZh = "精度、偏移、缓存",
         icon = R.drawable.ic_cat_engine,
         titleEn = "Lyric engine",
-        summaryEn = "Precision, offset, cache",
     ),
     /** v1.19.58：高级——缓存有效期与容量上限等「调一次就不动」的参数。 */
     ADVANCED(
         titleZh = "高级",
-        summaryZh = "缓存有效期与容量",
         icon = R.drawable.ic_cat_advanced,
         titleEn = "Advanced",
-        summaryEn = "Cache lifetime and size",
     ),
     /**
      * v1.19.67：实验室——收纳仍在测试改进中的功能（当前只有音乐触感）。
@@ -179,19 +151,14 @@ enum class SettingsPage(
      */
     LAB(
         titleZh = "实验室",
-        summaryZh = "音乐触感（测试中）",
         icon = R.drawable.ic_cat_lab,
         titleEn = "Labs",
-        summaryEn = "Music haptics (testing)",
         titleZhTw = "實驗室",
-        summaryZhTw = "音樂觸感（測試中）",
     ),
     ABOUT(
         titleZh = "关于",
-        summaryZh = "版本、仓库、许可",
         icon = R.drawable.ic_cat_about,
         titleEn = "About",
-        summaryEn = "Version, repo, licenses",
     ),
     ;
 
@@ -202,7 +169,6 @@ enum class SettingsPage(
      * ⚠️ 必须写在枚举项之后：Kotlin 要求枚举常量先于成员声明。
      */
     val title: String get() = tr(titleZh, titleEn, titleZhTw)
-    val summary: String get() = tr(summaryZh, summaryEn, summaryZhTw)
 }
 
 /**

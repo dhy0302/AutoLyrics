@@ -29,6 +29,44 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.200 · build278
+
+### Dead `SettingsPage.summary` removed / 删除 `SettingsPage.summary` 死代码
+
+**English**
+
+`SettingsPage` carried three constructor parameters (`summaryZh`, `summaryEn`,
+`summaryZhTw`) and a `summary` getter. Nothing read them.
+
+The distinction matters, because an earlier report (including mine) called this
+"zero references" — which was wrong at the time. `summaryOf()` *does* render a
+subtitle on every settings row. But `summaryOf()` is an exhaustive `when` over
+all 13 enum entries, and every branch returns a **computed** value (current
+style + whether the overlay is on + version number). It never falls through to
+`summary`. So the static text was not "missing a wire" — it was a design that
+`summaryOf()` had already replaced.
+
+Removed: 3 constructor parameters, 1 getter, 34 assignment lines across 13 enum
+entries. All enum entries already used named arguments, so removing the middle
+parameters could not shift anything. Chinese literals dropped from 1082 to 1065 —
+exactly the 17 that were `summaryZh`/`summaryZhTw` values.
+
+### 中文
+
+`SettingsPage` 有三个构造参数（`summaryZh`/`summaryEn`/`summaryZhTw`）和一个
+`summary` getter，但没有任何地方读它们。
+
+这个区分很重要：早前的一份报告（包括我自己）说它「零引用」——**当时那个说法是错的**。
+`summaryOf()` 确实在每一行渲染副标题。但 `summaryOf()` 是对全部 13 个枚举项的
+穷尽式 `when`，每个分支都返回**计算值**（当前风格 + 悬浮窗是否开启 + 版本号），
+从不回退到 `summary`。所以那批静态文案不是「漏接线」，而是**被 `summaryOf()` 取代的旧设计**。
+
+删除：3 个构造参数、1 个 getter、13 个枚举项里的 34 行赋值。所有枚举项本就用命名参数，
+删掉中间参数不可能错位。中文字面量从 1082 降到 1065 —— 正好是 17 个
+`summaryZh`/`summaryZhTw` 的值。
+
+---
+
 ## v1.19.199 · build277
 
 ### Lrclib: a malformed response no longer counts as "no lyrics" / Lrclib：畸形响应不再被当成「没有歌词」
