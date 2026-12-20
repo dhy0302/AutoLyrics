@@ -29,6 +29,32 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.185 · build263
+
+### Build fix: two missing imports in the overlay / 构建修复：悬浮窗缺两个 import
+
+**English**
+
+No functional change. build262 failed to compile `OverlayContent.kt` because the
+newly added `CompositionLocalProvider` and `LocalTextStyle` were used without
+imports — which then produced a cascade of misleading errors (type inference
+failures, and a "@Composable invocations can only happen..." that pointed at the
+wrong line). Both are now imported; the block was re-indented for readability.
+
+All changes from build262 are unchanged.
+
+**中文**
+
+无功能变化。build262 编译 `OverlayContent.kt` 失败，原因是新加的
+`CompositionLocalProvider` 与 `LocalTextStyle` 没有 import ——
+随后还带出一串误导性的连锁报错（类型推断失败、以及指向错误位置的
+"@Composable invocations can only happen..."）。现已补上两个 import，
+并把该代码块重新缩进以便阅读。
+
+build262 的全部功能改动保持不变。
+
+---
+
 ## v1.19.184 · build262
 
 ### Weight slider: three links were broken, all three fixed / 字重滑条：三处断链，全部修好

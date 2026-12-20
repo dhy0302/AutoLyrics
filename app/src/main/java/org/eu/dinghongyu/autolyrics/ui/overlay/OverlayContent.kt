@@ -30,10 +30,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -265,265 +267,265 @@ fun OverlayContent(onDrag: (Float, Float) -> Unit) {
             LocalTextStyle provides LocalTextStyle.current.copy(
                 fontFamily = CustomFont.family
                     ?: androidx.compose.ui.text.font.FontFamily.Default,
-                fontWeight = androidx.compose.ui.text.font.FontWeight(overlayWeight),
+                fontWeight = FontWeight(overlayWeight),
             ),
         ) {
-        // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
-        //
-        // 悬浮窗的 root 是 MATCH_PARENT，所以 maxHeight 就是窗口真实可用高度
-        // （已扣掉系统栏 —— 见 OverlayWindow.clampWithinScreen 里对
-        //  FLAG_LAYOUT_NO_LIMITS 的处理说明）。
-        //
-        // 在这个约束下算 wheelSize，而不是按"横竖屏"猜。
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-        ) {
-            // ---- 取色盘尺寸计算（3.1 核心）----
+            // ⭐ v1.19.72 第四轮（3.1）：用 BoxWithConstraints 拿**实际可用尺寸**。
             //
-            // 面板总高 ≈ wheelSize + WHEEL_FIXED_OVERHEAD_DP
-            // 可用高 = maxHeight - 工具栏高 - 上下 padding - 余量
+            // 悬浮窗的 root 是 MATCH_PARENT，所以 maxHeight 就是窗口真实可用高度
+            // （已扣掉系统栏 —— 见 OverlayWindow.clampWithinScreen 里对
+            //  FLAG_LAYOUT_NO_LIMITS 的处理说明）。
             //
-            // 解出 wheelSize = 可用高 - 固定开销，再 clamp 到合理区间：
-            //   · 不小于 MIN：太小了拖不准（手指比色块粗）
-            //   · 不大于 MAX：再大也没意义（色域不需要那么大）
-            //
-            // 若可用高连 MIN + 固定开销都不够（极端窄窗/分屏），
-            // 下面会给面板套一层 verticalScroll 作为兜底 ——
-            // 那才是"取消/确定始终可达"的真正保证，
-            // 而不是靠把圆盘压到 80dp 去凑。
-            val availableForWheel = maxHeight -
-                OVERLAY_TOOLBAR_ALLOWANCE_DP.dp -
-                WHEEL_FIXED_OVERHEAD_DP.dp
-            val wheelSize = availableForWheel
-                .coerceIn(MIN_WHEEL_DP.dp, minOf(MAX_WHEEL_DP.dp, compactionBase))
-
-            // ⭐ v1.19.79 第六轮（P1-G）：滚动兜底改为**始终可用**，不再靠阈值猜。
-            //
-            // ## 修复前的判据与它的问题
-            //
-            // ```
-            // val needScroll = maxHeight < (MIN_WHEEL + FIXED_OVERHEAD + TOOLBAR).dp
-            // ```
-            // 两个毛病：
-            //  1. 三个常量里有一个（`WHEEL_FIXED_OVERHEAD_DP`）是错的（110 vs 实际 166）
-            //     → 阈值 310dp 而实际需 366dp → **310~366dp 全被误判为不需要滚动**
-            //  2. 它只对比"面板最小高"，**没算工具栏可能变成两行**（+≈38dp）
-            //     也没算歌词预览/标题行占掉的高度
-            //
-            // 任务书 G-2 明确要求「不能只根据宽度判断是否需要滚动」、
-            // 以及「当内容高度超过可用空间时，必须有可靠滚动方案」。
-            //
-            // ## 现在的做法
-            //
-            // 滚动容器**始终存在**，是否真的能滚交给内容自身高度决定：
-            // 内容比可用空间短 → `verticalScroll` 无副作用（不能滚就是不能滚）；
-            // 内容更长 → 一定能滚到「取消/确定」。
-            //
-            // 于是"阈值算错"这类问题从结构上消失了 —— 不再有"该滚却没滚"的窗口。
-            //
-            // 这层节点的开销可忽略（Compose 的 scroll modifier 在不可滚时
-            // 不做额外测量）。
-
-            // ⭐ v1.19.79 第六轮（P1-G）：**把"拖窗口"与"滚动"拆到两个节点**。
-            //
-            // ## 修复前的结构（同一节点，必然竞争）
-            //
-            // ```
-            // Column(
-            //     Modifier
-            //         .verticalScroll(...)                      ← 消费纵向拖动
-            //         .pointerInput { detectDragGestures {...} } ← 消费全方向拖动
-            // )
-            // ```
-            // 两个手势识别器挂在**同一个 Modifier 链**上，抢同一次
-            // ACTION_DOWN 之后的事件。我在注释里断言"子节点优先所以没问题"——
-            // 那是推理，不是测试；而且这里根本**没有父子之分**，是同一个节点。
-            // 实际表现：纵向拖动可能既滚动了列表又移动了窗口，或者两者都不动。
-            //
-            // ## 现在的结构
-            //
-            // ```
-            // Box(Modifier.pointerInput { detectDragGestures })  ← 只负责拖窗口
-            //   └ Column(Modifier.verticalScroll)                ← 只负责滚动内容
-            // ```
-            // 父子关系明确：**子节点（滚动）先拿到事件**，只有它不消费时
-            // 才轮到父节点（拖窗口）。这正是 Compose 的手势分派语义，
-            // 不再依赖"我以为的优先级"。
-            //
-            // 副作用（有意为之）：在可滚动区域上纵向拖动会滚动而**不会**移动窗口。
-            // 想移动窗口改用横向拖动，或先收起取色盘 —— 这比"两者都不响应"好得多。
-            Box(
+            // 在这个约束下算 wheelSize，而不是按"横竖屏"猜。
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(bg, RoundedCornerShape(18.dp))
-                    .pointerInput(Unit) {
-                        detectDragGestures { _, drag -> onDrag(drag.x, drag.y) }
-                    },
+                    .padding(horizontal = 12.dp),
             ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 滚动**始终**存在（不再用算错的阈值判断）：
-                    // 内容短则不可滚（无副作用），内容长则一定能滚到
-                    // 「取消 / 确定」，从结构上消除"该滚却没滚"的窗口。
-                    .verticalScroll(rememberScrollState())
-                    // v1.18.8：锁定时上下留白归零。
+                // ---- 取色盘尺寸计算（3.1 核心）----
+                //
+                // 面板总高 ≈ wheelSize + WHEEL_FIXED_OVERHEAD_DP
+                // 可用高 = maxHeight - 工具栏高 - 上下 padding - 余量
+                //
+                // 解出 wheelSize = 可用高 - 固定开销，再 clamp 到合理区间：
+                //   · 不小于 MIN：太小了拖不准（手指比色块粗）
+                //   · 不大于 MAX：再大也没意义（色域不需要那么大）
+                //
+                // 若可用高连 MIN + 固定开销都不够（极端窄窗/分屏），
+                // 下面会给面板套一层 verticalScroll 作为兜底 ——
+                // 那才是"取消/确定始终可达"的真正保证，
+                // 而不是靠把圆盘压到 80dp 去凑。
+                val availableForWheel = maxHeight -
+                    OVERLAY_TOOLBAR_ALLOWANCE_DP.dp -
+                    WHEEL_FIXED_OVERHEAD_DP.dp
+                val wheelSize = availableForWheel
+                    .coerceIn(MIN_WHEEL_DP.dp, minOf(MAX_WHEEL_DP.dp, compactionBase))
+
+                // ⭐ v1.19.79 第六轮（P1-G）：滚动兜底改为**始终可用**，不再靠阈值猜。
+                //
+                // ## 修复前的判据与它的问题
+                //
+                // ```
+                // val needScroll = maxHeight < (MIN_WHEEL + FIXED_OVERHEAD + TOOLBAR).dp
+                // ```
+                // 两个毛病：
+                //  1. 三个常量里有一个（`WHEEL_FIXED_OVERHEAD_DP`）是错的（110 vs 实际 166）
+                //     → 阈值 310dp 而实际需 366dp → **310~366dp 全被误判为不需要滚动**
+                //  2. 它只对比"面板最小高"，**没算工具栏可能变成两行**（+≈38dp）
+                //     也没算歌词预览/标题行占掉的高度
+                //
+                // 任务书 G-2 明确要求「不能只根据宽度判断是否需要滚动」、
+                // 以及「当内容高度超过可用空间时，必须有可靠滚动方案」。
+                //
+                // ## 现在的做法
+                //
+                // 滚动容器**始终存在**，是否真的能滚交给内容自身高度决定：
+                // 内容比可用空间短 → `verticalScroll` 无副作用（不能滚就是不能滚）；
+                // 内容更长 → 一定能滚到「取消/确定」。
+                //
+                // 于是"阈值算错"这类问题从结构上消失了 —— 不再有"该滚却没滚"的窗口。
+                //
+                // 这层节点的开销可忽略（Compose 的 scroll modifier 在不可滚时
+                // 不做额外测量）。
+
+                // ⭐ v1.19.79 第六轮（P1-G）：**把"拖窗口"与"滚动"拆到两个节点**。
+                //
+                // ## 修复前的结构（同一节点，必然竞争）
+                //
+                // ```
+                // Column(
+                //     Modifier
+                //         .verticalScroll(...)                      ← 消费纵向拖动
+                //         .pointerInput { detectDragGestures {...} } ← 消费全方向拖动
+                // )
+                // ```
+                // 两个手势识别器挂在**同一个 Modifier 链**上，抢同一次
+                // ACTION_DOWN 之后的事件。我在注释里断言"子节点优先所以没问题"——
+                // 那是推理，不是测试；而且这里根本**没有父子之分**，是同一个节点。
+                // 实际表现：纵向拖动可能既滚动了列表又移动了窗口，或者两者都不动。
+                //
+                // ## 现在的结构
+                //
+                // ```
+                // Box(Modifier.pointerInput { detectDragGestures })  ← 只负责拖窗口
+                //   └ Column(Modifier.verticalScroll)                ← 只负责滚动内容
+                // ```
+                // 父子关系明确：**子节点（滚动）先拿到事件**，只有它不消费时
+                // 才轮到父节点（拖窗口）。这正是 Compose 的手势分派语义，
+                // 不再依赖"我以为的优先级"。
+                //
+                // 副作用（有意为之）：在可滚动区域上纵向拖动会滚动而**不会**移动窗口。
+                // 想移动窗口改用横向拖动，或先收起取色盘 —— 这比"两者都不响应"好得多。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bg, RoundedCornerShape(18.dp))
+                        .pointerInput(Unit) {
+                            detectDragGestures { _, drag -> onDrag(drag.x, drag.y) }
+                        },
+                ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 滚动**始终**存在（不再用算错的阈值判断）：
+                        // 内容短则不可滚（无副作用），内容长则一定能滚到
+                        // 「取消 / 确定」，从结构上消除"该滚却没滚"的窗口。
+                        .verticalScroll(rememberScrollState())
+                        // v1.18.8：锁定时上下留白归零。
+                        //
+                        // 那8dp 原本是给标题行与工具栏腾的位置。
+                        // 锁定后两者都不渲染，留白就变成了一截空隙，
+                        // 让歌词显得比窗口中心略低一点—— 看着像没对齐。
+                        .padding(horizontal = 14.dp, vertical = if (locked) 0.dp else 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // 标题行：仅「不透明 且 未锁定」时显示。
                     //
-                    // 那8dp 原本是给标题行与工具栏腾的位置。
-                    // 锁定后两者都不渲染，留白就变成了一截空隙，
-                    // 让歌词显得比窗口中心略低一点—— 看着像没对齐。
-                    .padding(horizontal = 14.dp, vertical = if (locked) 0.dp else 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // 标题行：仅「不透明 且 未锁定」时显示。
-                //
-                // v1.18.8：锁定时**什么都不显示，只留歌词**（用户要求）。
-                // 「透明」与「锁定」两个开关已移进工具栏——
-                // 它们原先在这里，而整个标题行被 `if (!transparent)` 包着，
-                // 于是切到透明后两个按钮一起消失，用户再也点不回来。
-                // 工具栏不受 transparent 影响（只是没有底色），才是它们的正确位置。
-                if (!transparent && !locked) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "≡ ${state.track?.title.orEmpty()}",
-                            fontSize = 10.sp,
-                            color = titleColor,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f),
-                        )
-                        CloseButton(titleColor)
-                    }
-                }
-
-                when {
-                    state.status == LyricEngine.Status.LOADING -> Tip(tr("正在获取歌词…", "Fetching lyrics…", "正在取得歌詞…"), fontSize, textColor)
-
-                    lines.isEmpty() -> {
-                        val lyric = state.lyric
-                        when {
-                            lyric?.plainText != null -> Tip(lyric.plainText ?: "", fontSize, textColor)
-                            lyric?.instrumental == true -> Tip(tr("纯音乐，请欣赏", "Instrumental", "純音樂，請欣賞"), fontSize, textColor)
-                            state.track != null -> Tip(tr("未找到歌词", "No lyrics", "找不到歌詞"), fontSize, textColor)
-                            else -> Tip(tr("等待播放…", "Waiting for playback…", "等待播放…"), fontSize, textColor)
-                        }
-                    }
-
-                    else -> {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    // v1.18.8：锁定时**什么都不显示，只留歌词**（用户要求）。
+                    // 「透明」与「锁定」两个开关已移进工具栏——
+                    // 它们原先在这里，而整个标题行被 `if (!transparent)` 包着，
+                    // 于是切到透明后两个按钮一起消失，用户再也点不回来。
+                    // 工具栏不受 transparent 影响（只是没有底色），才是它们的正确位置。
+                    if (!transparent && !locked) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OverlayLine(
-                                line = currentLine,
-                                isCurrent = true,
-                                // v1.14.1：传时钟的平滑值（Long），不再传原始读取器。
-                                // 命中 LyricText 的 Long 重载，由它包成 lambda。
-                                positionMs = smoothPosition,
-                                wordByWord = settings.overlayWordByWord,
-                                fontSize = fontSize,
-                                highlightColor = textColor,
-                                dimColor = dimColor,
-                                showTranslation = settings.overlayTranslation,
-                                transColor = transColor,
+                            Text(
+                                text = "≡ ${state.track?.title.orEmpty()}",
+                                fontSize = 10.sp,
+                                color = titleColor,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
                             )
-                            if (settings.overlayLineMode == "current_next") {
-                                OverlayLine(
-                                    line = lines.getOrNull(currentIndex + 1),
-                                    isCurrent = false,
-                                    // 非当前行永远是纯色（wordByWord=false），
-                                    // LyricText 会直接走PlainLine 快路径，
-                                    // 这个值不会被读。传 0L 而不是 smoothPosition
-                                    // 是为了表达「这里没有进度概念」。
-                                    positionMs = 0L,
-                                    wordByWord = false,
-                                    fontSize = fontSize,
-                                    highlightColor = dimColor,
-                                    dimColor = dimColor,
-                                )
+                            CloseButton(titleColor)
+                        }
+                    }
+
+                    when {
+                        state.status == LyricEngine.Status.LOADING -> Tip(tr("正在获取歌词…", "Fetching lyrics…", "正在取得歌詞…"), fontSize, textColor)
+
+                        lines.isEmpty() -> {
+                            val lyric = state.lyric
+                            when {
+                                lyric?.plainText != null -> Tip(lyric.plainText ?: "", fontSize, textColor)
+                                lyric?.instrumental == true -> Tip(tr("纯音乐，请欣赏", "Instrumental", "純音樂，請欣賞"), fontSize, textColor)
+                                state.track != null -> Tip(tr("未找到歌词", "No lyrics", "找不到歌詞"), fontSize, textColor)
+                                else -> Tip(tr("等待播放…", "Waiting for playback…", "等待播放…"), fontSize, textColor)
                             }
                         }
-                        // 来源标签：仅「不透明 且 未锁定」时显示。
-                        // v1.18.8：锁定后只要歌词。
-                        if (!transparent && !locked) {
-                            state.fromSourceId?.let { id ->
-                                val kind = if (state.lyric?.wordLevel == true) tr("逐字", "Word", "逐字") else tr("整行", "Line", "整行")
-                                Text(
-                                    text = "$kind · ${LyricRepository.sourceName(id)}",
-                                    fontSize = 9.sp,
-                                    color = sourceColor,
-                                    modifier = Modifier.padding(top = 4.dp),
+
+                        else -> {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                OverlayLine(
+                                    line = currentLine,
+                                    isCurrent = true,
+                                    // v1.14.1：传时钟的平滑值（Long），不再传原始读取器。
+                                    // 命中 LyricText 的 Long 重载，由它包成 lambda。
+                                    positionMs = smoothPosition,
+                                    wordByWord = settings.overlayWordByWord,
+                                    fontSize = fontSize,
+                                    highlightColor = textColor,
+                                    dimColor = dimColor,
+                                    showTranslation = settings.overlayTranslation,
+                                    transColor = transColor,
                                 )
+                                if (settings.overlayLineMode == "current_next") {
+                                    OverlayLine(
+                                        line = lines.getOrNull(currentIndex + 1),
+                                        isCurrent = false,
+                                        // 非当前行永远是纯色（wordByWord=false），
+                                        // LyricText 会直接走PlainLine 快路径，
+                                        // 这个值不会被读。传 0L 而不是 smoothPosition
+                                        // 是为了表达「这里没有进度概念」。
+                                        positionMs = 0L,
+                                        wordByWord = false,
+                                        fontSize = fontSize,
+                                        highlightColor = dimColor,
+                                        dimColor = dimColor,
+                                    )
+                                }
+                            }
+                            // 来源标签：仅「不透明 且 未锁定」时显示。
+                            // v1.18.8：锁定后只要歌词。
+                            if (!transparent && !locked) {
+                                state.fromSourceId?.let { id ->
+                                    val kind = if (state.lyric?.wordLevel == true) tr("逐字", "Word", "逐字") else tr("整行", "Line", "整行")
+                                    Text(
+                                        text = "$kind · ${LyricRepository.sourceName(id)}",
+                                        fontSize = 9.sp,
+                                        color = sourceColor,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // 控制条：未锁定时显示。
+                    // 控制条：未锁定时显示。
+                    //
+                    // 透明背景下也显示（只是没有底色块），这正是把两个开关
+                    // 放在这里的原因—— 标题行在透明时不渲染，放在那里就点不到了。
+                    if (!locked) {
+                        OverlayToolbar(
+                            fontSizeSp = settings.fontSizeSp,
+                            transparent = transparent,
+                            wordByWord = settings.overlayWordByWord,
+                            onToggleWordByWord = {
+                                SettingsStore.update { s -> s.copy(overlayWordByWord = !s.overlayWordByWord) }
+                            },
+                            onToggleTransparent = {
+                                SettingsStore.update { s ->
+                                    s.copy(overlayTransparentBg = !s.overlayTransparentBg)
+                                }
+                            },
+                            onToggleLock = {
+                                SettingsStore.update { s -> s.copy(overlayLocked = !s.overlayLocked) }
+                            },
+                            onFontDelta = { d ->
+                                SettingsStore.update { s ->
+                                    s.copy(fontSizeSp = (s.fontSizeSp + d).coerceIn(12f, 30f))
+                                }
+                            },
+                            onToggleWheel = { showWheel = !showWheel },
+                            onColor = { SettingsStore.updateNow { s -> s.copy(overlayTextColor = it) } },
+                            onCloseWheel = { showWheel = false },
+                            showWheel = showWheel,
+                            textColor = textColor,
+                            wheelSize = wheelSize,
+                        )
+                    }
+                }
+                // ↑ Column 到此闭合
+
+                // 透明背景没有标题行：关闭叉绝对定位在右上角（仅未锁定时）
                 //
-                // 透明背景下也显示（只是没有底色块），这正是把两个开关
-                // 放在这里的原因—— 标题行在透明时不渲染，放在那里就点不到了。
-                if (!locked) {
-                    OverlayToolbar(
-                        fontSizeSp = settings.fontSizeSp,
-                        transparent = transparent,
-                        wordByWord = settings.overlayWordByWord,
-                        onToggleWordByWord = {
-                            SettingsStore.update { s -> s.copy(overlayWordByWord = !s.overlayWordByWord) }
-                        },
-                        onToggleTransparent = {
-                            SettingsStore.update { s ->
-                                s.copy(overlayTransparentBg = !s.overlayTransparentBg)
+                // ⚠️ v1.19.79：这段移到 **Box 层级**（原在 Column 内）。
+                // 原因：`.align(Alignment.TopEnd)` 是 `BoxScope` 的 API，
+                // 放在 Column 里需要 `Modifier.align(Alignment.TopEnd)` 的
+                // `ColumnScope` 重载（那是水平对齐，语义不同且会让 ✕ 挤在行内）。
+                // 包进 Box 后放在 Box 层级反而**更符合原意**：
+                // 关闭叉本就该相对整个悬浮窗右上角定位，而不是相对内容列。
+                if (transparent && !locked) {
+                    Text(
+                        text = "✕",
+                        fontSize = 13.sp,
+                        color = textColor.copy(alpha = 0.75f),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .clickable {
+                                SettingsStore.update { s -> s.copy(overlayEnabled = false) }
                             }
-                        },
-                        onToggleLock = {
-                            SettingsStore.update { s -> s.copy(overlayLocked = !s.overlayLocked) }
-                        },
-                        onFontDelta = { d ->
-                            SettingsStore.update { s ->
-                                s.copy(fontSizeSp = (s.fontSizeSp + d).coerceIn(12f, 30f))
-                            }
-                        },
-                        onToggleWheel = { showWheel = !showWheel },
-                        onColor = { SettingsStore.updateNow { s -> s.copy(overlayTextColor = it) } },
-                        onCloseWheel = { showWheel = false },
-                        showWheel = showWheel,
-                        textColor = textColor,
-                        wheelSize = wheelSize,
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
+                }   // ← Box 闭合
             }
-            // ↑ Column 到此闭合
-
-            // 透明背景没有标题行：关闭叉绝对定位在右上角（仅未锁定时）
-            //
-            // ⚠️ v1.19.79：这段移到 **Box 层级**（原在 Column 内）。
-            // 原因：`.align(Alignment.TopEnd)` 是 `BoxScope` 的 API，
-            // 放在 Column 里需要 `Modifier.align(Alignment.TopEnd)` 的
-            // `ColumnScope` 重载（那是水平对齐，语义不同且会让 ✕ 挤在行内）。
-            // 包进 Box 后放在 Box 层级反而**更符合原意**：
-            // 关闭叉本就该相对整个悬浮窗右上角定位，而不是相对内容列。
-            if (transparent && !locked) {
-                Text(
-                    text = "✕",
-                    fontSize = 13.sp,
-                    color = textColor.copy(alpha = 0.75f),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .clickable {
-                            SettingsStore.update { s -> s.copy(overlayEnabled = false) }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-            }   // ← Box 闭合
-        }
-        }   // ← v1.19.184 新增的 CompositionLocalProvider 闭合
+        }   // ← v1.19.184 CompositionLocalProvider 闭合
     }
 }
 
