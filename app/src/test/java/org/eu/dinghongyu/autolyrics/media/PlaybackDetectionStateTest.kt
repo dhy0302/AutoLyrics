@@ -10,6 +10,8 @@ package org.eu.dinghongyu.autolyrics.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,61 +117,84 @@ class PlaybackDetectionStateTest {
         )
     }
 
-    // ---------------- 诊断字段的语义（用反射确认字段存在且类型正确） ----------------
+    // ---------------- 诊断字段：分维度存在（v1.19.198 去反射） ----------------
 
     /**
      * 诊断字段必须**分维度存在**，不能合并成一个布尔量。
      *
      * 任务书 3.3 明确要求：权限、注册、扫描、曲目四件事不是一回事。
-     * 这里用反射固定字段清单 —— 如果将来有人把它们合并，
-     * 这个测试会因为找不到字段而失败，从而强制重新讨论。
+     *
+     * ## 为什么不再用反射
+     *
+     * 原实现用 `getDeclaredField(name)` + 比对 `f.type`。它只能证明"字段还在"，
+     * 而**同样的目的用直接访问就能达到，且更早发现破坏**：
+     *
+     * ```
+     * 反射：运行到这条测试才红（编译期不检查）
+     * 直接访问：有人删掉/合并字段时，**编译期就红**
+     * ```
+     *
+     * 而这些字段都是 `var ... private set` —— 读取本来就是公开的，
+     * 根本不需要反射。反射在这里是多余的复杂度，不是更强的保护。
+     *
+     * ## 这条测试还额外守住了"默认值"
+     *
+     * 反射版只能看类型，看不到初值。而 `lastSuccessfulScanAt = 0` 表示
+     * "从未扫描过"，这个 0 与"扫描发生在 0 时刻"必须能区分 ——
+     * 直接访问就能断言它。
      */
     @Test
-    fun `diagnostic fields exist with correct types`() {
-        val cls = MediaSessionWatcher::class.java
+    fun `diagnostic fields are separate dimensions with sane defaults`() {
+        // 每一行都是**编译期**约束：字段被删、被改成不可读、
+        // 或被合并成一个布尔量，这里都直接编译不过。
+        val initError: String? = MediaSessionWatcher.lastInitError
+        val regError: String? = MediaSessionWatcher.lastListenerRegistrationError
+        val scanError: String? = MediaSessionWatcher.lastScanError
+        val sessionCount: Int = MediaSessionWatcher.activeSessionCount
+        val lastScanAt: Long = MediaSessionWatcher.lastSuccessfulScanAt
 
-        val expected = mapOf(
-            "lastInitError" to String::class.java,
-            "lastListenerRegistrationError" to String::class.java,
-            "lastScanError" to String::class.java,
-            "activeSessionCount" to Int::class.javaPrimitiveType,
-            "lastSuccessfulScanAt" to Long::class.javaPrimitiveType,
-        )
-
-        for ((name, type) in expected) {
-            val f = cls.getDeclaredField(name)
-            // Kotlin 的 `private set` 在字节码里是 private field，
-            // 反射读类型不需要 setAccessible，但为了将来读值也先打开。
-            f.isAccessible = true
-            assertEquals("字段 $name 的类型不对", type, f.type)
-        }
+        // 默认值：都没发生过任何事时，错误为 null、计数为 0、时间戳为 0。
+        // 若把它们折叠成一个 "hasError: Boolean"，这四个"还没发生"就无法区分。
+        assertNull("未初始化前不应有初始化错误", initError)
+        assertNull("未注册前不应有注册错误", regError)
+        assertNull("未扫描前不应有扫描错误", scanError)
+        assertEquals("未看到播放器时活跃会话数应为 0", 0, sessionCount)
+        assertEquals("从未扫描时应为 0（而非某个真实时刻）", 0L, lastScanAt)
     }
 
     /** 状态流必须可订阅（StateFlow 而不是普通字段）。 */
     @Test
     fun `state is exposed as a flow`() {
-        val f = MediaSessionWatcher::class.java.getDeclaredField("state")
-        f.isAccessible = true
-        val t = f.type.name
-        assertTrue(
-            "state 应为 StateFlow（可订阅），实际 ${t}",
-            t.contains("StateFlow"),
-        )
+        // 编译期类型检查：赋值给 StateFlow<State> 不成立就编译不过。
+        // 原实现是 `f.type.name.contains("StateFlow")` —— 字符串匹配，
+        // 类型改名或换成 Flow 都要靠运行期才失败。
+        val flow: kotlinx.coroutines.flow.StateFlow<MediaSessionWatcher.State> =
+            MediaSessionWatcher.state
+
+        // 可订阅性本身：能读到当前值（StateFlow 的契约）
+        assertNotNull("StateFlow 必须能读到当前值", flow.value)
     }
 
     /** `listenerRegistered` 与 `state` 是不同维度 —— 不能只留一个。 */
     @Test
     fun `listenerRegistered is a separate dimension from state`() {
-        val cls = MediaSessionWatcher::class.java
-        val f = cls.getDeclaredField("listenerRegistered")
-        f.isAccessible = true
-        assertEquals(Boolean::class.javaPrimitiveType, f.type)
+        // 编译期就能区分：一个是 Boolean，一个是 State。
+        // 若有人把 listenerRegistered 改成 State 的别名，这里编译不过。
+        val registered: Boolean = MediaSessionWatcher.listenerRegistered
+        assertEquals("初始未注册", false, registered)
 
-        // 两者都存在，说明"注册成功"没有被折叠进状态机
-        assertNotEquals(
-            "listenerRegistered 不应是 State 的别名",
-            f.type,
-            MediaSessionWatcher.State::class.java,
+        // 与状态机是两件事，而且**能同时取到**：
+        // 若有人把 listenerRegistered 折叠进 State（例如删掉它、
+        // 改成 `state == Ready`），上面那行就读不到 Boolean 了。
+        //
+        // 这里断言的是"两个维度同时在手"这个事实本身：
+        // 注册成功（Boolean）与链路状态（State）是两条独立的信息，
+        // 一个表达不了另一个 —— 所以它们必须并存。
+        assertNotNull("状态机必须可读", MediaSessionWatcher.state.value)
+        assertEquals(
+            "注册标记与状态机是两个独立的可读维度",
+            false,
+            MediaSessionWatcher.listenerRegistered,
         )
     }
 }

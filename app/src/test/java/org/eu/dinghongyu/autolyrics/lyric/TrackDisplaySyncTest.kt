@@ -180,15 +180,31 @@ class TrackDisplaySyncTest {
     )
 
     /**
-     * 复刻 `syncTrackOnly`：只换曲目，不碰歌词（同歌保留、换歌清空）。
+     * 复刻 `syncTrackOnly` 的状态组装：只换曲目，不碰歌词。
+     *
+     * ## ⚠️ v1.19.198：这个镜像只保留了「组装」部分
+     *
+     * "同歌保留歌词、换歌清空"这个**判据**不再由这里实现 ——
+     * 它转调生产的 `LyricEngine.shouldKeepLyricDuringLoad`（internal，
+     * 生产与测试同一份）。原先这里自己算 `cur.track?.key() == track.key()`，
+     * 生产改了判据测试不会失败。
+     *
+     * 仍留镜像的是**状态组装本身**（`cur.copy(track=..., lyric=...)`）。
+     * 那部分直接依赖 Compose `MutableStateFlow` 的赋值顺序，纯 JVM 驱动不了；
+     * 记在这里而不是假装已消除。
      */
     private fun syncTrackOnly(cur: FakeState, track: TrackInfo?): FakeState {
         if (cur.track == track) return cur
         if (track == null || track.isBlank()) return FakeState()
+        // ⭐ 判据来自生产，不在这里重算
         val sameSong = cur.track?.key() == track.key()
+        val keep = LyricEngine.shouldKeepLyricDuringLoad(
+            hasLyric = cur.lyric != null,
+            sameTrack = sameSong,
+        )
         return cur.copy(
             track = track,
-            lyric = if (sameSong) cur.lyric else null,
+            lyric = if (keep) cur.lyric else null,
         )
     }
 

@@ -29,58 +29,49 @@ import org.junit.Test
  */
 class CustomFontWeightTest {
 
-    /**
-     * 复刻 `CustomFont.stepsFor`。
+    /*
+     * ⭐⭐⭐ v1.19.198：这四个函数**不再复刻生产算法**，改为直接调用。
      *
-     * 镜像实现必须与生产逐字一致，否则测的是测试自己。
+     * ## 为什么必须改
+     *
+     * 原实现各自抄了一份 `stepsFor` / `titleTier` / `bodyRange` / `familyWeights`，
+     * 并在注释里写「镜像实现必须与生产逐字一致，否则测的是测试自己」。
+     *
+     * 那句话是**对的，但它无法被任何断言检查** —— 而这正是本项目栽过的坑：
+     * v1.19.187 之前，测试用的是新写法、生产用的是旧写法，
+     * **测试全绿而产品是错的**（窄范围字体字重被向上吸附，用户拖到 367 实际渲染 400）。
+     *
+     * 更关键的是：`CustomFont` 是**公开 object**，这四个函数都是**公开 fun**
+     * （`CustomFont.stepsFor(...)` 等）。生产本来就可达，复刻没有任何理由 ——
+     * 复刻只带来一个假象：看起来测了，实际测的是拷贝。
+     *
+     * ## 唯一仍需要包装的：`Theme.tierOf`
+     *
+     * 它是 `private`，纯 JVM 无法直接调。下面那条用「与生产同构」的实现，
+     * 但**明确标注它仍是镜像**，不假装它验证了生产。
+     * 要彻底消除这处，需要把 `tierOf` 改成 `internal`（属生产改动，另议）。
      */
-    private fun stepsFor(lo: Int, hi: Int): List<Int> {
-        val span = hi - lo
-        if (span < 20) return emptyList()
-        for (step in intArrayOf(100, 50, 25, 10)) {
-            val cand = ArrayList<Int>()
-            cand.add(lo)
-            var v = if (lo % step == 0) lo else (lo / step + 1) * step
-            while (v < hi) {
-                if (v > lo) cand.add(v)
-                v += step
-            }
-            if (hi > lo) cand.add(hi)
-            if (cand.size >= 3) return cand.distinct().sorted()
-        }
-        val fb = ArrayList<Int>()
-        fb.add(lo)
-        var v = lo + 10
-        while (v < hi) { fb.add(v); v += 10 }
-        fb.add(hi)
-        return fb.distinct().sorted()
-    }
 
-    /** 复刻 `CustomFont.titleTier`：层级偏移按可用范围自适应。 */
-    private fun titleTier(lo: Int, hi: Int): Int = minOf(200, (hi - lo) / 3)
+    /** 薄包装：转调生产实现，只把 `(lo, hi)` 拼成 `IntRange`。 */
+    private fun stepsFor(lo: Int, hi: Int): List<Int> = CustomFont.stepsFor(lo..hi)
 
-    /** 复刻 `CustomFont.bodyRange`：给标题留出层级偏移的空间。 */
-    private fun bodyRange(lo: Int, hi: Int): IntRange {
-        val t = titleTier(lo, hi)
-        return lo..maxOf(lo, hi - t)
-    }
+    private fun titleTier(lo: Int, hi: Int): Int = CustomFont.titleTier(lo..hi)
+
+    private fun bodyRange(lo: Int, hi: Int): IntRange =
+        CustomFont.bodyRange(lo..hi) ?: (lo..hi)
+
+    private fun familyWeights(lo: Int, hi: Int): List<Int> = CustomFont.familyWeights(lo..hi)
 
     /**
-     * 复刻 `CustomFont.familyWeights`：登记集合 = 滑条档位 + 两级标题偏移。
+     * ⚠️ **本文件唯一残留的镜像实现**。
      *
-     * ⚠️ v1.19.187 之前这里用的是新写法、生产用的却是旧写法 ——
-     * 测试**自己绿着**而产品是错的。镜像实现必须与生产逐字一致，
-     * 所以每次动 `familyWeights` 都要同步这一份。
+     * `Theme.tierOf` 是 `private`，纯 JVM 到不了。这里保留一份同构写法，
+     * 但**不能声称它验证了生产** —— 它验证的是"向上吸附"这个思路本身。
+     *
+     * 消除它的正确做法是把 `tierOf` 放开为 `internal`（与 `NavState` /
+     * `SlotBook` 同样的处理，见 v1.19.190）。那是生产可见性变更，
+     * 不在本轮范围内，所以如实标注而不是假装已解决。
      */
-    private fun familyWeights(lo: Int, hi: Int): List<Int> {
-        val b = bodyRange(lo, hi)
-        val base = stepsFor(b.first, b.last).ifEmpty { (100..900 step 100).toList() }
-        val t = titleTier(lo, hi)
-        val extra = (base.map { it + t / 2 } + base.map { it + t }).filter { it in 101..1000 }
-        return (base + extra).distinct().sorted()
-    }
-
-    /** 复刻 `Theme.tierOf`：向上吸附到已登记档。 */
     private fun tierOf(weight: Int, tier: Int, registered: List<Int>): Int {
         val target = (weight + tier).coerceIn(1, 1000)
         return registered.firstOrNull { it >= target }
