@@ -29,6 +29,103 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.198 · build276
+
+### Four mirror tests now drive production code / 四处镜像测试改为驱动生产代码
+
+**English**
+
+`CustomFontWeightTest` copied `stepsFor`, `titleTier`, `bodyRange` and
+`familyWeights` into the test file, with a comment saying the copy must stay
+identical to production. That is true, and it is also **unverifiable** — which is
+exactly how the font-weight bug shipped: the test mirrored a *newer* version of
+the function than production had, so it stayed green while the product was wrong.
+
+`CustomFont` is a public object and all four functions are public. Production was
+always reachable; the copy bought nothing but the appearance of coverage. The
+four are now thin delegates, and all 14 assertions are unchanged — verified
+beforehand by re-running them against a Python port of the production algorithm.
+
+The one remaining mirror, `Theme.tierOf`, is private and out of pure-JVM reach.
+It is labelled as a mirror rather than presented as covered.
+
+Three reflection tests in `PlaybackDetectionStateTest` became compile-time
+assertions. The point was never "reflection is bad" — it is that
+`getDeclaredField` was doing something the compiler could do better:
+
+```
+reflection:      fails when the test runs
+direct access:   fails at compile time
+```
+
+The fields are `var ... private set`, so reading them was already public. The
+`state` check also got stronger: assigning to `StateFlow<State>` is a type check,
+not a `String.contains("StateFlow")` on a class name.
+
+Six reflection calls in `InitGenerationTest` and `MediaSessionWatcherThreadingTest`
+were **deliberately kept**. They use reflection to reach private objects
+(`initGeneration`, `callbackThread`, `initExecutor`) and then assert real
+runtime behaviour — that `stop()` advances the generation, that the executor is
+single-threaded (verified with a `CountDownLatch` race probe). That is a
+different thing from asserting a field merely exists, and both files already
+document what they do not cover.
+
+### 中文
+
+`CustomFontWeightTest` 曾把 `stepsFor` / `titleTier` / `bodyRange` / `familyWeights`
+四个函数抄进测试文件，注释写着「镜像必须与生产逐字一致」。这话对，但**无法被任何
+断言检查**——而这正是字重缺陷上线的方式：测试镜像的是一个比生产**更新**的版本，
+于是测试全绿、产品是错的。
+
+`CustomFont` 是公开 object，四个函数都是公开的。生产一直可达，复刻除了制造
+「看起来有覆盖」的假象之外没有任何收益。现在四个都是薄委托，14 条断言一字未改——
+改动前已用生产算法的 Python 移植版把断言重跑一遍确认全部成立。
+
+唯一残留的镜像 `Theme.tierOf` 是 private，纯 JVM 到不了。它被如实标注为镜像，
+而不是被说成已覆盖。
+
+`PlaybackDetectionStateTest` 里三条反射测试改为编译期断言。重点从来不是「反射不好」，
+而是 `getDeclaredField` 在做编译期能做得更好的事：
+
+```
+反射：      测试运行时才失败
+直接访问：  编译期就失败
+```
+
+那些字段是 `var ... private set`，读取本来就是公开的。`state` 那条也变强了：
+赋值给 `StateFlow<State>` 是类型检查，而不是在类名上做 `String.contains("StateFlow")`。
+
+`InitGenerationTest` 与 `MediaSessionWatcherThreadingTest` 里的 6 处反射**故意保留**。
+它们用反射够到私有对象（`initGeneration` / `callbackThread` / `initExecutor`），
+然后断言真实的运行时行为——`stop()` 确实推进代次、executor 确实是单线程
+（用 `CountDownLatch` 做并发探针）。这和「断言字段存在」是两回事，
+而且两个文件都已写明各自不覆盖什么。
+
+### Note on version number / 关于版本号
+
+This release changes only test code, and the project rule is to bump the version
+when a change is worth publishing. The earlier attempt to push without bumping
+was correctly rejected by CI:
+
+```
+tag v1.19.197-build275 已指向 e318219，但当前 HEAD 是 eb176c1
+同一个版本号被用于两批不同的源码。请升 versionCode / versionName 后重试。
+```
+
+That check is right — one version number must map to exactly one set of sources.
+
+本次只改测试代码。项目规则是「值得发布的改动就升版本号」。先前那次不升版本号的推送
+被 CI 正确拦下：
+
+```
+tag v1.19.197-build275 已指向 e318219，但当前 HEAD 是 eb176c1
+同一个版本号被用于两批不同的源码。请升 versionCode / versionName 后重试。
+```
+
+这个检查是对的 —— 一个版本号必须只对应一批源码。
+
+---
+
 ## v1.19.197 · build275
 
 ### Stale temp files with future timestamps are now cleaned / 未来时间戳的临时文件不再永久残留
