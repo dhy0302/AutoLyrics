@@ -29,6 +29,35 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.204 · build282
+
+### Build fix: a Markdown table inside an XML comment / 构建修复：XML 注释里写了 Markdown 表格
+
+**English**
+
+`AndroidManifest.xml` failed to parse: `The string "--" is not permitted within comments`.
+Documenting the three removed permissions, I wrote a Markdown table in the
+comment — and a table's separator row (`| --- | --- | --- |`) is literally a run
+of hyphens, which XML forbids inside `<!-- -->`.
+
+Rewritten as an indented list. The comment now also records the constraint
+itself, so the next person documenting a permissions change does not repeat it.
+
+Nothing else changed; the manifest edit is byte-identical in meaning.
+
+**中文**
+
+`AndroidManifest.xml` 解析失败：`The string "--" is not permitted within comments`。
+我在注释里用 Markdown 表格记录那三条被删的权限，而表格的分隔行
+（`| --- | --- | --- |`）就是一串减号，XML 的 `<!-- -->` 里明令禁止。
+
+改成缩进列表。注释里同时把这个约束本身也写了下来，
+免得下一个人记录权限改动时再踩一次。
+
+其余内容未变，manifest 的语义与改前完全一致。
+
+---
+
 ## v1.19.203 · build281
 
 ### Manual refetch was being cancelled by the pipeline it triggered / 手动重取被它自己触发的管线取消

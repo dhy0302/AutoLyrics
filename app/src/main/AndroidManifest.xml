@@ -21,20 +21,24 @@
     <!-- v1.19.203：**音乐触感功能已整体删除**（用户决定）。
          随之移除三条**只服务该功能**的权限，避免继续向用户索取无用授权：
 
-         | 权限 | 原用途 | 删除依据 |
-         | --- | --- | --- |
-         | `VIBRATE` | 按音乐节奏输出振动 | 全项目仅 `music/haptics` 使用 |
-         | `RECORD_AUDIO` | `AudioPlaybackCapture` 底层 `AudioRecord` | 同上（详见下方说明） |
-         | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Android 14+ 的 mediaProjection 前台服务 | 同上 |
+           VIBRATE
+             原用途：按音乐节奏输出振动。全项目仅 music/haptics 使用。
+           RECORD_AUDIO
+             原用途：AudioPlaybackCapture 底层 AudioRecord。仅该功能使用。
+           FOREGROUND_SERVICE_MEDIA_PROJECTION
+             原用途：Android 14+ 的 mediaProjection 前台服务。仅该功能使用。
 
-         ⚠️ **`uiHapticsEnabled`（界面点击触觉）不受影响，已保留。**
-         它走 Compose 的 `LocalHapticFeedback`，由 View 系统的
-         `performHapticFeedback` 实现，**不需要 `VIBRATE` 权限**
+         ⚠️ **uiHapticsEnabled（界面点击触觉）不受影响，已保留。**
+         它走 Compose 的 LocalHapticFeedback，由 View 系统的
+         performHapticFeedback 实现，**不需要 VIBRATE 权限**
          —— 这是两条完全不同的通路，删除时容易误伤。
-         判断依据：`ui/Haptics.kt` 里没有任何 `Vibrator` / `VIBRATE` 引用。
+         判断依据：ui/UiHaptics.kt 里没有任何 Vibrator / VIBRATE 引用。
 
-         另外 `POST_NOTIFICATIONS` 与 `FOREGROUND_SERVICE*`（dataSync /
-         specialUse）仍被歌词前台服务使用，不能删。 -->
+         另外 POST_NOTIFICATIONS 与 FOREGROUND_SERVICE 系列（dataSync /
+         specialUse）仍被歌词前台服务使用，不能删。
+
+         注意：XML 注释内**不允许出现连续两个减号**，所以这里用列表而非
+         Markdown 表格（表格分隔线正好是两个减号，会让 manifest 解析失败）。 -->
 
     <!--
       v1.19.98（第七轮 12.4）：`networkSecurityConfig` 与 `usesCleartextTraffic`
