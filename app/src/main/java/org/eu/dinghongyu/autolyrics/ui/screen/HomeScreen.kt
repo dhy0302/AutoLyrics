@@ -17,7 +17,6 @@ import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.R
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -689,7 +688,17 @@ fun HomeScreen(
             //
             // 用 AnimatedVisibility 而不是 if：让提示的出现/消失与
             // 上面那个 alpha 渐变同步淡入淡出，避免"字还没淡、提示先跳出来"。
-            AnimatedVisibility(
+            //
+            // ⚠️ 这里必须写 `androidx.compose.animation.AnimatedVisibility`
+            // 的**全限定名**，不能用短名。
+            //
+            // 原因：本文件外层是 `Column`，隐式接收者是 `ColumnScope`，
+            // 而 `ColumnScope` 有一个同名扩展 `AnimatedVisibility`。
+            // 短名会优先解析到它，于是 CI 报：
+            //   「'fun ColumnScope.AnimatedVisibility(...)' cannot be called
+            //     in this context with an implicit receiver.」
+            // 全限定名跳过扩展解析，直接命中顶层的那个重载。
+            androidx.compose.animation.AnimatedVisibility(
                 visible = dimming,
                 enter = fadeIn(animationSpec = tween(200)),
                 exit = fadeOut(animationSpec = tween(200)),

@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.209 · build287
+
+### Build fix: `AnimatedVisibility` resolved to the `ColumnScope` extension / 构建修复：`AnimatedVisibility` 被解析成 `ColumnScope` 扩展
+
+**English**
+
+```
+e: HomeScreen.kt:692:13 'fun ColumnScope.AnimatedVisibility(...)' cannot be
+   called in this context with an implicit receiver.
+```
+
+The progress hint lives inside a `Box`, but the enclosing composable is a
+`Column`, so `ColumnScope` is an implicit receiver in scope. `ColumnScope` has
+its own `AnimatedVisibility` extension, and the short name resolved to **that**
+one — which cannot be called from inside the `Box`.
+
+Fixed by using the fully-qualified name
+(`androidx.compose.animation.AnimatedVisibility`), which skips extension
+resolution and binds to the top-level overload. The now-unused import was
+removed.
+
+**中文**
+
+```
+e: HomeScreen.kt:692:13 'fun ColumnScope.AnimatedVisibility(...)' cannot be
+   called in this context with an implicit receiver.
+```
+
+那条进度提示放在 `Box` 里，但外层 composable 是 `Column`，所以 `ColumnScope`
+是一个隐式接收者。而 `ColumnScope` 有自己的 `AnimatedVisibility` 扩展，
+短名优先解析到了**它** —— 那个重载在 `Box` 内部不能调用。
+
+改用全限定名（`androidx.compose.animation.AnimatedVisibility`）跳过扩展解析，
+绑定到顶层的那个重载。同时删掉因此变为未使用的 import。
+
+---
+
 ## v1.19.208 · build286
 
 ### Refetch now dims the lyrics instead of staying silent / 重取时把歌词淡化，不再毫无反馈
