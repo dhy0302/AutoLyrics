@@ -203,9 +203,35 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f),
                 )
                 MiniAction(tr("清除", "Clear", "清除")) {
-                    // v1.19.205：与 [applyOverride] 同一处理 —— 只改设置，
-                    // 由自动链路取词，并先登记一次性强制意图绕过缓存。
-                    // 改前这里是「改设置 + refresh」双路径，同样会互抢。
+                    // ⭐⭐ v1.19.208：**必须直接 refresh**，不能只靠自动链路。
+                    //
+                    // ## 用户实测（v1.19.207）
+                    //
+                    // 「清除来源」后返回歌词页，歌词**没有**回到自动匹配的结果，
+                    // 必须再点一次右上角重取才生效。而同页的「用此候选」
+                    // 却能自动生效。
+                    //
+                    // ## 两条路径的差别就是这一行
+                    //
+                    // 「用此候选」末尾有 `LyricEngine.refresh(force = true)` 兜底，
+                    // 清除这里没有 —— 当时我以为"`sourceOverride` 从有变无，
+                    // `Config` 必然变化，自动链路一定会触发"，所以让它独自承担。
+                    //
+                    // 那个推理只对了一半：自动链路**确实**会触发，但它带着
+                    // 一次性强制意图，而那个意图有 **3 秒 TTL**。
+                    // 用户点完清除还要在调试页停一会儿、再走回歌词页，
+                    // 轻易超过 3 秒 ⇒ 意图已过期 ⇒ 自动链路退回
+                    // `forceRefresh = false` ⇒ 命中旧缓存（含 `forced:` 命名空间
+                    // 下的 pin 结果）⇒ 歌词看起来"没变"。
+                    //
+                    // 而「用此候选」因为直接调了 `refresh(force = true)`，
+                    // 不依赖那个 TTL，所以能生效。
+                    //
+                    // ## 修法
+                    //
+                    // 与「用此候选」写法完全对齐：改设置 + 直接强制刷新。
+                    // 意图仍然登记（让随后可能到达的自动链路也是强制，
+                    // 结果一致、不会覆盖），但**不再把它当作唯一手段**。
                     LyricEngine.requestForcedReloadFor(trackKey)
                     SettingsStore.update { s ->
                         s.copy(
@@ -213,6 +239,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                             sourceOverrideCandidate = s.sourceOverrideCandidate - trackKey,
                         )
                     }
+                    LyricEngine.refresh(force = true)
                 }
             }
             Spacer(Modifier.height(8.dp))

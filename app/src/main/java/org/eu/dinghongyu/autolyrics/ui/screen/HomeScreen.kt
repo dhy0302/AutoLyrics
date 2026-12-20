@@ -17,9 +17,13 @@ import org.eu.dinghongyu.autolyrics.i18n.tr
 import org.eu.dinghongyu.autolyrics.R
 import android.os.SystemClock
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -600,6 +604,39 @@ fun HomeScreen(
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val lines = state.lyric?.lines.orEmpty()
+            // ⭐ v1.19.208（方案 B）：重新取词期间把歌词**淡化**，而不是清空。
+            //
+            // ## 解决什么
+            //
+            // v1.19.191 保留了旧歌词（消除闪空），代价是用户点「重取」后
+            // 界面完全没有反应 —— 看不出有没有在跑。而 `EmptyHint` 里那句
+            // 「正在获取歌词…」只在 `lines.isEmpty()` 时显示，有歌词时永远看不到。
+            //
+            // ## 三个方案的取舍
+            //
+            // | 做法 | 重取期间 | 问题 |
+            // | --- | --- | --- |
+            // | 清空 + 加载提示 | 空白 | 正是 v1.19.191 修掉的闪空 |
+            // | 加进度条 | 旧歌词 + 条 | 额外占布局，窄屏挤 |
+            // | **淡化** | 旧歌词变淡 | 无 |
+            //
+            // 淡化不改布局、不动内容，只叠一个 alpha ——
+            // 既有"正在处理"的信号，又不会有新旧歌词硬切。
+            //
+            // 判据在 LyricEngine.shouldDimLyricDuringLoad（纯函数，有单测）：
+            // 必须同时「status == LOADING」且「已有歌词」。
+            // 没有歌词时不淡化 —— 那时 EmptyHint 已经在显示加载提示了。
+            val dimming = LyricEngine.shouldDimLyricDuringLoad(
+                status = state.status,
+                hasLyric = lines.isNotEmpty(),
+            )
+            // 用 animateFloatAsState 而不是直接跳变：
+            // 200ms 的渐变让"变淡/恢复"看起来是状态变化，不是闪烁。
+            val lyricAlpha by animateFloatAsState(
+                targetValue = if (dimming) 0.4f else 1f,
+                animationSpec = tween(durationMillis = 200),
+                label = "lyricDimAlpha",
+            )
             if (lines.isNotEmpty()) {
                 AppleLyricList(
                     lines = lines,
@@ -626,7 +663,12 @@ fun HomeScreen(
                     // v1.8.2：底栏已删，只需给右下角那两枚小图标留出高度，
                     // 否则最后一句歌词会被压在图标下面。
                     bottomContentPadding = if (minimal) 24.dp else 72.dp,
-                    modifier = Modifier.fillMaxSize(),
+                    // v1.19.208：淡化只作用于整块歌词（alpha 放在最外层），
+                    // 不改 AppleLyricList 内部任何绘制参数 ——
+                    // 内部的逐字擦亮、渐隐遮罩都保持原样。
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { this.alpha = lyricAlpha },
                 )
             } else {
                 EmptyHint(
@@ -636,6 +678,29 @@ fun HomeScreen(
                     instrumental = state.lyric?.instrumental == true,
                     color = lyricColor,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // ⭐ v1.19.208：淡化时在顶部补一行小提示。
+            //
+            // 为什么放顶部而不是居中：居中会盖住当前正在唱的那一句，
+            // 而用户此刻很可能正盯着那一句看。顶部是歌词滚动区之外、
+            // 又不与歌名/歌手信息重叠的位置。
+            //
+            // 用 AnimatedVisibility 而不是 if：让提示的出现/消失与
+            // 上面那个 alpha 渐变同步淡入淡出，避免"字还没淡、提示先跳出来"。
+            AnimatedVisibility(
+                visible = dimming,
+                enter = fadeIn(animationSpec = tween(200)),
+                exit = fadeOut(animationSpec = tween(200)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp),
+            ) {
+                Text(
+                    text = tr("正在重新获取…", "Refetching…", "正在重新取得…"),
+                    fontSize = 11.sp,
+                    color = lyricColor.copy(alpha = 0.6f),
                 )
             }
         }

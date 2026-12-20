@@ -147,4 +147,82 @@ class LyricNotificationRefreshTest {
         assertFalse("不该重新联网", LyricEngine.shouldForceOnNotificationTap(hasLyric))
         assertTrue("不该清空画面", LyricEngine.shouldKeepLyricDuringLoad(hasLyric, sameTrack))
     }
+    // ==================== v1.19.208：淡化判据 ====================
+
+    /**
+     * ⭐⭐ **有歌词 + 正在加载 ⇒ 淡化**。
+     *
+     * 这就是用户点「重取」时应当看到的状态：旧歌词留着但变淡，
+     * 加一行「正在重新获取…」。既不闪空，也不至于毫无反馈。
+     */
+    @Test
+    fun `loading with existing lyric dims`() {
+        assertTrue(
+            "有歌词且正在取词时必须淡化（否则用户看不出它在跑）",
+            LyricEngine.shouldDimLyricDuringLoad(
+                status = LyricEngine.Status.LOADING,
+                hasLyric = true,
+            ),
+        )
+    }
+
+    /**
+     * ⭐ **没有歌词时不淡化** —— 那时 `EmptyHint` 已经在显示
+     * 「正在获取歌词…」，再淡化一遍没有意义，而且那块是提示文字不是歌词。
+     */
+    @Test
+    fun `loading without lyric does not dim`() {
+        assertFalse(
+            "没歌词时由 EmptyHint 负责提示，不该走淡化路径",
+            LyricEngine.shouldDimLyricDuringLoad(
+                status = LyricEngine.Status.LOADING,
+                hasLyric = false,
+            ),
+        )
+    }
+
+    /**
+     * ⭐⭐ **非加载态一律不淡化**（穷举其余五种状态）。
+     *
+     * 这条防的是"判据写成只判断 hasLyric"这类错法 ——
+     * 那样正常显示歌词时会一直是淡的，等于把整个歌词页调暗 40%。
+     */
+    @Test
+    fun `non loading states never dim`() {
+        val others = listOf(
+            LyricEngine.Status.IDLE,
+            LyricEngine.Status.NO_PERMISSION,
+            LyricEngine.Status.FOUND,
+            LyricEngine.Status.NOT_FOUND,
+            LyricEngine.Status.ERROR,
+        )
+        for (st in others) {
+            assertFalse(
+                "$st 不是加载态，不该淡化（有歌词时也不行）",
+                LyricEngine.shouldDimLyricDuringLoad(status = st, hasLyric = true),
+            )
+        }
+    }
+
+    /**
+     * 与 [shouldKeepLyricDuringLoad] 的组合语义：**重取时画面既连续又有反馈**。
+     *
+     * ```
+     * 点重取 → shouldKeep = true   （旧歌词不清空，不闪）
+     *        → dim          = true   （但变淡 + 小提示，看得到进度）
+     * ```
+     *
+     * 两者一起才构成方案 B：v1.19.191 给了前半句（不闪），
+     * v1.19.208 补上后半句（有反馈）。
+     */
+    @Test
+    fun `refetch keeps the frame and adds feedback`() {
+        val hasLyric = true
+        val sameTrack = true
+        assertTrue("画面要连续（不清空）", LyricEngine.shouldKeepLyricDuringLoad(hasLyric, sameTrack))
+        assertTrue(
+            "同时要有可见反馈（淡化）",
+            LyricEngine.shouldDimLyricDuringLoad(LyricEngine.Status.LOADING, hasLyric),
+        )
+    }
 }

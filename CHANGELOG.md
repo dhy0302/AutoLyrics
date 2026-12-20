@@ -29,6 +29,93 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.208 · build286
+
+### Refetch now dims the lyrics instead of staying silent / 重取时把歌词淡化，不再毫无反馈
+
+**English**
+
+Two things, from your four observations.
+
+**1. "Clear pinned source" did not refetch — fixed.**
+
+Your report narrowed it to one line. Both debug-page actions change settings;
+only `applyOverride` ("Use this candidate") ended with a direct
+`refresh(force = true)`. Clear did not — I had reasoned that "`sourceOverride`
+goes from set to unset, so `Config` must change and the automatic pipeline will
+certainly fire". That was half right: the pipeline *does* fire, but it carries the
+one-shot forced intent, and **that intent expires after 3 seconds**. Walking back
+from the debug page easily takes longer, so the pipeline fell back to
+`forceRefresh = false`, hit the old cache (including the `forced:` namespace), and
+the lyrics looked unchanged. Pressing Refetch worked because it bypasses the
+cache itself.
+
+Clear is now written exactly like Use-this-candidate: change the setting, then
+`refresh(force = true)`.
+
+**2. Refetch had no visual feedback — dimming added.**
+
+The reason Refetch looked dead: `EmptyHint` ("Fetching lyrics…") is only shown
+when `lines.isEmpty()`, and v1.19.191 deliberately *keeps* the old lyrics while
+reloading. So whenever a lyric was on screen, the loading hint could never
+appear.
+
+| Approach | During refetch | Problem |
+| --- | --- | --- |
+| Clear + loading hint | blank | the flash-blank v1.19.191 fixed |
+| Spinner bar | old lyrics + bar | extra layout, cramped on narrow screens |
+| **Dim the lyrics** | old lyrics, faded | none |
+
+The lyric block now fades to `alpha = 0.4` over 200 ms and a small
+"Refetching…" line fades in at the top of the lyric area. Layout does not change;
+only alpha is animated, so there is no hard cut between old and new lyrics.
+
+The predicate is a pure function, `LyricEngine.shouldDimLyricDuringLoad(status,
+hasLyric)`, requiring **both** `status == LOADING` **and** a lyric present. No
+lyric ⇒ no dimming (that case already shows the loading hint). Four new tests
+cover it, including an exhaustive check that none of the other five statuses
+dim — which is what stops a future edit from writing "only check hasLyric" and
+leaving the whole lyrics page permanently 40% dark.
+
+**中文**
+
+两件事，来自你的四条观察。
+
+**1.「清除来源」不会重新取词 —— 已修。**
+
+你的报告把它缩到了一行。调试页两个动作都改设置，但只有 `applyOverride`
+（用此候选）末尾有直接调用的 `refresh(force = true)`，清除没有 ——
+我当时推断"`sourceOverride` 从有变无，`Config` 必然变化，自动链路一定会触发"。
+那只对了一半：自动链路**确实**会触发，但它带着一次性强制意图，
+而那个意图 **3 秒后就过期**。从调试页走回歌词页轻易超过 3 秒，
+于是自动链路退回 `forceRefresh = false`、命中旧缓存（含 `forced:` 命名空间），
+歌词看起来没变。点重取能生效，是因为它自己绕过缓存。
+
+现在「清除」与「用此候选」写法完全一致：改设置 + 直接 `refresh(force = true)`。
+
+**2. 重取没有任何视觉反馈 —— 已加淡化。**
+
+重取看起来像"没反应"的原因：`EmptyHint`（「正在获取歌词…」）
+只在 `lines.isEmpty()` 时显示，而 v1.19.191 刻意在重新加载时**保留**旧歌词。
+于是只要屏幕上有歌词，那条加载提示永远不可能出现。
+
+| 做法 | 重取期间 | 问题 |
+| --- | --- | --- |
+| 清空 + 加载提示 | 空白 | 正是 v1.19.191 修掉的闪空 |
+| 加进度条 | 旧歌词 + 条 | 额外占布局，窄屏挤 |
+| **淡化歌词** | 旧歌词变淡 | 无 |
+
+歌词块现在在 200ms 内淡到 `alpha = 0.4`，同时歌词区顶部淡入一行小字
+「正在重新获取…」。布局完全不变，只动 alpha，所以没有新旧歌词硬切。
+
+判据是纯函数 `LyricEngine.shouldDimLyricDuringLoad(status, hasLyric)`，
+要求**同时**满足 `status == LOADING` 与"有歌词"。没有歌词就不淡化
+（那种情况本来就在显示加载提示）。新增 4 条测试，
+其中一条穷举其余五种状态都不得淡化 —— 防的正是"只判断 hasLyric"
+这种写法把整个歌词页永久压暗 40%。
+
+---
+
 ## v1.19.207 · build285
 
 ### "Use this source" removed from candidate cards / 候选卡片移除「用此源」
