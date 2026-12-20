@@ -29,6 +29,80 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.188 · build266
+
+### Registered weights now match the slider / 登记字重与滑条档位对齐
+
+**English**
+
+The weight slider worked on wide fonts but quietly broke on **narrow-range**
+variable fonts (300–400, 250–350 and similar). Three mismatches, all invisible
+on a 100–900 font:
+
+| Old behaviour | Symptom on a 300–400 font |
+| --- | --- |
+| Base set taken from `stepsFor(range)` (full range) | Slider offers `[300, 350, 367]` but only `[300, 350, 400]` is registered — picking 367 snaps up to 400, so the chosen step is not the rendered one |
+| Title offset hard-coded to `+200` | The real offset is adaptive (33 for a 300–400 font). Registering 500/550/600 exceeds the font's ceiling, the system clamps back to 400, and the title ends up as thick as the body |
+| Only the `+200` tier registered | `titleSmall` / `label*` are designed at `+tier/2`; with no intermediate step they snap up to the SemiBold tier, making that whole role one notch too heavy |
+
+The base set now uses the same `bodyRange` steps the slider does, and both
+`tier/2` and `tier` are registered separately. Because `bodyRange` already
+reserves `tier`, every registered value stays within the font's ceiling and is
+never clamped.
+
+Two assertions were added, because the previous test mirrored a *newer* version
+of the function than production — it passed while the product was wrong:
+every slider step must hit a registered weight exactly, and no registered value
+may exceed the font's ceiling.
+
+### Thumbnail corner radius / 缩略图圆角
+
+**English**
+
+The lyrics-page thumbnail asked for an 8dp corner via `.clip()` on the call site
+and rendered at 20dp. `Surface` clips to its own shape first, so the outer clip
+applied to an already-rounded box and cut nothing. Fitting the corner arc from a
+screenshot gave a radius of 19.4–19.7dp, confirming 20dp. The call site now
+passes `cornerRadius = 8.dp` and the outer clip is gone, leaving one source of
+truth.
+
+On the "halo" around that thumbnail: it is **not** the card's shadow. Sampling
+the 4px just outside the edge shows alternating lighter and darker values with
+the blue channel repeatedly pinned at 255 — the signature of JPEG ringing on a
+hard edge, not a shadow gradient. `shadowElevation` is unchanged at 18dp.
+
+**中文**
+
+字重滑条在宽范围字体上没问题，但在**窄带**可变字体（300–400、250–350 这类）上会
+静默失效。三处不匹配，在 100–900 的字体上全部看不出来：
+
+| 旧写法 | 300–400 字体上的症状 |
+| --- | --- |
+| 基准集取 `stepsFor(range)`（全范围） | 滑条给 `[300, 350, 367]`，但只登记了 `[300, 350, 400]`——选 367 会向上吸附到 400，选的档不是渲染的档 |
+| 标题偏移硬编码 `+200` | 真实偏移是自适应的（300–400 字体只有 33）。登记 500/550/600 超出字体上限，被系统夹回 400，标题与正文同粗 |
+| 只登记 `+200` 一档 | `titleSmall` / `label*` 设计上是 `+tier/2`；没有中间档时会被吸附到 SemiBold，这个角色整体偏粗一档 |
+
+基准集现在改用与滑条同一份 `bodyRange` 档位，`tier/2` 与 `tier` 两级分别登记。
+因为 `bodyRange` 已预留 `tier`，每个登记值都不超过字体上限，不会被夹紧。
+
+补了两条断言，因为此前的测试镜像的是比生产**更新**的版本——测试绿着而产品是错的：
+每个滑条档必须精确命中已登记档；任何登记值都不得超出字体上限。
+
+### Thumbnail corner radius / 缩略图圆角
+
+**中文**
+
+歌词页缩略图在调用点用 `.clip()` 要求 8dp 圆角，实际渲染是 20dp。`Surface` 先按
+自己的 shape 裁剪，外层 clip 作用在已经圆好的方块上，什么都没切。从截图拟合圆角
+圆弧得到半径 19.4–19.7dp，确认是 20dp。现在调用点直接传 `cornerRadius = 8.dp`，
+外层 clip 已删，只留一个真值来源。
+
+关于缩略图外那一圈「光晕」：它**不是**卡片投影。采样边缘外 4px 会看到亮暗交替、
+蓝色通道反复顶到 255——这是硬边上的 JPEG 振铃特征，不是投影的渐变。
+`shadowElevation` 保持 18dp 不动。
+
+---
+
 ## v1.19.186 · build264
 
 ### Weight steps now follow the font's real range / 档位改为按字体真实范围生成
