@@ -278,31 +278,38 @@ internal fun autoLyricsTypography(
      * 与正文同粗 —— 层级塌陷（v1.19.180 实测过这个现象）。
      */
     weight: Int = 400,
-): Typography = Typography(
+): Typography {
+    // 家族实际登记的字重集合。tierOf 必须吸附到它，否则算出的标题字重
+    // 可能不在家族里，Compose 回退后"更粗"的意图就落空。
+    val registered = CustomFont.familyWeights(CustomFont.weightRange)
+    // 层级偏移按字体能力自适应（宽字体 200、窄字体更小）。
+    // 在函数开头算一次：九处样式必须用同一个值，否则同一屏里标题粗细不一。
+    val tier = CustomFont.titleTier(CustomFont.weightRange)
+    return Typography(
     titleLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 200),
+        fontWeight = tierOf(weight, tier, registered),
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 200),
+        fontWeight = tierOf(weight, tier, registered),
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 100),
+        fontWeight = tierOf(weight, tier / 2, registered),
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 0),
+        fontWeight = tierOf(weight, 0, registered),
         fontSize = 15.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.15.sp,
@@ -313,68 +320,73 @@ internal fun autoLyricsTypography(
     ),
     bodyMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 0),
+        fontWeight = tierOf(weight, 0, registered),
         fontSize = 13.sp,
         lineHeight = 19.sp,
         letterSpacing = 0.2.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 0),
+        fontWeight = tierOf(weight, 0, registered),
         fontSize = 11.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.2.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 100),
+        fontWeight = tierOf(weight, tier / 2, registered),
         fontSize = 14.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 100),
+        fontWeight = tierOf(weight, tier / 2, registered),
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = fontFamily,
-        fontWeight = tierOf(weight, 100),
+        fontWeight = tierOf(weight, tier / 2, registered),
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.5.sp,
     ),
-)
-
-
+    )
+}
 
 /**
- * v1.19.184：把「滑条档位 + 层级偏移」映射成实际字重。
+ * v1.19.186：把「滑条档位 + 层级偏移」映射成**已登记的字重**。
  *
- * @param weight 滑条档位（正文的目标字重，100..700）
+ * @param weight 滑条档位（正文的目标字重，来自 `CustomFont.stepsFor`）
  * @param tier 该样式相对正文的层级偏移
  *   （SemiBold=+200、Medium=+100、Normal=+0，取自各组件的原始设定）
+ * @param registered 当前字体家族登记的字重集合（`CustomFont.familyWeights`）
  *
- * ## 为什么上界夹到 900
+ * ## 为什么必须吸附到已登记的档
  *
- * `FontWeight` 合法区间是 1..1000。正文最高 700 + 标题偏移 200 = 900，
- * 正好是 `CustomFont.FAMILY_WEIGHTS` 登记的最高档 —— 落在这个界内，
- * 所以**每一档都有真实字型可选，层级全程成立**：
+ * 家族里只登记有限个 `Font`。若算出的目标字重不在其中，Compose 会回退到
+ * 最近档 —— 于是"标题比正文粗"这个意图可能落空（甚至与正文撞同档）。
  *
- * ```
- * 滑条 400 → 标题 W600 / 正文 W400
- * 滑条 700 → 标题 W900 / 正文 W700
- * 滑条 100 → 标题 W300 / 正文 W100
- * ```
+ * 无级字体把这个问题放大了：档位可能是 450，标题要 650，而家族登记的
+ * 是 `[100, 200, ..., 900]` 之外的动态集合。所以这里**向上吸附**：
+ * 取登记集合里第一个 ≥ 目标的档。向上而不是就近，是为了保证
+ * "标题不会比设计意图更细"。
  *
- * ⚠️ 这里的 900 必须与 `FAMILY_WEIGHTS` 的上限一致。若哪天把家族收窄
- * （比如为了省内存只登记到 700），标题在最高档会回退到 700 撞上正文，
- * 层级塌陷 —— `CustomFontWeightTest.tierKeepsHierarchy` 会当场抓到。
+ * ## 找不到更高档时
+ *
+ * 说明该字体最粗只到这里（窄范围字体），此时取集合最大值 ——
+ * 标题与正文可能同粗。这是字体能力不足，`CustomFontWeightTest` 里有对应说明。
  */
-private fun tierOf(weight: Int, tier: Int): FontWeight =
-    FontWeight((weight.coerceIn(100, 700) + tier).coerceIn(100, 900))
+private fun tierOf(weight: Int, tier: Int, registered: List<Int>): FontWeight {
+    val target = (weight + tier).coerceIn(1, 1000)
+    // 向上吸附：第一个 >= target 的已登记档
+    val snapped = registered.firstOrNull { it >= target }
+        ?: registered.lastOrNull { it <= target }
+        ?: target
+    return FontWeight(snapped)
+}
 
 /**
  * v1.9.0：**向 SaltUI 官方规范收敛**。
@@ -444,6 +456,9 @@ fun AutoLyricsTheme(
         SettingsStore.settings.collectAsState().value.customFontWeight,
         CustomFont.weightRange,
     )
+    // LocalTextStyle 那层也要吸附到同一份登记集合，
+    // 否则它与 typography 会算出不同的字重，同一个界面里两种正文。
+    val registered = CustomFont.familyWeights(CustomFont.weightRange)
 
     SaltTheme(
         // `saltConfigs(isDark = dark)` 的形参在 2.0.10 里不叫 isDark
@@ -520,7 +535,7 @@ fun AutoLyricsTheme(
                     // 更内层显式写了 `fontWeight = Bold` 的 Text（当前歌词行等）
                     // 会覆盖它 —— 那些地方的字重是设计意图，不该被这里统一改掉。
                     // 换句话说：这里给的是"没有被单独指定字重的文本"的档位。
-                    fontWeight = tierOf(weight, 0),
+                    fontWeight = tierOf(weight, 0, registered),
                 ),
             ) {
                 content()

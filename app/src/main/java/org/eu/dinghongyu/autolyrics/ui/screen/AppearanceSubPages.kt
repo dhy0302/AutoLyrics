@@ -429,11 +429,11 @@ fun TypeLanguageSettings() {
             // 做法：只在真实范围内生成档位。范围外根本不给格子，
             // 于是每一格都必有可见效果。
             val range = CustomFont.weightRange
-            val steps = if (range == null) {
-                emptyList()
-            } else {
-                CustomFont.WEIGHT_STEPS.filter { it in range }
-            }
+            // v1.19.186：档位由字体真实范围**动态生成**（优先整百，窄带自动细化）。
+            //
+            // ⚠️ 用 bodyRange 而不是 range：正文必须给标题的层级偏移留出空间，
+            // 否则正文取到字体上限时标题无处可去，两者撞成同粗。
+            val steps = CustomFont.stepsFor(CustomFont.bodyRange(range))
             TickSliderRow(
                 label = tr("文字粗细", "Text weight", "文字粗細"),
                 subtitle = when {

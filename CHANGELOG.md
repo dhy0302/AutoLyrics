@@ -29,6 +29,89 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.186 · build264
+
+### Weight steps now follow the font's real range / 档位改为按字体真实范围生成
+
+**English**
+
+Answering the question directly: **the previous build could not handle a
+continuously-variable font.** Steps were a hard-coded set of round hundreds
+filtered by the font's range, which had three consequences:
+
+| Case | Old behaviour |
+| --- | --- |
+| Continuous font, 100–900 | Only 7 round values; 450 was unreachable |
+| Narrow font, 250–350 | Filtered down to `[300]` → slider disabled, although the font has 100 units of travel |
+| Off-grid range, 250–850 | Only 300–700 offered; both ends thrown away |
+
+Steps are now generated from the actual range: round hundreds first (natural
+values), progressively finer (50 / 25 / 10) when the range is too narrow to give
+three steps. A 250–350 font gets `[250, 300, 350]`; 400–450 gets
+`[400, 425, 450]`. Genuinely single-value fonts still yield nothing, which is
+correct.
+
+**Hierarchy is now budgeted.** Titles sit a fixed offset above body text, so the
+body range must leave room — otherwise a body value at the font's maximum leaves
+nowhere for the title to go and both collapse onto the same weight. The offset is
+therefore adaptive: 200 for wide fonts, as low as a third of the range for narrow
+ones. A 300–400 font trades a little hierarchy for keeping the slider usable,
+which is the right trade: the feature is *adjust weight*, not *make titles
+bolder*.
+
+**Applied weights snap to registered ones.** The family only contains a finite
+set of `Font` entries; a computed weight outside that set silently falls back to
+the nearest entry, which would quietly defeat the whole mechanism. Computed
+weights now snap **up** to the next registered step so a title can never end up
+thinner than intended.
+
+On "true" continuous adjustment: it is not reachable through the public API here.
+`AndroidFont` would allow an arbitrary Typeface per request but its constructor
+takes only `(loadingStrategy, typefaceLoader)` — no weight — so a family cannot
+register several weight-distinct entries with it. The finest practical granularity
+is 10 units, which is well below what the eye distinguishes on any font, so
+10-step subdivision is the ceiling and is enough.
+
+`CustomFontWeightTest` was rewritten around these rules: continuous fonts get fine
+steps, narrow fonts stay usable, single-value fonts get none, off-grid ranges keep
+both ends, every step preserves hierarchy across five range shapes, and computed
+weights snap upward into the registered set.
+
+**中文**
+
+直接回答：**上一版处理不了无级可变的字体。** 档位是一组固定的整百值再按字体范围过滤，
+带来三个后果：
+
+| 情况 | 旧行为 |
+| --- | --- |
+| 无级字体 100–900 | 只有 7 个整百值，450 取不到 |
+| 窄带字体 250–350 | 滤成 `[300]` 一档 → 滑条被禁用，但它其实有 100 个单位的可调宽度 |
+| 非整百 250–850 | 只给 300–700，两端可用空间全丢 |
+
+现在档位按真实范围生成：优先整百（取值自然），档数不足 3 时逐步细化到 50 / 25 / 10。
+250–350 得到 `[250, 300, 350]`，400–450 得到 `[400, 425, 450]`。
+真正单值的字体仍然没有档位，这是对的。
+
+**层级现在有了预算。** 标题在正文之上有固定偏移，所以正文范围必须留出空间 ——
+否则正文取到字体上限时标题无处可去，两者撞成同粗。偏移因此改为自适应：
+宽字体 200，窄字体最低取范围的三分之一。300–400 的字体牺牲一点层级换取滑条可用，
+这个取舍是对的：功能是**调粗细**，不是**让标题更粗**。
+
+**算出的字重会吸附到已登记的档。** 家族里只有有限个 `Font` 项；
+算出的值若不在其中，会静默回退到最近项，等于悄悄抵消整个机制。
+现在算出的字重**向上吸附**到下一个已登记档，标题不会比设计意图更细。
+
+关于"真正的无级"：在这个环境里用公开 API 做不到。`AndroidFont` 能按请求返回任意
+Typeface，但它的构造只有 `(loadingStrategy, typefaceLoader)`，**没有 weight 参数**，
+无法用它注册多个可区分的档。实际最细粒度是 10 个单位，远低于肉眼在任 何字体上的
+分辨力，所以 10 步细分是上限，也够用。
+
+`CustomFontWeightTest` 围绕这些规则重写：无级字体拿到细档、窄带字体保持可用、
+单值字体无档、非整百范围保留两端、五种范围形态下每档都保留层级、
+以及算出的字重向上吸附进登记集合。
+
+---
+
 ## v1.19.185 · build263
 
 ### Build fix: two missing imports in the overlay / 构建修复：悬浮窗缺两个 import

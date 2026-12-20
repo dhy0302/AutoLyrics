@@ -81,50 +81,165 @@ object CustomFont {
     private const val LEGACY_FILE = "custom_font"
 
     /**
-     * 字重档位（单位：100，即 `FontWeight` 的数值口径）。
+     * **已废弃**：固定的整百档表（v1.19.186 起改用 [stepsFor] 动态生成）。
      *
-     * 100 = Thin、400 = Normal、500 = Medium、600 = SemiBold、700 = Bold。
-     * UI 的滑条就在这个数组上取档，节点下方标出数字。
+     * 保留它只为一个理由：UI 的空状态判断要用"档数是否够 2"这个语义，
+     * 而旧测试也在引用。真正的档位来源是 [stepsFor] ——
+     * 它会按字体真实范围生成，无级字体能拿到细档、窄带字体不会被误判。
      *
-     * ## ⚠️ 为什么上限是 700 而不是 900
-     *
-     * 字重是**整体平移**（见 `Theme.shiftWeight`）：偏移量 = 档位 - 400。
-     * 而本项目最粗的基准字重是 SemiBold(600)（标题）。若允许 800/900，
-     * 偏移 400/500 会让 `600+500=1100` 越界，被夹到 900；
-     * 而此时正文 `400+500=900` 也被夹到 900 —— **标题和正文一样粗**，
-     * 视觉层级直接塌掉。实测确认这是真实现象，不是理论风险。
-     *
-     * 要让每档都"真实有效且保留层级"，偏移上限必须满足
-     * `最粗基准 + 偏移 ≤ 900`，即 `偏移 ≤ 300`，对应最高档 **700**。
-     * 同理由 400 起算，最低档 100 也留有余量。
-     *
-     * 与其给用户两个"看起来能动、实际没变化"的死档，不如把范围收紧到
-     * 每一档都真的有效 —— 滑条的每格都对应可见的变化。
-     *
-     * ⚠️ 档位必须是 100 的整数倍：`FontWeight(w)` 要求 w 在 1..1000，
-     * 且合成/匹配都按 100 的粒度做，非整百的档位在部分字体会落到意外的一档。
+     * ⚠️ 不要再用它做"可选档位"，那会把无级字体压回 7 档
+     *（这正是 v1.19.184 的问题）。@Deprecated 让误用立即可见。
      */
+    @Deprecated(
+        "A fixed step table cannot reflect a font's real capacity; use stepsFor(range).",
+        ReplaceWith("stepsFor(range)"),
+    )
+    @Suppress("unused")
     val WEIGHT_STEPS = listOf(100, 200, 300, 400, 500, 600, 700)
 
     /**
-     * v1.19.184：**家族要登记的**字重范围 —— 比滑条档位更宽。
+     * v1.19.186：**可用的正文档位范围** —— 给标题的层级偏移留出空间。
      *
-     * ## 为什么要比 [WEIGHT_STEPS] 宽
+     * ## 为什么正文不能直接用字体的完整范围
      *
-     * 标题的字重 = 正文档位 + 200（见 `Theme.tierOf`）。正文选到 700 时
-     * 标题要 900，而滑条本身只到 700。若家族只登记 100..700，
-     * Compose 找不到 W900 会回退到 W700 —— 标题与正文撞成同一档，**层级塌陷**。
-     *
-     * 所以家族必须把标题会用到的档位一并登记好：
+     * 标题字重 = 正文档位 + [titleTier]。若正文能取到字体上限，标题就无处可去：
      *
      * ```
-     * 滑条 700 → 正文挑 W700、标题挑 W900  ⇒ 两者都是真实字型，层级成立
+     * 字体 100..900，正文选 900 → 标题要 1100 → 夹到 900
+     * ⇒ 标题与正文同粗，层级塌陷
      * ```
      *
-     * 这不是"多登记几个没用的档"——`variationSettings` 让每个 Font
-     * 对应一个真实的 wght 值，W900 就是"更粗的那一档"。
+     * 所以正文的上限必须是 `字体上限 - 层级偏移`。
+     *
+     * ## 窄字体怎么办
+     *
+     * 硬性预留 200 会让 300..400 这种字体只剩单档（滑条作废）。所以层级偏移
+     * 本身**按可用范围自适应**：
+     *
+     * ```
+     * 宽字体 100..900  → 偏移 200（标准视觉层级）
+     * 窄字体 300..400  → 偏移  33（几乎无层级，但正文仍可调）
+     * ```
+     *
+     * 宁可层级弱一些，也不能让"可调"这个主功能消失 —— 用户要的是调粗细，
+     * 不是看标题比正文粗。
      */
-    private val FAMILY_WEIGHTS = (100..900 step 100).toList()
+    fun bodyRange(range: IntRange?): IntRange? {
+        if (range == null) return null
+        val lo = range.first
+        val hi = range.last
+        val tier = titleTier(range)
+        val bodyHi = (hi - tier).coerceAtLeast(lo)
+        return lo..bodyHi
+    }
+
+    /**
+     * 标题相对正文的层级偏移，按可用范围自适应。
+     *
+     * 上限 200（本项目标题原本是 SemiBold，比正文 Normal 高 200），
+     * 但不超过可用范围的 1/3，保证正文仍有可调空间。
+     */
+    fun titleTier(range: IntRange?): Int {
+        if (range == null) return 200
+        val span = range.last - range.first
+        return minOf(200, span / 3)
+    }
+
+    /**
+     * v1.19.186：按字体**真实 wght 范围**生成档位（不再硬编码整百）。
+     *
+     * ## 旧实现（`listOf(100,200,...,700)` + `filter { it in range }`）的三个缺陷
+     *
+     * | 缺陷 | 症状 |
+     * | --- | --- |
+     * | 只有整百档 | 支持无级调节的字体只能选 7 个整百值，450 拿不到 |
+     * | 窄带被误判成不可用 | 250..350 只滤出 `[300]` 一档 → 滑条禁用。但它实际有 100 个单位的可调宽度 |
+     * | 非整百区间被压缩 | 250..850 只给 300..700，两端可用空间全丢 |
+     *
+     * ## 现在的生成规则
+     *
+     * 优先用**整百**步长（观感自然，也贴合 `wght` 的常规取值）；
+     * 档数不足 3 时逐步细化到 50 / 25 / 10。
+     *
+     * ```
+     * 100..900 → 9 档整百
+     * 300..400 → 3 档 [300, 350, 400]
+     * 400..450 → 3 档 [400, 425, 450]
+     * 250..850 → 8 档（含两端 250 / 850）
+     * 400..400 → 空（单值，不可调）
+     * ```
+     *
+     * @return 升序档位；范围过窄（<20）时返回空列表。
+     */
+    fun stepsFor(range: IntRange?): List<Int> {
+        if (range == null) return emptyList()
+        val lo = range.first
+        val hi = range.last
+        val span = hi - lo
+        // 20 是"至少能分出两档"的下限：步长最小 10，需要 2 段。
+        if (span < 20) return emptyList()
+
+        for (step in intArrayOf(100, 50, 25, 10)) {
+            val cand = ArrayList<Int>()
+            // 从 lo 之上最近的 step 整数倍开始
+            var v = if (lo % step == 0) lo else (lo / step + 1) * step
+            cand.add(lo)                      // 下端点总是可用
+            while (v < hi) {
+                if (v > lo) cand.add(v)
+                v += step
+            }
+            if (hi > lo) cand.add(hi)         // 上端点总是可用
+            if (cand.size >= 3) return cand.distinct().sorted()
+        }
+        // 所有步长都分不出 3 档（极窄区间）：退回 10 步长的均匀细分
+        val fallback = ArrayList<Int>()
+        fallback.add(lo)
+        var v = lo + 10
+        while (v < hi) { fallback.add(v); v += 10 }
+        fallback.add(hi)
+        return fallback.distinct().sorted()
+    }
+
+    /**
+     * v1.19.186：**家族要登记的**字重档位 —— 比滑条更宽，且随范围自适应。
+     *
+     * ## 为什么必须比滑条宽
+     *
+     * 标题字重 = 正文档位 + 200（见 `Theme.tierOf`）。正文选到范围上限时，
+     * 标题要更高一档；若家族没登记到那里，Compose 会回退到最近档 ——
+     * 标题与正文撞成同粗，**层级塌陷**。
+     *
+     * ## 为什么不能固定成 `100..900 step 100`
+     *
+     * 滑条现在可能给出非整百档（如 450）。家族若只登记整百，
+     * `fontWeight=450` 会回退到 W400，实际渲染仍是 400 ——
+     * 用户拖到 450 却看不到变化，又回到"数字变了字没变"。
+     *
+     * 所以家族的登记集合必须**包含滑条可能产生的每一个值**，
+     * 再并上标题需要的更高档。
+     *
+     * @param range 当前字体的真实 wght 范围；null 时退回整百全集
+     */
+    /**
+     * 家族登记的字重集合（对外可见，供 `Theme.tierOf` 把标题字重**对齐到已登记的档**）。
+     *
+     * ## 为什么必须对齐
+     *
+     * `tierOf` 会把正文档位 + 层级偏移算出一个标题字重。若那个值不在
+     * 家族登记集合里，Compose 会回退到最近档 —— 算出来的"标题更粗"
+     * 就落空了（甚至可能与正文撞成同一档）。
+     *
+     * 所以 `tierOf` 的产物必须**吸附**到 [familyWeights] 里最接近的、且
+     * 不低于目标的值。这条耦合是本文件与 Theme 之间唯一的强约束。
+     */
+    fun familyWeights(range: IntRange?): List<Int> {
+        val step = stepsFor(range)
+        val base = if (step.isEmpty()) (100..900 step 100).toList() else step
+        // 标题会比正文高 200（SemiBold 偏移）。把每个基准值 +200 也登记上，
+        // 但不超出 900 —— 超出的部分会被 tierOf 夹到 900，那里已有登记。
+        val extra = base.map { it + 200 }.filter { it in 101..900 }
+        return (base + extra).distinct().sorted()
+    }
 
     /** 默认字重档位（400 = Normal，即"不做任何平移"）。 */
     const val DEFAULT_WEIGHT = 400
@@ -285,7 +400,7 @@ object CustomFont {
      * **所以 UI 必须如实告知**这一点，否则用户会再次认为"滑条坏了"。
      * 文案由外观页的 `weightHint` 承担，会根据当前字体是否可变来措辞。
      */
-    fun weightedFamily(file: File): FontFamily {
+    fun weightedFamily(file: File, range: IntRange? = null): FontFamily {
 
         // ── 方案：Font(file, weight, style, variationSettings) ──
         //
@@ -311,7 +426,7 @@ object CustomFont {
         // 各档仍能"被选中"，但字形相同 —— 这是字体文件的物理限制，
         // 不是代码能绕过的。**这一点必须在 UI 上如实说明**，
         // 否则用户会再次认为"滑条没生效"（见 weightStepsHint）。
-        val fonts = FAMILY_WEIGHTS.map { w ->
+        val fonts = familyWeights(range).map { w ->
             Font(
                 file = file,
                 weight = FontWeight(w),
@@ -373,10 +488,14 @@ object CustomFont {
             weightRange = null
             return
         }
-        family = weightedFamily(active.file)
+        // ⚠️ 顺序：必须先读出真实范围，再据此构造家族。
+        // 反过来的话家族用的是"上一次的 range"（首次是 null ⇒ 整百全集），
+        // 无级字体拿到的档位就会比应有的粗。
+        val rng = readWeightRange(active.file)
+        family = weightedFamily(active.file, rng)
         displayName = active.name
         activeId = active.id
-        weightRange = readWeightRange(active.file)
+        weightRange = rng
     }
 
     /** 进程启动时调用一次：恢复上次生效的字体。 */
@@ -568,11 +687,17 @@ object CustomFont {
             if (data[p] == 0x77.toByte() && data[p + 1] == 0x67.toByte() &&
                 data[p + 2] == 0x68.toByte() && data[p + 3] == 0x74.toByte()
             ) {
-                // 16.16 定点数：右移 16 位即整数部分
+                // 16.16 定点数：右移 16 位即整数部分。
+                //
+                // ⚠️ 这里**保留字体的真实范围**，不再夹到 100..900。
+                // 有些字体声明 50..1000 这类更宽的范围，夹掉会让滑条
+                // 少掉可用档位（用户明确问过"无级调节怎么办"）。
+                // 真正需要收窄的地方在 `stepsFor`（只取能分出档位的区间）
+                // 与 `Theme.tierOf`（FontWeight 合法区间是 1..1000）。
                 val min = i32(p + 4) shr 16
                 val max = i32(p + 12) shr 16
-                val lo = min.coerceIn(100, 900)
-                val hi = max.coerceIn(100, 900)
+                val lo = min.coerceIn(1, 1000)
+                val hi = max.coerceIn(1, 1000)
                 return@runCatching if (lo <= hi) lo..hi else hi..lo
             }
         }
