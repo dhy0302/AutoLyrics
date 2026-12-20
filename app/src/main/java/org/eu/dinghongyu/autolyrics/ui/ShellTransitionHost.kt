@@ -370,8 +370,13 @@ internal fun <T> ShellTransitionHost(
          */
         fun shows(p: T?, isPrimary: Boolean): Boolean {
             if (p == null) return false
-            if (slotCollision && !isPrimary) return false
-            return p == toPage || p == fromPage
+            // v1.19.194：判据抽到 [TransitionGeometry.shows]，生产与测试共用。
+            // "簿记留着 ≠ 这一帧该画"这条不变量现在可被 JVM 测试直接断言。
+            return TransitionGeometry.shows(
+                isOnStage = p == toPage || p == fromPage,
+                isPrimary = isPrimary,
+                slotCollision = slotCollision,
+            )
         }
 
         /**

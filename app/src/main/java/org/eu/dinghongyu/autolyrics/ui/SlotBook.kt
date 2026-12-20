@@ -99,4 +99,27 @@ internal class SlotBook<T> {
 
     /** 当前住户列表（不含空槽）。 */
     fun occupants(): List<T> = listOfNotNull(s0, s1)
+
+    /**
+     * 本帧**实际会渲染**的页面（按槽序）。
+     *
+     * ## 为什么需要它
+     *
+     * 「簿记留着」和「这一帧该画」是两件事：槽位会刻意保留上一任住户
+     * 以便下次零重建，但那一页若已不在舞台上，就绝不能继续渲染 ——
+     * 否则它会一直盖在新页上面。
+     *
+     * 判据本身在 [TransitionGeometry.shows]（生产同一个函数）。
+     * 这个方法只是把两槽按 `isPrimary` 展开后套用它。
+     *
+     * @param onStage 判断某页是否属于当前舞台（生产传的是
+     *   `it == toPage || it == fromPage`）
+     */
+    fun active(onStage: (T) -> Boolean): List<T> {
+        val collision = hasCollision
+        return listOfNotNull(
+            s0?.takeIf { TransitionGeometry.shows(onStage(it), isPrimary = true, slotCollision = collision) },
+            s1?.takeIf { TransitionGeometry.shows(onStage(it), isPrimary = false, slotCollision = collision) },
+        )
+    }
 }

@@ -74,6 +74,20 @@ class SlotAssignmentTest {
         )
     }
 
+    /**
+     * 本帧会渲染哪些页 —— 三参数入口，映射到生产的 [SlotBook.active]。
+     *
+     * 旧用例的写法是 `active(displayed, overlay, showOverlay)`，语义是
+     * "舞台上是 displayed，加上转场时的 overlay"。生产的 `active` 接的是
+     * 一个 `onStage` 判定，这里按同样的语义喂进去。
+     *
+     * 判据（`TransitionGeometry.shows`）仍然是生产那一份，这里只做参数换算。
+     */
+    private fun SlotBook<String>.active(displayed: String, overlay: String?, showOverlay: Boolean): List<String> {
+        val from = if (showOverlay) overlay else null
+        return this.active { it == displayed || it == from }
+    }
+
     /** 一帧的输入。 */
     private data class Frame(
         val label: String,

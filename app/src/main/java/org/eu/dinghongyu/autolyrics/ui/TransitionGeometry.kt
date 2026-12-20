@@ -154,4 +154,30 @@ internal object TransitionGeometry {
         isLeaving -> if (forward) 0f else 1f
         else -> if (forward) 1f else 0f
     }
+
+    /**
+     * 槽里的这一页**这一帧是否该画**（v1.19.194 从 `ShellTransitionHost` 抽出）。
+     *
+     * ## 为什么"簿记留着"不等于"该画"
+     *
+     * 槽位簿记会刻意保留上一任住户（为了下次回来时零重建），但簿记留着
+     * 不等于这一帧该渲染它 —— 否则刚离开的页面会一直盖在新页上面。
+     *
+     * 判据只有一条：**这一页是否属于当前舞台**（目标是它，或正离开它）。
+     *
+     * ## 碰撞时只让主槽画
+     *
+     * `SaveableStateHolder` 不允许同一个 key 被两个 Provider 占用，
+     * 重复会直接抛异常（崩溃，不是闪）。分配规则本不该产生碰撞，
+     * 但真发生时必须是"只画一个"而不是"两个都不画"—— 后者整屏空白。
+     *
+     * @param isOnStage 该页是否属于当前舞台（`p == toPage || p == fromPage`）
+     * @param isPrimary 是否是主槽（碰撞时只有主槽让画）
+     * @param slotCollision 两槽是否装了同一页
+     */
+    fun shows(isOnStage: Boolean, isPrimary: Boolean, slotCollision: Boolean): Boolean {
+        if (!isOnStage) return false
+        if (slotCollision && !isPrimary) return false
+        return true
+    }
 }
