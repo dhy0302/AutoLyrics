@@ -643,15 +643,93 @@ object LyricEngine {
             return
         }
         val effectiveOrder = order.filter { it in enabled }
+        // ⭐⭐ v1.19.203：**用户刚要求强制刷新这首歌时，自动链路让路**。
+        //
+        // 自动链路（本函数）恒为 `forceRefresh = false`，会命中缓存。
+        // 若它抢在用户的强制请求之后写 loadJob，就会把强制请求 cancel 掉，
+        // 结果是"源名变了、歌词没变"（见 [refresh] 的 KDoc）。
+        //
+        // 这里直接返回：用户的强制请求已经/即将由 [refresh] 发起，
+        // 本函数没必要再发一次走缓存的请求。
+        //
+        // ⚠️ 只让路给**同一首歌**。用户若已切歌，那个代号是上一首的，
+        // 不该拦住新歌的加载（否则切歌后歌词不出现，比原 bug 更严重）。
+        if (forcedRefreshKey == track.key()) return
+
         fetch(track, effectiveOrder, forceRefresh = false)
     }
 
-    /** 手动重试。[force] 为真时忽略本地缓存。 */
+    /**
+     * 手动重试。[force] 为真时忽略本地缓存。
+     *
+     * ## ⭐⭐ v1.19.203：修「点重取没反应 / 换了源但歌词不变」
+     *
+     * ### 用户报的两个现象，其实是同一个根因
+     *
+     * 1. 歌词页右上角「重取」点下去**毫无反应**，连加载中都不出现；
+     * 2. 调试页里换一个歌词源并「选用」，返回歌词页后
+     *    **源的名字变了、歌词没变**。
+     *
+     * ### 根因：强制刷新被自己触发的自动链路顶掉
+     *
+     * `refresh()` 与自动链路（[startFetchPipeline] 里那条
+     * `combine(track, configFlow)`）走的是**同一个** `loadJob` 槽位，
+     * 而 [fetch] 开头就是 `loadJob?.cancel()`。于是后进入者取消先进入者。
+     *
+     * 平时这没问题 —— 用户点按钮时只有 `refresh` 一个请求。但
+     * `applyOverride` 的顺序是：
+     *
+     * ```kotlin
+     * SettingsStore.update { ...sourceOverride... }   // ① 同步改内存
+     * LyricEngine.refresh(force = true)               // ② 强制重取
+     * ```
+     *
+     * ①改的是 StateFlow（同步生效），它的订阅者那条 **自动链路** 会在
+     * 稍后的派发里跑 `load(forceRefresh = false)`；②立刻同步进入 `fetch`。
+     * 两者谁最后写 `loadJob`，谁就把对方 cancel 掉：
+     *
+     * ```
+     * 时序 A：② 先建 job → ①的自动链路后到 → cancel ② → 走缓存（forceRefresh=false）
+     *         结果：命中的是旧缓存 ⇒ **歌词没变**，但 fromSourceId 来自新一次结果
+     *         ⇒ 「源名变了、歌词没变」
+     * 时序 B：①的自动链路先建 job → ②后到 → cancel 它 → 强制路径生效（正确）
+     * ```
+     *
+     * 两种时序随机发生，所以现象是「有时管用有时不管用」。
+     * 「重取」按钮那次则是被 [retryIfUnresolved] / 退避重试
+     * （都是 `force = false`）顶掉，同样表现为点了没联网。
+     *
+     * ### 修法：给强制刷新一个**一次性代号**，压过随后的自动请求
+     *
+     * 不去改 `loadJob` 的所有权（那会牵动切歌、退避、看门狗多条链路），
+     * 而是记录「用户刚刚明确要求强制刷新这首歌」。自动链路在发起
+     * `forceRefresh = false` 的请求前先查这个代号：
+     * 若命中，它**放弃自己这一次**（用户的强制请求已经在跑了）。
+     *
+     * 代号在**强制请求真正开始后**清掉（见 [fetch] 里 `forceRefresh` 分支），
+     * 所以它不会影响之后的正常切歌 —— 一次点击只吞掉一次自动请求。
+     */
     fun refresh(force: Boolean = true) {
         val track = _state.value.track ?: PlaybackMonitor.track.value ?: return
         val settings = SettingsStore.current()
+        if (force) {
+            // 记下「这首歌正在被强制刷新」。见上面 KDoc 的时序分析。
+            forcedRefreshKey = track.key()
+        }
         fetch(track, settings.sourceOrder.filter { it in settings.enabledSources }, forceRefresh = force)
     }
+
+    /**
+     * 「用户刚要求强制刷新这首歌」的一次性代号（v1.19.203）。
+     *
+     * 语义：非 null 且等于当前曲目 key ⇒ 自动链路应当让路。
+     * 由 [fetch] 在**强制分支真正启动后**清空，所以只吞一次。
+     *
+     * 为什么用 `@Volatile` 而不是 State：它不驱动任何 UI，
+     * 只用于两条协程之间的"让路"判定，`@Volatile` 的可见性足够。
+     */
+    @Volatile
+    private var forcedRefreshKey: String? = null
 
     /**
      * 用户**从通知栏点进来**时的取词策略（v1.19.191）。
@@ -827,39 +905,49 @@ object LyricEngine {
             State(track = track, status = Status.LOADING)
         }
         loadJob = AppScope.io.launch {
-            val result = try {
-                LyricRepository.load(track, order, forceRefresh)
-            } catch (t: Throwable) {
-                // v1.12.1：**取消必须放出去**，不能当失败处理。
-                //
-                // 切歌时上一条协程会被 cancel()，而 CancellationException 是 Throwable，
-                // 旧版直接把它兜住了，于是：切歌瞬间 UI 闪一下「加载失败」，
-                // 更糟的是这条**旧歌**的 ERROR 状态会把**新歌**刚设的 LOADING 覆盖掉。
-                // 现在放行后，取消的协程就地结束，什么都不写。
-                if (t is CancellationException) throw t
-                _state.value = State(track, Status.ERROR, message = t.message)
-                return@launch
-            }
-            // v1.12.1：写回之前再确认「我还是最新的一次请求」。
-            // cancel() 到协程真正抛异常之间有窗口，若这期间用户已切到别的歌，
-            // 这里就会把**旧歌的结果**写进**新歌**的状态里（表现为歌词闪一下错歌）。
-            if (generation != loadGeneration.get()) return@launch
-            _state.value = State(
-                track = track,
-                status = if (result.lyric != null) Status.FOUND else Status.NOT_FOUND,
-                lyric = result.lyric,
-                fromSourceId = result.fromSourceId,
-                attempts = result.attempts,
-            )
-            // v1.12.7：拿到词就停；没解决就排一次自动退避重试。
+            // ⭐ v1.19.203：强制刷新结束后**一定**要清代号。
             //
-            // 只在 `networkFailed` 时排：那种情况明确是「网络没通」，
-            // 而非「确实没歌词」。真没歌词的走负缓存，重试也没意义，
-            // 不该为它反复联网。
-            if (result.lyric != null || !result.networkFailed) {
-                cancelRetry()
-            } else {
-                scheduleRetry(track.key())
+            // 用 finally 而不是在成功分支里清：取消 / 异常 / 正常返回
+            // 三条路都要清。漏清任何一个分支，代号就会永久挂着，
+            // 之后每次切回这首歌的自动加载都会被 [load] 的守卫拦掉 ——
+            // 表现为"这首歌再也取不到词"，比原 bug 严重得多。
+            try {
+                val result = try {
+                    LyricRepository.load(track, order, forceRefresh)
+                } catch (t: Throwable) {
+                    // v1.12.1：**取消必须放出去**，不能当失败处理。
+                    //
+                    // 切歌时上一条协程会被 cancel()，而 CancellationException 是 Throwable，
+                    // 旧版直接把它兜住了，于是：切歌瞬间 UI 闪一下「加载失败」，
+                    // 更糟的是这条**旧歌**的 ERROR 状态会把**新歌**刚设的 LOADING 覆盖掉。
+                    // 现在放行后，取消的协程就地结束，什么都不写。
+                    if (t is CancellationException) throw t
+                    _state.value = State(track, Status.ERROR, message = t.message)
+                    return@launch
+                }
+                // v1.12.1：写回之前再确认「我还是最新的一次请求」。
+                // cancel() 到协程真正抛异常之间有窗口，若这期间用户已切到别的歌，
+                // 这里就会把**旧歌的结果**写进**新歌**的状态里（表现为歌词闪一下错歌）。
+                if (generation != loadGeneration.get()) return@launch
+                _state.value = State(
+                    track = track,
+                    status = if (result.lyric != null) Status.FOUND else Status.NOT_FOUND,
+                    lyric = result.lyric,
+                    fromSourceId = result.fromSourceId,
+                    attempts = result.attempts,
+                )
+                // v1.12.7：拿到词就停；没解决就排一次自动退避重试。
+                //
+                // 只在 `networkFailed` 时排：那种情况明确是「网络没通」，
+                // 而非「确实没歌词」。真没歌词的走负缓存，重试也没意义，
+                // 不该为它反复联网。
+                if (result.lyric != null || !result.networkFailed) {
+                    cancelRetry()
+                } else {
+                    scheduleRetry(track.key())
+                }
+            } finally {
+                if (forceRefresh) forcedRefreshKey = null
             }
         }
     }

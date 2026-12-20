@@ -8,6 +8,7 @@
 
 package org.eu.dinghongyu.autolyrics.util
 
+import org.eu.dinghongyu.autolyrics.ui.tierOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -63,21 +64,21 @@ class CustomFontWeightTest {
     private fun familyWeights(lo: Int, hi: Int): List<Int> = CustomFont.familyWeights(lo..hi)
 
     /**
-     * ⚠️ **本文件唯一残留的镜像实现**。
+     * 薄包装：转调**生产**的 [org.eu.dinghongyu.autolyrics.ui.tierOf]。
      *
-     * `Theme.tierOf` 是 `private`，纯 JVM 到不了。这里保留一份同构写法，
-     * 但**不能声称它验证了生产** —— 它验证的是"向上吸附"这个思路本身。
+     * ## ✅ v1.19.203：这处镜像已消除
      *
-     * 消除它的正确做法是把 `tierOf` 放开为 `internal`（与 `NavState` /
-     * `SlotBook` 同样的处理，见 v1.19.190）。那是生产可见性变更，
-     * 不在本轮范围内，所以如实标注而不是假装已解决。
+     * 改前 `Theme.tierOf` 是 `private`，纯 JVM 到不了，所以这里留了一份
+     * **同构的复刻实现**。问题是：复刻与生产"必须保持一致"这句要求
+     * 无法被任何断言检查 —— v1.19.187 之前正是「测试用新写法、生产用旧写法，
+     * 测试全绿而产品是错的」（窄范围字体的字重被吸附错，用户拖到 367
+     * 实际渲染 400）。
+     *
+     * 生产侧已放开为 `internal`，这里只剩一件事：把 `FontWeight` 拆回 `Int`
+     * 以便断言整数值。**判据本身来自生产，不再有第二份实现。**
      */
-    private fun tierOf(weight: Int, tier: Int, registered: List<Int>): Int {
-        val target = (weight + tier).coerceIn(1, 1000)
-        return registered.firstOrNull { it >= target }
-            ?: registered.lastOrNull { it <= target }
-            ?: target
-    }
+    private fun tierOfWeight(weight: Int, tier: Int, registered: List<Int>): Int =
+        tierOf(weight, tier, registered).weight
 
     /**
      * ⭐⭐⭐ **无级字体必须拿到细档位，不能被压成 7 个整百**。
@@ -175,8 +176,8 @@ class CustomFontWeightTest {
             val s = stepsFor(b.first, b.last)
             assertTrue("字体 $lo..$hi 没生成档位", s.isNotEmpty())
             for (w in s) {
-                val body = tierOf(w, 0, reg)
-                val title = tierOf(w, t, reg)
+                val body = tierOfWeight(w, 0, reg)
+                val title = tierOfWeight(w, t, reg)
                 assertTrue(
                     "字体 $lo..$hi 档位 $w：标题($title)必须比正文($body)粗",
                     title > body,
@@ -197,13 +198,13 @@ class CustomFontWeightTest {
     @Test
     fun tierSnapsUpToRegisteredWeight() {
         val reg = listOf(100, 300, 500, 700, 900)
-        assertEquals("精确命中保持不变", 300, tierOf(300, 0, reg))
-        assertEquals("450 应向上吸附到 500", 500, tierOf(450, 0, reg))
-        assertEquals("460 应向上吸附到 500", 500, tierOf(460, 0, reg))
-        assertEquals("超出最高档时取最高档", 900, tierOf(950, 0, reg))
+        assertEquals("精确命中保持不变", 300, tierOfWeight(300, 0, reg))
+        assertEquals("450 应向上吸附到 500", 500, tierOfWeight(450, 0, reg))
+        assertEquals("460 应向上吸附到 500", 500, tierOfWeight(460, 0, reg))
+        assertEquals("超出最高档时取最高档", 900, tierOfWeight(950, 0, reg))
         // 吸附结果必须总是在登记集合里（否则 Compose 仍会回退）
         for (w in listOf(100, 250, 449, 700, 1000)) {
-            val got = tierOf(w, 0, reg)
+            val got = tierOfWeight(w, 0, reg)
             assertTrue("吸附结果 $got 必须在登记集合 $reg 内", got in reg)
         }
     }
@@ -237,7 +238,7 @@ class CustomFontWeightTest {
                 assertEquals(
                     "字体 $lo..$hi：滑条档 $w 被吸附跑了（登记集 $reg）",
                     w,
-                    tierOf(w, 0, reg),
+                    tierOfWeight(w, 0, reg),
                 )
             }
         }

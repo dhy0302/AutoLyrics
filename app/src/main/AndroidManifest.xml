@@ -18,20 +18,23 @@
          直接冻结该进程 —— 表现为「通知栏与桌面歌词一起停住，切回 App 才恢复」。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- ============ v1.19.63 音乐触感 ============
-         每项权限都对应真实用途，不做「合规式」批量声明。
+    <!-- v1.19.203：**音乐触感功能已整体删除**（用户决定）。
+         随之移除三条**只服务该功能**的权限，避免继续向用户索取无用授权：
 
-         VIBRATE：输出触感。没有它振动调用直接被忽略。
-         FOREGROUND_SERVICE_MEDIA_PROJECTION：Android 14+ 强制要求，
-           mediaProjection 类型的前台服务必须持有此权限，否则启动即崩。
-         RECORD_AUDIO：AudioPlaybackCapture 底层走 AudioRecord，
-           API 29+ 需要此权限（不是普通录音，但权限模型相同）。
-           注意：它与 MediaProjection 是**两套独立机制**，
-           都需要，且都不能互相替代。
-         POST_NOTIFICATIONS 已在上面声明（前台服务需要通知）。 -->
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+         | 权限 | 原用途 | 删除依据 |
+         | --- | --- | --- |
+         | `VIBRATE` | 按音乐节奏输出振动 | 全项目仅 `music/haptics` 使用 |
+         | `RECORD_AUDIO` | `AudioPlaybackCapture` 底层 `AudioRecord` | 同上（详见下方说明） |
+         | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Android 14+ 的 mediaProjection 前台服务 | 同上 |
+
+         ⚠️ **`uiHapticsEnabled`（界面点击触觉）不受影响，已保留。**
+         它走 Compose 的 `LocalHapticFeedback`，由 View 系统的
+         `performHapticFeedback` 实现，**不需要 `VIBRATE` 权限**
+         —— 这是两条完全不同的通路，删除时容易误伤。
+         判断依据：`ui/Haptics.kt` 里没有任何 `Vibrator` / `VIBRATE` 引用。
+
+         另外 `POST_NOTIFICATIONS` 与 `FOREGROUND_SERVICE*`（dataSync /
+         specialUse）仍被歌词前台服务使用，不能删。 -->
 
     <!--
       v1.19.98（第七轮 12.4）：`networkSecurityConfig` 与 `usesCleartextTraffic`
@@ -147,14 +150,9 @@
                 android:value="follows_media_session" />
         </service>
 
-        <!-- v1.19.63：音乐触感前台服务。
-             独立于 LyricsForegroundService —— 用户不开歌词也能用，
-             歌词服务被回收也不影响它。类型必须是 mediaProjection：
-             Android 14+ 要求先 startForeground 才能 getMediaProjection。 -->
-        <service
-            android:name=".music.haptics.MusicHapticsService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+        <!-- v1.19.203：`MusicHapticsService` 的服务声明已随音乐触感功能一并删除。
+             它原本是独立的 mediaProjection 前台服务（不依赖歌词服务），
+             现在功能不存在，声明与权限同时移除。 -->
 
         <receiver
             android:name=".ui.notify.OverlayActionReceiver"

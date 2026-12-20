@@ -643,9 +643,9 @@ fun DisplayAppearanceSettings(onOpenPage: (SettingsPage) -> Unit) {
     }
     HintText(
         tr(
-            "与「实验室 → 音乐触感」是两套独立功能：这里只响应界面操作，不跟随音乐节奏。",
-            "Separate from Labs → Music haptics: this only responds to interface actions, not to music.",
-            "與「實驗室 → 音樂觸感」是兩套獨立功能：這裡只回應介面操作，不跟隨音樂節奏。",
+            "只响应界面操作（切换、选择、拖过滑条档位），不跟随音乐节奏；不需要额外权限。",
+            "Only responds to interface actions (toggles, selections, crossing slider notches). It does not follow the music, and needs no extra permissions.",
+            "只回應介面操作（切換、選擇、拖過滑桿檔位），不跟隨音樂節奏；不需要額外權限。",
         ),
     )
 

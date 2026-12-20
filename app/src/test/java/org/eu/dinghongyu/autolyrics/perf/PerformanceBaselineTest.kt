@@ -323,115 +323,17 @@ class PerformanceBaselineTest {
 
     // ---------------- 音频分析 ----------------
 
-    /**
-     * FFT 单帧耗时。
-     *
-     * 实际场景：44.1kHz / 步长 512 → 约 86 帧/秒。
-     * 所以单帧必须远小于 11.6ms（1000/86），否则分析跟不上实时。
-     *
-     * **这是本文件里唯一有硬实时约束的基准。**
-     */
-    @Test
-    fun benchFftFrame() {
-        val n = 2048
-        val fft = org.eu.dinghongyu.autolyrics.music.haptics.analysis.FftAnalyzer(n)
-
-        val ns = bench("FFT 2048 × 500 frames", rounds = 3) {
-            repeat(500) {
-                for (i in 0 until n) fft.real[i] = (i % 100).toFloat()
-                fft.imag.fill(0f)
-                fft.transform()
-                fft.magnitudeSpectrum()
-            }
-        }
-        val perFrameUs = ns / 500.0 / 1000.0
-        println("[bench] 单帧 FFT(2048) ≈ $perFrameUs μs")
-        println("[bench] 实时预算 11600 μs/帧（86 帧/秒），占用 ${perFrameUs / 11600.0 * 100}%")
-
-        assertTrue(
-            "单帧 FFT ${perFrameUs}μs 超过 11.6ms 实时预算，分析会跟不上",
-            perFrameUs < 11_600.0,
-        )
-
-        // v1.19.71：FFT 单独记录中位数与长尾。
-        // 这是**唯一有硬实时约束**的基准：44.1kHz / 步长 512 → 86 帧/秒
-        // → 单帧必须 < 11.6ms，否则分析跟不上实时，触感会滞后。
-        // 长尾（p95/max）在这里比中位数更值得警惕：
-        // 偶发的 20ms 单帧会造成一次可感知的卡顿。
-        val st = benchStats("fft2048", warmup = 3, rounds = 30) {
-            for (i in 0 until n) fft.real[i] = (i % 100).toFloat()
-            fft.imag.fill(0f)
-            fft.transform()
-            fft.magnitudeSpectrum()
-        }
-        assertTrue(
-            "FFT 中位数 ${st.medianMs}ms 超过 11.6ms 实时预算",
-            st.medianMs < 11.6,
-        )
-        println("[bench-stats] FFT 长尾检查：p95=${st.p95Ms}ms max=${st.maxMs}ms " +
-            "（实时阈值 11.6ms，p95 接近阈值说明抖动偏大）")
-    }
+    // ---------------- v1.19.203：音频分析基准已删除 ----------------
 
     /**
-     * 完整分析链路单帧耗时（解码 + 加窗 + FFT + 频段 + 瞬态）。
+     * `benchFftFrame` 与 `benchFullAnalysisFrame` 测的是**音乐触感**的
+     * 音频分析链路（`music/haptics/analysis` 下的 FFT、加窗、频段能量、
+     * 瞬态检测）。该功能已于 v1.19.203 整体下线，相关类全部删除，
+     * 这两条基准随之移除 —— 留着会直接编译失败（类不存在）。
      *
-     * 比单独测 FFT 更有意义：真实路径包含 PCM 解码与特征计算。
+     * 这里**不补替代基准**：本项目其余路径没有「86 帧/秒硬实时」这类约束，
+     * 造一个没有真实预算的基准只是在凑数。真需要时按当前代码重新写。
      */
-    @Test
-    fun benchFullAnalysisFrame() {
-        val analyzer = org.eu.dinghongyu.autolyrics.music.haptics.analysis
-            .AudioFeatureAnalyzer(
-                sampleRate = 44_100,
-                fftSize = 2048,
-                channels = 2,
-                stepSamples = 512,
-            )
-        // 造 4096 字节立体声 PCM（约 23ms 音频）
-        val bytes = ByteArray(4096)
-        for (i in bytes.indices) {
-            bytes[i] = ((i * 7) % 200 - 100).toByte()
-        }
-        val out = ArrayList<org.eu.dinghongyu.autolyrics.music.haptics.model
-            .MusicFeatureFrame>(32)
-
-        val ns = bench("full analyze × 200 batches", rounds = 3) {
-            repeat(200) {
-                out.clear()
-                analyzer.analyzeAll(bytes, bytes.size, it * 23L, out)
-            }
-        }
-        val perBatchUs = ns / 200.0 / 1000.0
-        // ⚠️ 注意：不能用 analyzer.lastAnalysisCostMs —— 它内部用
-        // android.os.SystemClock，而 JVM 单测里 unitTests.isReturnDefaultValues
-        // 让它返回 0。所以耗时一律由本测试自己用 System.nanoTime() 测。
-        val framesPerBatch = analyzer.framesLastBatch.coerceAtLeast(1)
-        val perFrameUs = perBatchUs / framesPerBatch
-        println("[bench] 单批(4096B) ≈ $perBatchUs μs，约 $framesPerBatch 帧")
-        println("[bench] 折算单帧 ≈ $perFrameUs μs")
-
-        assertTrue(
-            "完整分析单帧 ${perFrameUs}μs 超实时预算",
-            perFrameUs < 11_600.0,
-        )
-
-        // v1.19.71：完整链路单独记录（与纯 FFT 分开，见任务书 3.7）
-        // 完整链路包含 PCM 解码 + 加窗 + FFT + 频段能量 + 瞬态检测，
-        // 比纯 FFT 更接近真实负载。
-        val st = benchStats("fullAnalyze4096B", warmup = 3, rounds = 30) {
-            out.clear()
-            analyzer.analyzeAll(bytes, bytes.size, 0L, out)
-        }
-        val frames = analyzer.framesLastBatch.coerceAtLeast(1)
-        val perFrameMedianMs = st.medianMs / frames
-        println(
-            "[bench-stats] fullAnalyze 中位数 ${st.medianMs}ms/批，" +
-                "约 $frames 帧/批 → ${perFrameMedianMs}ms/帧"
-        )
-        assertTrue(
-            "完整分析中位数 ${perFrameMedianMs}ms/帧 超 11.6ms 实时预算",
-            perFrameMedianMs < 11.6,
-        )
-    }
 
     // ---------------- 无法在此测量的项 ----------------
 

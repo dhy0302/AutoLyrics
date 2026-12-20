@@ -29,6 +29,178 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.203 · build281
+
+### Manual refetch was being cancelled by the pipeline it triggered / 手动重取被它自己触发的管线取消
+
+**English**
+
+Two reports, one cause.
+
+1. The **Refetch** button on the lyrics page did nothing — no loading state, no
+   network call.
+2. In the debug page, picking a different lyric source and applying it changed
+   the **source caption** under the album name, but the lyrics stayed exactly the
+   same — and they were clearly not from the newly chosen source.
+
+`refresh(force = true)` and the automatic pipeline (`combine(track, configFlow)`
+in `startFetchPipeline`) share **one** `loadJob` slot, and `fetch()` starts with
+`loadJob?.cancel()`. Whoever writes the slot last cancels the other.
+
+That is harmless when only the button is involved. But `applyOverride` does:
+
+```kotlin
+SettingsStore.update { ...sourceOverride... }   // ① synchronous in-memory write
+LyricEngine.refresh(force = true)               // ② immediate forced refetch
+```
+
+① mutates a `StateFlow`, whose subscriber — the **automatic** pipeline — will
+run `load(forceRefresh = false)` on a later dispatch. ② enters `fetch` right
+away. Two orderings are possible:
+
+```
+A: ② creates the job → ①'s pipeline arrives → cancels ② → forceRefresh=false
+   result: the cache hit wins ⇒ lyrics unchanged, while fromSourceId comes from
+   the newer run ⇒ "source name changed, lyrics did not"
+B: ①'s pipeline creates the job → ② arrives → cancels it → forced path runs (correct)
+```
+
+So the behaviour is intermittent, which matches "sometimes it works".
+
+The Refetch button loses the same race against `retryIfUnresolved` and the
+backoff retry — both use `force = false`.
+
+**Fix.** A one-shot `forcedRefreshKey` records "the user just demanded a forced
+refetch of this track". Before starting a `forceRefresh = false` request, the
+automatic path checks it and **stands down** if it matches. The key is cleared in
+a `finally` inside the forced request, so it swallows exactly one automatic
+request and cannot permanently block later loads of the same track (which would
+be a worse bug: "this song can never fetch lyrics again").
+
+### Music haptics removed entirely / 音乐触感功能整体删除
+
+Removed at your request, together with everything that only existed for it:
+
+- The whole `music/haptics` package (25 files: audio capture, FFT analysis,
+  onset detection, haptic engines, the foreground service).
+- `MusicHapticsPage`, the `SettingsPage.LAB` entry (**the Labs page is gone** —
+  it had no other occupant, and an empty top-level entry just shows a blank
+  screen), its route, and its summary branch.
+- Three permissions that **only** this feature used: `VIBRATE`,
+  `RECORD_AUDIO`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`. Nothing else in the app
+  references `Vibrator`, `AudioRecord` or `MediaProjection`.
+- Five `haptics*` settings (enabled / intensity / sensitivity / lyric fallback /
+  power saving) and their JSON read/write. Leftover keys in an old
+  `settings.json` are simply ignored — we only read known names, so no migration
+  is needed.
+- Two orphaned drawables (`ic_cat_lab`, `ic_cat_haptics`) and two audio-analysis
+  benchmarks in `PerformanceBaselineTest` (they instantiated the deleted classes
+  and would not compile).
+- The README sections describing the feature and its microphone permission, in
+  both languages.
+
+**Kept on purpose:** `uiHapticsEnabled` ("tap haptics") is a **separate**
+feature. It goes through Compose's `LocalHapticFeedback` → the view system's
+`performHapticFeedback`, which needs **no `VIBRATE` permission** and no service.
+Removing it because it shares the word "haptics" would have been a mistake.
+
+### Test-hygiene cleanups / 测试卫生清理
+
+- **Deleted `CustomFontCoverageTest` entirely.** It called **no production code**
+  at all: one assertion compared two hand-written list literals to each other
+  (`usedWeights` vs `declaredWeights`, both hard-coded to the same four strings),
+  another compared two string constants. It also documented a function
+  (`CustomFont.familyOf`) that **no longer exists** — the real one is
+  `weightedFamily`, which derives its weights dynamically. It was worse than no
+  test: it advertised protection that did not exist. Real coverage lives in
+  `CustomFontWeightTest` and `CustomFontFvarTest`, which call production.
+- **`Theme.tierOf` is now `internal`.** `CustomFontWeightTest` used to keep a
+  hand-written copy of it (it was `private`), which is the exact failure mode
+  this project already hit in v1.19.187 — test and production drifted and the
+  test stayed green while the product was wrong. The test now calls the
+  production function; only a thin wrapper unwraps `FontWeight` to `Int`.
+  `internal` has no effect on the shipped APK (R8 still inlines it).
+
+**中文**
+
+两个报障，一个根因。
+
+1. 歌词页的**重取**按钮点了没反应 —— 没有加载态，也没发网络请求。
+2. 调试页里换一个歌词源并「选用」，返回后专辑名下的**源名字变了**，
+   但歌词一模一样，而且明显不是新选那个源的。
+
+`refresh(force = true)` 与自动链路（`startFetchPipeline` 里的
+`combine(track, configFlow)`）共用**同一个** `loadJob` 槽位，而 `fetch()`
+开头就是 `loadJob?.cancel()`。谁最后写这个槽位，谁就把对方取消掉。
+
+只有一个按钮参与时这没问题。但 `applyOverride` 的顺序是：
+
+```kotlin
+SettingsStore.update { ...sourceOverride... }   // ① 同步改内存
+LyricEngine.refresh(force = true)               // ② 立刻强制重取
+```
+
+①改的是 `StateFlow`，它的订阅者（**自动**链路）会在稍后的派发里跑
+`load(forceRefresh = false)`；②马上进入 `fetch`。两种时序都可能：
+
+```
+A：② 建 job → ①的自动链路后到 → 取消 ② → forceRefresh=false
+   结果：命中缓存 ⇒ 歌词没变，而 fromSourceId 来自新一次运行
+   ⇒「源名变了、歌词没变」
+B：①的自动链路先建 job → ② 后到 → 取消它 → 强制路径生效（正确）
+```
+
+所以现象是**间歇的**，与「有时管用有时不管用」吻合。
+
+重取按钮则是被 `retryIfUnresolved` 和退避重试顶掉 —— 两者都是 `force = false`。
+
+**修法**：加一个一次性代号 `forcedRefreshKey`，记录「用户刚要求强制刷新这首歌」。
+自动链路在发起 `forceRefresh = false` 请求前先查它，命中就让路。
+代号在强制请求的 `finally` 里清掉 —— 只吞一次自动请求，
+不会永久拦住同一首歌的后续加载（那会导致「这首歌再也取不到词」，比原 bug 更糟）。
+
+### 音乐触感功能整体删除
+
+按你的要求下线，连带清掉**只**为它存在的东西：
+
+- 整个 `music/haptics` 包（25 个文件：音频捕获、FFT 分析、瞬态检测、
+  触感引擎、前台服务）。
+- `MusicHapticsPage`、`SettingsPage.LAB` 入口（**实验室页面一并删除** ——
+  它只有这一个住户，留着空的一级入口只会让用户点进去看见空白）、
+  路由与摘要分支。
+- 三条**只有**这个功能用到的权限：`VIBRATE`、`RECORD_AUDIO`、
+  `FOREGROUND_SERVICE_MEDIA_PROJECTION`。全项目再无 `Vibrator` /
+  `AudioRecord` / `MediaProjection` 引用。
+- 五个 `haptics*` 设置项（总开关 / 强度 / 灵敏度 / 歌词回退 / 省电）及其
+  JSON 读写。旧 `settings.json` 里残留的键会被**静默忽略**（我们只按已知
+  键名取值），不需要迁移逻辑。
+- 两个孤立图标（`ic_cat_lab`、`ic_cat_haptics`），以及
+  `PerformanceBaselineTest` 里两条音频分析基准（它们实例化已删除的类，
+  留着不能编译）。
+- README 里描述该功能与麦克风权限的两段（中英各一段）。
+
+**刻意保留**：`uiHapticsEnabled`（「点击触觉反馈」）是**另一个**功能，
+走 Compose 的 `LocalHapticFeedback` → 视图系统的 `performHapticFeedback`，
+**不需要 `VIBRATE` 权限**、不需要服务。因为名字里都有 "haptics" 就一起删掉，
+那是个错误。
+
+### 测试卫生清理
+
+- **整个删除 `CustomFontCoverageTest`**。它**一处都没调用生产代码**：
+  一条断言是把手写的两个列表常量互相比（`usedWeights` 与 `declaredWeights`
+  都被硬编码成同样四个字符串），另一条比两个字符串常量。
+  它还描述了一个**已经不存在的函数**（`CustomFont.familyOf`），
+  真正的实现叫 `weightedFamily` 且字重是动态生成的。
+  它比没有测试更糟：它宣称了并不存在的保护。
+  真正的覆盖在 `CustomFontWeightTest` 与 `CustomFontFvarTest`，它们调生产。
+- **`Theme.tierOf` 改为 `internal`**。`CustomFontWeightTest` 原先留了一份
+  手写副本（因为它是 `private`）—— 而这正是本项目 v1.19.187 栽过的坑：
+  测试与生产各写一份，测试全绿而产品是错的。现在测试直接调生产函数，
+  只剩一个薄包装把 `FontWeight` 拆成 `Int`。
+  `internal` 对最终 APK 无影响（R8 照样内联）。
+
+---
+
 ## v1.19.202 · build280
 
 ### Solid lyric color was compositing onto its own RGB / 不透明歌词色被合成到了自己的 RGB 上

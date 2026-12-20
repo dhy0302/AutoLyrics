@@ -38,12 +38,12 @@ release &mdash; no local packaging required.
 
 ### Versions and history
 
-Every release has its own tag, formatted as `v1.19.202-build280` (version name +
+Every release has its own tag, formatted as `v1.19.203-build281` (version name +
 Android `versionCode`). **All historical versions are kept** &mdash; scroll down
 the Releases page to download any older build, which is handy when you need to
 roll back to diagnose a problem.
 
-APK filename format: `AutoLyrics-1.19.202-build280-{shortSHA}-release.apk`
+APK filename format: `AutoLyrics-1.19.203-build281-{shortSHA}-release.apk`
 (version name - build number - short commit SHA - signing type)
 
 > Every historical build is preserved; scroll down to find any of them.
@@ -278,34 +278,6 @@ format version, so a format change invalidates them exactly once.
 | Mode | Details |
 | --- | --- |
 | Desktop floating window | The bottom toolbar switches directly between: font size / word-level / font colour (colour wheel) / transparent / lock. **Once locked only the lyrics remain.** Draggable, single or double line, vertical position can be remembered. Auto-hides when paused, temporarily hides while the in-app lyrics page is visible |
-
-### Music Haptics (experimental, off by default)
-
-Settings → Lab → **Music Haptics** turns the phone's vibration motor into a
-beat/transient feedback channel: the app analyses the audio the player is
-currently emitting and drives short vibrations in time with it.
-
-**Permission**: it needs the **Microphone** (`RECORD_AUDIO`) permission, because
-Android exposes playback audio to third-party apps only through
-`AudioPlaybackCaptureConfiguration`, which is gated on that permission. The
-system also shows its own confirmation dialog the first time capture starts.
-
-**Privacy — what actually happens to the audio**
-
-- Audio is captured **only while the feature is switched on and a media session
-  is actively playing**. Turning the feature off stops capture immediately.
-- The PCM is analysed **entirely on the device, in memory**: it is fed through
-  an FFT to derive band-energy and transient features, then discarded on the
-  same buffer. Nothing is written to storage, nothing is uploaded, nothing is
-  handed to any third party.
-- Only the derived **feature frames** (a few dozen floats per frame: band
-  energies, a transient flag) are kept in memory long enough to drive the
-  vibrator. They are not persisted after the session ends.
-- There is no audio file, no waveform dump, and no network call in this path.
-  The only network traffic the app ever makes is lyrics lookups.
-
-**If you do not want this**, simply leave it off — the permission is never
-requested and no capture object is created.
 
 ### Colour wheel
 

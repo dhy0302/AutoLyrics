@@ -374,12 +374,25 @@ internal fun autoLyricsTypography(
  * 取登记集合里第一个 ≥ 目标的档。向上而不是就近，是为了保证
  * "标题不会比设计意图更细"。
  *
- * ## 找不到更高档时
+ * ## 为什么找不到更高档时
  *
  * 说明该字体最粗只到这里（窄范围字体），此时取集合最大值 ——
  * 标题与正文可能同粗。这是字体能力不足，`CustomFontWeightTest` 里有对应说明。
+ *
+ * ## v1.19.203：从 `private` 放开为 `internal`
+ *
+ * 改前是 `private`，纯 JVM 测试到不了，于是 `CustomFontWeightTest` 里
+ * 留了一份**同构的复刻实现**来测"向上吸附"这个思路。
+ *
+ * 那是本项目栽过的坑：v1.19.187 之前测试用新写法、生产用旧写法，
+ * **测试全绿而产品是错的**（窄范围字体的字重被向上吸附错）。
+ * 「复刻只要保持一致就行」这句话无法被任何断言检查。
+ *
+ * 放开为 `internal` 后测试直接调这一份，生产改了测试必然跟着变。
+ * 对最终 APK 无行为影响 —— `internal` 只是 Kotlin 模块内可见性，
+ * R8 在 release 里照样内联。
  */
-private fun tierOf(weight: Int, tier: Int, registered: List<Int>): FontWeight {
+internal fun tierOf(weight: Int, tier: Int, registered: List<Int>): FontWeight {
     val target = (weight + tier).coerceIn(1, 1000)
     // 向上吸附：第一个 >= target 的已登记档
     val snapped = registered.firstOrNull { it >= target }

@@ -142,19 +142,14 @@ enum class SettingsPage(
         icon = R.drawable.ic_cat_advanced,
         titleEn = "Advanced",
     ),
-    /**
-     * v1.19.67：实验室——收纳仍在测试改进中的功能（当前只有音乐触感）。
-     *
-     * 单独成一级目录而不是塞进「高级」：实验室里的东西状态不一样
-     * （可能不完善、可能随版本变化），用户需要一眼知道「这块不稳定」。
-     * 位置上按用户要求放在「高级」之后、「关于」之前。
-     */
-    LAB(
-        titleZh = "实验室",
-        icon = R.drawable.ic_cat_lab,
-        titleEn = "Labs",
-        titleZhTw = "實驗室",
-    ),
+    // v1.19.203：`LAB`（实验室）已删除。
+    //
+    // 它自 v1.19.67 引入，唯一的住户是「音乐触感」。用户决定把该功能
+    // 整体下线，实验室因此变成一个空目录 —— 空的一级入口只会让用户
+    // 点进去看见空白，所以连入口一起去掉，而不是留个占位。
+    //
+    // 若将来又有实验性功能，重新加回这个枚举项即可（连同
+    // `SettingsPage.LAB` 的 `when` 分支与页面路由）。
     ABOUT(
         titleZh = "关于",
         icon = R.drawable.ic_cat_about,
@@ -438,18 +433,8 @@ private fun summaryOf(
         }
     }.joinToString(" · ")
 
-    // v1.19.63：音乐触感的摘要给「当前捕获状态」，这是用户最想一眼确认的。
-    SettingsPage.LAB -> when {
-        !s.hapticsEnabled -> tr("已关闭", "Off", "已關閉")
-        else -> {
-            val intensity = when (s.hapticsIntensity) {
-                0 -> tr("轻柔", "Light", "輕柔")
-                2 -> tr("强烈", "Strong", "強烈")
-                else -> tr("适中", "Medium", "適中")
-            }
-            intensity
-        }
-    }
+    // v1.19.203：`SettingsPage.LAB` 的摘要分支已随实验室入口删除
+    //（它当时只显示「音乐触感」的开关状态与强度）。
 
     // 副标题直接给版本号：这一页最想被用户确认的就是「我装的是哪一版」，
     // 挂在目录页上比点进去再看更省事（v1.11.0 移除液态玻璃时就是这么用的）。
@@ -497,7 +482,7 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
             SettingsPage.ALIASES -> ArtistAliasesPage()
             SettingsPage.ENGINE -> EngineSettings()
             SettingsPage.ADVANCED -> AdvancedPage()
-            SettingsPage.LAB -> MusicHapticsPage()
+            // v1.19.203：`SettingsPage.LAB -> MusicHapticsPage()` 已删除。
             SettingsPage.ABOUT -> AboutPage()
         }
     }

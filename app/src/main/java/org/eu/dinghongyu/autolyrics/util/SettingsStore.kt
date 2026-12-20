@@ -379,45 +379,19 @@ data class Settings(
     /** 磁盘缓存体积上限，**单位：MB**。0 = 不限。默认 20。 */
     val cacheMaxMegabytes: Int = 20,
 
-    // ---------------- v1.19.63：音乐触感 ----------------
+    // v1.19.203：v1.19.63 引入的 5 个「音乐触感」设置项已全部删除
+    // （hapticsEnabled / hapticsIntensity / hapticsSensitivity /
+    //  hapticsLyricFallback / hapticsPowerSaving）。
     //
-    // 全部默认关闭（hapticsEnabled = false）：这个功能要授权 MediaProjection、
-    // 常驻前台服务、持续读取音频，属于「重」功能，不能默认替用户开启。
-
-    /** 音乐触感总开关。默认关。 */
-    val hapticsEnabled: Boolean = false,
-
-    /**
-     * 强度档位：0 = 轻柔，1 = 适中（默认），2 = 强烈。
-     *
-     * 存 Int 而不是枚举，是为了让它直接进滑条/选项组而不必转换；
-     * 取值范围由 UI 约束，读取时 coerceIn 兜底。
-     */
-    val hapticsIntensity: Int = 1,
-
-    /**
-     * 灵敏度 0~100，默认 50。
-     *
-     * 影响**触发门槛**（越高越容易触发），不影响振幅——
-     * 与强度是两个正交的旋钮。
-     */
-    val hapticsSensitivity: Int = 50,
-
-    /**
-     * 歌词辅助回退是否启用，默认开。
-     *
-     * 含义：当完整音频捕获不可用（播放器禁止捕获/授权失效）时，
-     * 用现有逐字歌词时间轴产生轻微触感。
-     * 规格要求这只能作为**降级方案**，且界面上不能宣称是「音乐分析」。
-     */
-    val hapticsLyricFallback: Boolean = true,
-
-    /**
-     * 省电模式，默认关。
-     *
-     * 开启后降低分析频率、降低触感密度、暂停时停止读取音频。
-     */
-    val hapticsPowerSaving: Boolean = false,
+    // 功能整体下线（用户决定），连带删除：整个 music/haptics 包、
+    // MusicHapticsPage、设置页「实验室」入口、以及三条只服务该功能的权限
+    //（VIBRATE / RECORD_AUDIO / FOREGROUND_SERVICE_MEDIA_PROJECTION）。
+    //
+    // ⚠️ **`uiHapticsEnabled` 保留** —— 它是「界面点击触觉」，
+    // 走 Compose `LocalHapticFeedback`，与音乐触感是两回事，见其自身 KDoc。
+    //
+    // 旧 settings.json 里残留的 `haptics*` 键会被 JSON 读取**静默忽略**
+    // （我们只按已知键名取值），不需要迁移逻辑，也不会报错。
 
     /**
      * v1.19.51：Monet 动态取色（Material You）。`true` 时 App 内 M3 配色
@@ -458,9 +432,12 @@ data class Settings(
      *
      * ## 与「音乐触感」完全无关
      *
-     * [hapticsEnabled] 那套是跟着音乐节奏输出触感（需要 MediaProjection、
-     * 前台服务、持续读音频）；这里是**点 UI 控件时的一次轻震**。
-     * 两者数据、通道、生命周期都独立，不要互相读取对方的开关。
+     * 曾有一套「音乐触感」（跟着音乐节奏输出触感，需要 MediaProjection、
+     * 前台服务、持续读音频），**已于 v1.19.203 整体删除**。
+     * 这里是**点 UI 控件时的一次轻震**，走 Compose 的
+     * `LocalHapticFeedback`，不需要 `VIBRATE` 权限，与前者毫无关系。
+     *
+     * 保留它的理由是它本身是独立功能，且成本极低（无权限、无服务）。
      *
      * ## 为什么默认关闭
      *
@@ -866,14 +843,11 @@ object SettingsStore {
                 cacheNegativeTtlDays = jo.optInt("cacheNegativeTtlDays", 3),
                 cacheMaxFiles = jo.optInt("cacheMaxFiles", 500),
                 cacheMaxMegabytes = jo.optInt("cacheMaxMegabytes", 20),
-                // v1.19.63：音乐触感。缺省与 Settings 默认值一致（全关）。
-                hapticsEnabled = jo.optBoolean("hapticsEnabled", false),
-                hapticsIntensity = jo.optInt("hapticsIntensity", 1),
-                hapticsSensitivity = jo.optInt("hapticsSensitivity", 50),
-                hapticsLyricFallback = jo.optBoolean("hapticsLyricFallback", true),
-                hapticsPowerSaving = jo.optBoolean("hapticsPowerSaving", false),
+                // v1.19.203：`haptics*` 五个键已随音乐触感功能删除。
+                // 旧 settings.json 里若还留着它们，这里**不去读**即可 ——
+                // `optXxx` 只在按名取值时用到，多余键会被自然忽略。
                 // v1.21.0：界面点击触觉。默认关（缺键时 false，与 Settings 默认一致）。
-                // 键名刻意与 haptics* 区分开：那组是音乐触感，两者语义完全不同。
+                // 注意它与已删除的「音乐触感」是两回事：这里只响应界面动作。
                 uiHapticsEnabled = jo.optBoolean("uiHapticsEnabled", false),
                 // v1.10.x 的 "liquidGlass" 键会被静默忽略：
                 // 液态玻璃已整体移除，但老配置里还留着这个键，
@@ -947,11 +921,7 @@ object SettingsStore {
         jo.put("cacheNegativeTtlDays", s.cacheNegativeTtlDays)
         jo.put("cacheMaxFiles", s.cacheMaxFiles)
         jo.put("cacheMaxMegabytes", s.cacheMaxMegabytes)
-        jo.put("hapticsEnabled", s.hapticsEnabled)
-        jo.put("hapticsIntensity", s.hapticsIntensity)
-        jo.put("hapticsSensitivity", s.hapticsSensitivity)
-        jo.put("hapticsLyricFallback", s.hapticsLyricFallback)
-        jo.put("hapticsPowerSaving", s.hapticsPowerSaving)
+        // v1.19.203：不再写 `haptics*`（功能已删除）。
         jo.put("uiHapticsEnabled", s.uiHapticsEnabled)
         prefs.edit().putString(KEY, jo.toString()).apply()
     }
