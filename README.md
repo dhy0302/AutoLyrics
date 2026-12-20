@@ -30,7 +30,7 @@ Grab the latest APK from the **[Releases page](https://github.com/dhy0302/AutoLy
 | --- | --- |
 | Requirements | Android 8.0 (API 26)+ |
 | Architecture | Universal single APK, no native libs, installs everywhere |
-| Size | ~2.3 MB release / ~18.3 MB debug |
+| Size | ~2.3 MB release / ~18.5 MB debug |
 
 On first install you will need to allow "install from unknown sources".
 The repo builds automatically with GitHub Actions: push code, get a signed
