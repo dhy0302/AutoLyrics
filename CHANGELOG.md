@@ -29,6 +29,76 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.191 · build269
+
+### Tapping the notification no longer refetches lyrics / 点通知不再重新获取歌词
+
+**English**
+
+Tapping the notification always refetched from the network, even when the lyrics
+for the current song were already on screen. Reported directly: "it refetches
+every time I tap the notification, even though it already got the lyrics".
+
+The cause was a single unconditional line in `handleGotoLyrics()`:
+
+```kotlin
+LyricEngine.refresh(force = true)   // force = true skips both cache layers
+```
+
+The reason it was written that way was valid at the time: arriving from
+`onResume`, `retryIfUnresolved()` uses `force = false`, which hits the *negative*
+cache — so a user whose fetch had failed while the screen was off would tap the
+notification and keep staring at an empty page.
+
+But that reasoning only applies when there are **no** lyrics. "Already showing
+lyrics" and "failed to fetch last time" are different states, and the old code
+collapsed both into one action:
+
+| State | Correct action | Old action |
+| --- | --- | --- |
+| Lyrics already shown | use cache, usually zero network | forced refetch (wasteful) |
+| Fetch failed last time | force, bypass negative cache | forced refetch (correct) |
+
+The decision now depends on whether lyrics exist, not on how the user arrived.
+
+A second, compounding issue: `fetch()` unconditionally reset the state to
+`LOADING` with `lyric = null`, so even a cache hit flashed empty before the
+lyrics came back. The lyric is now retained while reloading — but only when it
+belongs to the **same track**. A different track always clears, because showing
+the previous song's lyrics under a new title is far worse than a flash.
+
+**中文**
+
+点通知时总是重新联网取词，哪怕当前这首歌的歌词已经显示在屏幕上。用户的原话：
+「每次点击通知跳转至 App 歌词页，都重新获取一遍歌词，明明有的时候这首歌的歌词
+已经获取成功了」。
+
+根因是 `handleGotoLyrics()` 里一句无条件的：
+
+```kotlin
+LyricEngine.refresh(force = true)   // force = true 会跳过两层缓存
+```
+
+当初这么写是有道理的：`onResume` 那条路用的是 `force = false`，会命中**负缓存**
+—— 于是「熄屏时取词失败」的用户点进来，只能一直盯着空页面。
+
+但那个理由只在**手上没有歌词**时成立。「已经有歌词」和「上次没查成」是两种状态，
+改前的代码把它们压成了同一个动作：
+
+| 现状 | 正确动作 | 改前的动作 |
+| --- | --- | --- |
+| 已有歌词 | 走缓存，通常零联网 | 强制重取（浪费） |
+| 上次没查成 | 强制，绕过负缓存 | 强制重取（正确） |
+
+现在判据是「有没有歌词」，而不是「用户是怎么进来的」。
+
+还有一处叠加的问题：`fetch()` 会无条件把 state 重置成 `lyric = null` 的
+`LOADING`，所以即使命中缓存，也会先闪一下空白。现在重新加载时保留已有歌词
+—— 但**只在同一首歌时**。切歌一律清空，因为新歌名配上一首的歌词，
+比闪一下严重得多。
+
+---
+
 ## v1.19.190 · build268
 
 ### A second finger no longer inherits the back-gesture pass / 第二根手指不再继承返回手势的放行

@@ -294,7 +294,17 @@ class MainActivity : ComponentActivity() {
         // onResume 里那个 retryIfUnresolved 用的是 force=false（走负缓存），
         // 那里对「熄屏切歌自动补取」是对的，但对「用户主动点进来」不对 ——
         // 他要的就是立刻看到歌词，命中负缓存只会让他盯着一个空的歌词页。
-        LyricEngine.refresh(force = true)
+        //
+        // ⭐ v1.19.191：**上面这条理由只在"手上没有歌词"时成立**。
+        //
+        // 改前这里是无条件 `refresh(force = true)`，于是每点一次通知
+        // 就绕过缓存重新联网一次 —— 哪怕这首歌的歌词早就取到了。
+        // 用户的原话：「明明有的时候这首歌的歌词已经获取成功了」。
+        //
+        // 现在的判据交给 LyricEngine：它看当前 state 里有没有歌词 ——
+        // 有就照常走缓存（命中时零联网），没有才强制绕过去。
+        // 见 `LyricEngine.refreshForNotificationTap()` 的 KDoc。
+        LyricEngine.refreshForNotificationTap()
     }
 
     companion object {

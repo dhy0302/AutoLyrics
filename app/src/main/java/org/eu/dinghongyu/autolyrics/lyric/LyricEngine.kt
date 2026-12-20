@@ -654,6 +654,65 @@ object LyricEngine {
     }
 
     /**
+     * 用户**从通知栏点进来**时的取词策略（v1.19.191）。
+     *
+     * ## 修复的问题
+     *
+     * 改前 `MainActivity.handleGotoLyrics()` 无条件调 [refresh]`(force = true)`，
+     * 于是**每点一次通知就重新联网一次** —— 哪怕这首歌的歌词早就取到了。
+     *
+     * 用户的反馈很直接：「明明有的时候这首歌的歌词已经获取成功了」
+     * 却还在重新取。而且这期间 `fetch()` 会把 state 重置成 `LOADING`，
+     * 屏幕上已有的歌词会被清空、再重新填回来 —— 白白闪一下。
+     *
+     * ## 为什么当初写成 force = true
+     *
+     * 原注释的理由是成立的：`onResume` 里的 [retryIfUnresolved] 用
+     * `force = false`，会命中**负缓存**，于是「上次没查成」的用户点进来
+     * 只能盯着空页面。他要的是立刻看到歌词。
+     *
+     * ## 但那个理由只对"没歌词"成立
+     *
+     * 关键区分：**已经拿到歌词**和**上次没查成**是两种状态。
+     * 前一种情况下强制联网纯属浪费（还带一次空白闪烁）；
+     * 后一种才需要绕过负缓存。
+     *
+     * 所以判据不能是"是不是用户点进来的"，而是"**现在手上有没有歌词**"：
+     *
+     * ```
+     * 手上已有歌词（state.lyric != null）→ 走缓存（force = false）
+     *                                    命中就什么都不做，绝不重新联网
+     * 手上没有歌词                        → 强制（force = true）
+     *                                    绕过负缓存，立刻再试一次
+     * ```
+     *
+     * ## 为什么"已有歌词"时还要调一次 fetch
+     *
+     * 因为用户可能是在**别的歌**在播时点进来的：`_state.value.track`
+     * 与 `PlaybackMonitor.track` 不一致。那种情况下必须重新加载 ——
+     * 但走的仍是缓存路径，如果那首歌的歌词在缓存里，同样不会联网。
+     *
+     * 换句话说：这里不需要判断"要不要取"，只需要判断"要不要绕过缓存"。
+     * 取不取由 `fetch` 的既有逻辑决定。
+     */
+    fun refreshForNotificationTap() {
+        val st = _state.value
+        val track = st.track ?: PlaybackMonitor.track.value ?: return
+
+        // 已经有这篇歌词了 → 不许绕过缓存。
+        //
+        // 注意判据是 `lyric != null` 而不是 `status == FOUND`：
+        // 纯文本降级也算"有内容可以给用户看"，同样不需要重新联网。
+        val hasLyric = st.lyric != null
+        val settings = SettingsStore.current()
+        fetch(
+            track,
+            settings.sourceOrder.filter { it in settings.enabledSources },
+            forceRefresh = shouldForceOnNotificationTap(hasLyric),
+        )
+    }
+
+    /**
      * v1.12.6：回到前台时，若当前歌是「上次没查成」就自动再查一次。
      *
      * 已被下面的自动退避重试取代，保留给「手动点重取失败后再回前台」兜底。
@@ -733,7 +792,40 @@ object LyricEngine {
         // 序号在发起请求前自增，与协程何时被调度无关，判断可靠。
         val generation = loadGeneration.incrementAndGet()
         loadJob?.cancel()
-        _state.value = State(track = track, status = Status.LOADING)
+
+        // v1.19.191：**同一首歌且已有歌词时，不要把 state 清成 LOADING**。
+        //
+        // ## 修复的闪烁
+        //
+        // 改前这里无条件 `_state.value = State(track, LOADING)`。于是即便
+        // 下一步就命中**内存缓存**（几毫秒），中间也会经过一个
+        // `lyric == null` 的 LOADING 状态 —— UI 立刻把已有歌词擦掉，
+        // 再等结果回来重新填上。用户看到的就是"闪一下"。
+        //
+        // 最典型的触发路径：从通知栏点进来（`handleGotoLyrics`），
+        // 即使缓存命中，也会闪。这与"每次都重新获取"的观感是叠加的。
+        //
+        // ## 判据
+        //
+        // ```
+        // 已有歌词 && 仍是同一首歌  → 保留旧 lyrics，只把 status 置 LOADING
+        // 否则（切歌 / 无歌词 / 首次）→ 照旧清空
+        // ```
+        //
+        // **切歌必须清空** —— 旧歌歌词跨曲目显示是更严重的问题
+        //（任务书反复强调的那条）。所以这里比对 `track.key()`，
+        // 不同歌一律走原来的清空路径。
+        val prev = _state.value
+        val sameTrackWithLyric = shouldKeepLyricDuringLoad(
+            hasLyric = prev.lyric != null,
+            sameTrack = prev.track?.key() == track.key(),
+        )
+        _state.value = if (sameTrackWithLyric) {
+            // 保留 lyric / fromSourceId / attempts，只换状态标记。
+            prev.copy(track = track, status = Status.LOADING)
+        } else {
+            State(track = track, status = Status.LOADING)
+        }
         loadJob = AppScope.io.launch {
             val result = try {
                 LyricRepository.load(track, order, forceRefresh)
@@ -774,4 +866,49 @@ object LyricEngine {
 
     /** 当前生效的精度档位（供 UI 展示）。 */
     fun precision(): PrecisionMode = SettingsStore.current().precisionMode
+
+    // ------------------------------------------------------------------
+    // 纯判据（v1.19.191 抽出，供测试直接调用）
+    //
+    // 抽出来的理由和 `LyricRepository.memoryAdmission` 一样：这两个判断
+    // 决定了「要不要重新联网」和「要不要清空画面」，判错的方向都不好
+    //（多联网 vs 闪一下），而写在 object 里无法被 JVM 测试驱动。
+    // ------------------------------------------------------------------
+
+    /**
+     * 通知栏点进来时，是否需要**绕过缓存**取词。
+     *
+     * @param hasLyric 当前 state 里是否已有可显示的歌词
+     * @return true = 强制联网（绕过正/负缓存）；false = 正常走缓存
+     *
+     * ## 判据是"有没有歌词"，不是"是不是用户点进来的"
+     *
+     * 后者是改前的思路，它的错误在于把两种完全不同的状态混成一个动作：
+     *
+     * | 现状 | 正确动作 | 改前的动作 |
+     * | --- | --- | --- |
+     * | 已有歌词 | 走缓存，大概率零联网 | 强制联网（浪费 + 闪一下） |
+     * | 上次没查成 | 强制，绕过负缓存 | 强制联网（正确） |
+     *
+     * 用户报的「明明歌词已经获取成功了，还重新获取」就是第一行。
+     */
+    internal fun shouldForceOnNotificationTap(hasLyric: Boolean): Boolean = !hasLyric
+
+    /**
+     * 取词开始时，是否要**保留**当前已有的歌词（不清成空 LOADING）。
+     *
+     * @param hasLyric 当前 state 里是否已有歌词
+     * @param sameTrack 当前 state 的曲目是否就是要取的这首
+     *
+     * ## 两个条件都必须满足
+     *
+     * `sameTrack` 是硬性要求：**旧歌歌词绝不能跨曲目显示**。
+     * 若只判 `hasLyric`，切歌时会把上一首的歌词留在屏幕上，
+     * 直到新结果回来 —— 那是比"闪一下"严重得多的问题。
+     *
+     * `hasLyric` 则决定闪不闪：有歌词时保留，画面连续；
+     * 没歌词时清空本来就是对的（空 → 加载中 → 有内容）。
+     */
+    internal fun shouldKeepLyricDuringLoad(hasLyric: Boolean, sameTrack: Boolean): Boolean =
+        hasLyric && sameTrack
 }
