@@ -17,10 +17,12 @@ import org.eu.dinghongyu.autolyrics.i18n.tr
 
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
 import org.eu.dinghongyu.autolyrics.lyric.Candidate
+import org.eu.dinghongyu.autolyrics.lyric.DualChannelVerdict
 import org.eu.dinghongyu.autolyrics.lyric.FetchOutcome
 import org.eu.dinghongyu.autolyrics.lyric.LyricSource
 import org.eu.dinghongyu.autolyrics.lyric.RawLyric
 import org.eu.dinghongyu.autolyrics.lyric.SearchOutcome
+import org.eu.dinghongyu.autolyrics.lyric.dualChannelFallback
 import org.eu.dinghongyu.autolyrics.util.Http
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,18 +62,59 @@ object LrclibSource : LyricSource {
         val exactUrl = "https://lrclib.net/api/get?track_name=${Http.enc(track.title)}" +
                 "&artist_name=${Http.enc(track.artist)}&duration=$durationSec"
         val exactBody = Http.getOrNull(exactUrl, HEADERS)
-        if (exactBody != null) {
-            parseOne(exactBody)?.let { return@withContext SearchOutcome.of(listOf(it)) }
-        }
+        // 只解析一次，结果留作后面的判据（见下方 [exactUsable]）。
+        // 解析两遍不仅浪费，还可能因为 `parseOne` 内部依赖时间/随机而给出不同答案。
+        val exactHit = exactBody?.let { parseOne(it) }
+        exactHit?.let { return@withContext SearchOutcome.of(listOf(it)) }
 
         // 2) 退化为模糊搜索
         val keyword = if (track.artist.isBlank()) track.title else "${track.title} ${track.artist}"
         val body = Http.getOrNull("https://lrclib.net/api/search?q=${Http.enc(keyword)}", HEADERS)
-        // 两个接口都没打通 ⇒ 请求问题，不是「库里没有」
-        if (exactBody == null && body == null) return@withContext SearchOutcome.failed()
-        if (body == null) return@withContext SearchOutcome.empty()
+
+        // ⭐ v1.19.199（任务书 3.2）：修「malformed 被当成 empty」的路径。
+        //
+        // ## 修复前的错误
+        //
+        // ```
+        // if (exactBody == null && body == null) return failed()   // 71 行
+        // if (body == null) return empty()                          // 72 行 ← 问题
+        // ```
+        //
+        // 那个场景：精确接口**拿到了响应**但 `parseOne` 解析失败
+        //（结构变了 / 返回了 HTML 错误页），模糊接口请求也失败（`body == null`）。
+        //
+        //   71 行：exactBody != null → 条件为 false → 不返回 failed
+        //   72 行：body == null      → **返回 empty()**
+        //
+        // 而 `empty` 的语义是「这个库里确实没有这首歌」，上层据此计入
+        // 「无歌词」，最终可能写进 3 天负缓存 —— 真相却是两次尝试都没成。
+        // 用户熄屏切歌时断网，亮屏后会看到「没找到歌词」并持续 3 天。
+        //
+        // ## 现在的做法
+        //
+        // 判据交给 [dualChannelFallback]（纯函数，生产与测试共用）。
+        // 走到这里时精确通道必然未命中（命中的话上面已提前返回），
+        // 所以 `exactAnswered` 传的是「有没有命中过」而不是「有没有响应」——
+        // 有响应 ≠ 有可用结果，一个 200 的 HTML 错误页也是 body。
+        //
+        // 模糊通道解析失败也归 `FAILED`（见下方 catch）：结构变了是没查成，
+        // 不是「库里没有」。
+        val fuzzyArray = body?.let {
+            runCatching { JSONArray(it) }.getOrNull()
+        }
+        when (
+            dualChannelFallback(
+                exactAnswered = false,      // 命中的话不会走到这里
+                fuzzyBody = body != null,
+                fuzzyParsed = fuzzyArray != null,
+            )
+        ) {
+            DualChannelVerdict.FAILED -> return@withContext SearchOutcome.failed()
+            DualChannelVerdict.EMPTY -> return@withContext SearchOutcome.empty()
+            DualChannelVerdict.PARSED -> Unit   // 继续走下面的正常解析
+        }
+        val arr = fuzzyArray ?: return@withContext SearchOutcome.failed()
         return@withContext try {
-            val arr = JSONArray(body)
             val out = ArrayList<Candidate>()
             for (i in 0 until minOf(arr.length(), MAX_RESULTS)) {
                 parseOne(arr.optJSONObject(i)?.toString() ?: continue)?.let { out += it }
@@ -80,7 +123,8 @@ object LrclibSource : LyricSource {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            // 有响应但解析不了（结构变了 / 返回了 HTML）⇒ 没查成
+            // 单个候选解析抛异常（结构异常）⇒ 没查成，不是「库里没有」。
+            // 数组本身已在上面成功构造，所以走到这里说明是**元素级**异常。
             SearchOutcome.failed()
         }
     }

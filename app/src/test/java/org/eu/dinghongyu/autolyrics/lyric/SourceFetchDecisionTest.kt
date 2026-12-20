@@ -218,4 +218,122 @@ class SourceFetchDecisionTest {
         // 多源：只要有一个产出候选，就不是"全部没查成"
         assertFalse(allSourcesIncomplete(listOf(true to 2, true to 0)))
     }
+
+    // ==================================================================
+    // 双通道回退（v1.19.199，任务书 3.2）
+    // ==================================================================
+
+    /**
+     * ⭐⭐ **模糊通道失败时，不能无条件说「库里没有」。**
+     *
+     * 这是 Lrclib 那条真实缺陷的回归测试。
+     *
+     * 修复前的代码：
+     *
+     * ```kotlin
+     * if (exactBody == null && body == null) return failed()
+     * if (body == null) return empty()      // ← 精确通道有响应时也走这里
+     * ```
+     *
+     * 场景：精确接口返回了 body 但**解析失败**（结构变了 / 返回 HTML 错误页），
+     * 模糊接口请求也失败。此时 `exactBody != null` 让第一行不成立，
+     * 第二行直接把结果判成 `empty` —— 而上层把 `empty` 理解为
+     * 「这个库里确实没有这首歌」，于是写进 3 天负缓存。
+     *
+     * 用户可见后果：熄屏切歌时断网，亮屏后看到「没找到歌词」，持续 3 天。
+     */
+    @Test
+    fun fuzzyFailedWithoutExactAnswer_isFailed() {
+        assertEquals(
+            "精确通道没给出可用结果 + 模糊通道请求失败 ⇒ 没查成，不是「没有」",
+            DualChannelVerdict.FAILED,
+            dualChannelFallback(exactAnswered = false, fuzzyBody = false, fuzzyParsed = false),
+        )
+    }
+
+    /**
+     * 精确通道**确实**给出过可用结果时，模糊通道失败可以说「没有」。
+     *
+     * 这条是上面那条的反面：判据必须能区分两种情形，
+     * 否则就不是「能区分」而只是「一律 failed」。
+     *
+     * 注：Lrclib 当前的调用顺序里走不到这个组合（精确命中会提前返回），
+     * 保留它是因为判据本身要表达完整语义 —— 将来加第三条通道或被改顺序时仍正确。
+     */
+    @Test
+    fun fuzzyFailedWithExactAnswer_isEmpty() {
+        assertEquals(
+            "精确通道给过可用结果 + 模糊通道失败 ⇒ 可以断言「没有」",
+            DualChannelVerdict.EMPTY,
+            dualChannelFallback(exactAnswered = true, fuzzyBody = false, fuzzyParsed = false),
+        )
+    }
+
+    /**
+     * ⭐ **有响应但解析不了 ⇒ 没查成，绝不能当成空数组。**
+     *
+     * 一个 200 的 HTML 错误页也是 body。它的 existence 不能证明
+     * 「库里没有这首歌」—— 只能证明服务器回了点什么。
+     */
+    @Test
+    fun malformedResponse_isFailedNotParsed() {
+        assertEquals(
+            "响应存在但解析失败（结构变了/HTML）⇒ 没查成",
+            DualChannelVerdict.FAILED,
+            dualChannelFallback(exactAnswered = false, fuzzyBody = true, fuzzyParsed = false),
+        )
+        // 即使精确通道给过答案，模糊通道畸形仍是"这一路没查成"
+        assertEquals(
+            "精确有答案也不改变「模糊通道畸形 = 没查成」",
+            DualChannelVerdict.FAILED,
+            dualChannelFallback(exactAnswered = true, fuzzyBody = true, fuzzyParsed = false),
+        )
+    }
+
+    /** 正常解析出数组（哪怕长度 0）就是真实答案，交给上层按候选数判断。 */
+    @Test
+    fun parsedArray_isParsed() {
+        assertEquals(
+            "能解析成数组 ⇒ 交给上层（空数组也是真实的「没有」）",
+            DualChannelVerdict.PARSED,
+            dualChannelFallback(exactAnswered = false, fuzzyBody = true, fuzzyParsed = true),
+        )
+    }
+
+    /**
+     * **穷举全部 8 种组合**，把语义钉死。
+     *
+     * 前几条各测一个面，这条保证没有漏掉任何组合 ——
+     * 尤其是「精确有答案 + 模糊畸形」这种容易被简化实现的写法搞错的分支。
+     */
+    @Test
+    fun everyCombinationHasDefinedVerdict() {
+        var count = 0
+        for (exact in listOf(false, true)) {
+            for (hasBody in listOf(false, true)) {
+                for (parsed in listOf(false, true)) {
+                    // 只有"有响应"才谈得上"解析成功"；这个组合不存在，跳过
+                    if (!hasBody && parsed) continue
+                    val v = dualChannelFallback(exact, hasBody, parsed)
+                    count++
+                    // 不变量：只要模糊通道没能给出可解析的响应，就绝不是 PARSED
+                    if (!(hasBody && parsed)) {
+                        assertTrue(
+                            "exact=$exact hasBody=$hasBody parsed=$parsed 时不该是 PARSED",
+                            v != DualChannelVerdict.PARSED,
+                        )
+                    }
+                    // 不变量：除非精确通道给过答案，否则**永远不许**判 EMPTY
+                    if (!exact && !(hasBody && parsed)) {
+                        assertEquals(
+                            "exact=false 且模糊通道没给出结果 ⇒ 必须 FAILED（不能凭空说「没有」）",
+                            DualChannelVerdict.FAILED,
+                            v,
+                        )
+                    }
+                }
+            }
+        }
+        assertEquals("应当覆盖 6 种有效组合", 6, count)
+    }
 }

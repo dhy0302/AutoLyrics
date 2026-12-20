@@ -113,3 +113,56 @@ internal fun classifySourceOutcome(
 internal fun allSourcesIncomplete(
     outcomes: List<Pair<Boolean, Int>>,
 ): Boolean = outcomes.all { (failed, count) -> failed && count == 0 }
+
+/**
+ * 双通道源的**回退判定**：精确通道没命中、只剩模糊通道时，该怎么收场。
+ *
+ * ## 为什么需要这个函数
+ *
+ * Lrclib 的检索有两条通道（精确 `get` + 模糊 `search`）。原实现在
+ * 模糊通道失败时无条件返回 `empty`，而 `empty` 的语义是
+ * 「这个库里确实没有这首歌」—— 上层据此计入「无歌词」，
+ * 最终可能写进 3 天负缓存。
+ *
+ * 但当精确通道**也没给出可用结果**时，这个断言是无根据的：
+ * 两次尝试都没成，凭什么说库里没有？（任务书 3.2 点名的路径）
+ *
+ * ## 关键：`exactAnswered` 不是「精确通道有响应」
+ *
+ * 它是「精确通道给出了**可解析的可用结果**」。一个 200 的 HTML 错误页
+ * 也是 body，但它的存在不能证明库里没有这首歌 —— 用「有无响应」
+ * 当判据会把 malformed 误当成 empty，正是要修的那个 bug。
+ *
+ * 注：实际调用点里走到这里时精确通道必然未命中（命中的话已提前返回），
+ * 所以本函数在 Lrclib 当前的调用顺序下恒为 `failed`。保留双参数是因为
+ * **判据本身要表达完整语义**，而且将来若有第三条通道（或提前返回被改），
+ * 这个判据仍然正确。测试直接驱动它，避免"生产改了测试不知道"。
+ *
+ * @param exactAnswered 精确通道是否给出过可解析结果
+ * @param fuzzyBody 模糊通道的响应体（null = 请求失败）
+ * @param fuzzyParsed 模糊通道的响应能否解析成数组
+ */
+internal fun dualChannelFallback(
+    exactAnswered: Boolean,
+    fuzzyBody: Boolean,
+    fuzzyParsed: Boolean,
+): DualChannelVerdict = when {
+    // 模糊通道连响应都没有 → 只有精确通道给过答案时才敢说"没有"
+    !fuzzyBody -> if (exactAnswered) DualChannelVerdict.EMPTY else DualChannelVerdict.FAILED
+    // 有响应但解析不了（结构变了 / 返回 HTML）→ 没查成
+    !fuzzyParsed -> DualChannelVerdict.FAILED
+    // 正常拿到数组（哪怕长度 0）：这是真实答案
+    else -> DualChannelVerdict.PARSED
+}
+
+/** [dualChannelFallback] 的三种结论。 */
+internal enum class DualChannelVerdict {
+    /** 拿到可用数组（长度可能为 0 —— 那是真实的「没有」）。 */
+    PARSED,
+
+    /** 能确定库里没有这首歌。 */
+    EMPTY,
+
+    /** 没查成，绝不能断言「没有」。 */
+    FAILED,
+}

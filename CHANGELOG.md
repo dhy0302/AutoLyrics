@@ -29,6 +29,89 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.199 · build277
+
+### Lrclib: a malformed response no longer counts as "no lyrics" / Lrclib：畸形响应不再被当成「没有歌词」
+
+**English**
+
+Task item 3.2, which I missed in the earlier pass. The code was:
+
+```kotlin
+if (exactBody == null && body == null) return failed()
+if (body == null) return empty()      // ← the bug
+```
+
+Walk the scenario the task described: the exact endpoint **returns a body** but
+`parseOne` cannot parse it (schema changed, or an HTML error page came back),
+and the fuzzy search request fails.
+
+```
+line 1: exactBody != null  → condition false → not failed
+line 2: body == null       → returns empty()
+```
+
+`empty` means "this library definitely has no such song". The caller treats it as
+"no lyrics" and may write it into the 3-day negative cache. The truth is that
+*neither* attempt produced anything usable. On screen: switch tracks while the
+screen is off and the network is down, and the lyrics stay missing for three days
+after you wake the device.
+
+The rule now lives in `dualChannelFallback()`, a pure function shared by
+production and tests. `exactAnswered` deliberately means "the exact path produced
+a **parseable** result", not "the exact path has a response" — a 200 HTML error
+page is still a body, and its existence is no evidence the song is absent.
+
+A note on how I got there: my first fix introduced an `exactUsable` flag that
+turned out to be **always false** — because when the exact path succeeds it
+returns early, so execution never reaches the fallback. I only caught it by
+enumerating all eight combinations of (exactBody, exactHit, body). The shipped
+version is simpler and actually correct.
+
+Tests: 5 new cases driving `dualChannelFallback`, plus one that walks all six
+valid combinations and asserts two invariants — a failed fuzzy path is never
+`PARSED`, and `EMPTY` is never returned unless the exact path answered.
+Mutation-tested against three regressions: restoring the old always-`empty`
+behaviour, treating malformed as an empty array, and going always-`failed`.
+
+### 中文
+
+任务书 3.2，我在前面那轮漏掉了。原代码是：
+
+```kotlin
+if (exactBody == null && body == null) return failed()
+if (body == null) return empty()      // ← 问题在这里
+```
+
+走一遍任务书描述的场景：精确接口**返回了 body** 但 `parseOne` 解析不了
+（结构变了，或者回来的是 HTML 错误页），模糊搜索请求也失败。
+
+```
+第一行：exactBody != null → 条件不成立 → 不返回 failed
+第二行：body == null      → 返回 empty()
+```
+
+`empty` 的语义是「这个库里确实没有这首歌」。上层据此当成「没有歌词」，
+可能写进 3 天负缓存。而真相是**两次尝试都没产出可用结果**。
+用户可见后果：熄屏断网时切歌，亮屏后歌词一直缺失，持续三天。
+
+判据现在在 `dualChannelFallback()`，纯函数，生产与测试共用。
+`exactAnswered` 刻意表示「精确通道给出了**可解析**的结果」，而不是
+「精确通道有响应」——一个 200 的 HTML 错误页也是 body，它的存在
+证明不了这首歌不存在。
+
+说一下这中间的过程：我第一版修复引入了一个 `exactUsable` 标志，
+后来发现它**恒为 false** —— 因为精确通道成功时会提前返回，
+根本走不到回退分支。这个错误是靠穷举 (exactBody, exactHit, body)
+八种组合才发现的。最终交付的版本更简单，也确实正确。
+
+测试：5 条直接驱动 `dualChannelFallback`，外加一条走完 6 种有效组合
+并断言两条不变量 —— 模糊通道没给出结果时绝不 `PARSED`，
+精确通道没答过时绝不返回 `EMPTY`。对三种回归做了变异测试：
+还原「一律 empty」、把畸形当空数组、改成一律 `failed`。
+
+---
+
 ## v1.19.198 · build276
 
 ### Four mirror tests now drive production code / 四处镜像测试改为驱动生产代码
