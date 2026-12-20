@@ -265,7 +265,20 @@ class CacheAdmissionTest {
         val guard = CacheEpochGuard()
         val mem = java.util.Collections.synchronizedMap(mutableMapOf<String, LyricResult>())
         val key = "track"
-        val stale = resultWith(plainText())
+        // ⚠️ 旧值必须用**能通过准入**的形态，否则测的就不是 epoch 而是准入规则。
+        //
+        // 我第一版这里用了 `plainText()` —— 而自动路径（forced=false）本来就
+        // 拒绝纯文本，于是第 ③ 步的 assertTrue 直接失败。那次失败与 epoch 无关，
+        // 是测试自己的取值错了。CI 上就是这么暴露出来的。
+        //
+        // 现在旧值也给时间轴，只用行数区分新旧 —— 这样唯一能让"旧值被写入"
+        // 成立的因素就只剩 epoch 校验。
+        val stale = resultWith(
+            Lyric(
+                lines = listOf(LyricLine(timeMs = 0, text = "OLD")),
+                sourceId = "s",
+            ),
+        )
         val fresh = resultWith(timeline())
 
         // ① 旧请求在清理前取号
