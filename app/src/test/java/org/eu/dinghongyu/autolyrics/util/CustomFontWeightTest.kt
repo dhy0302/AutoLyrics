@@ -65,11 +65,18 @@ class CustomFontWeightTest {
         return lo..maxOf(lo, hi - t)
     }
 
-    /** 复刻 `CustomFont.familyWeights`：登记集合 = 正文档位 + 标题可能用到的更高档。 */
+    /**
+     * 复刻 `CustomFont.familyWeights`：登记集合 = 滑条档位 + 两级标题偏移。
+     *
+     * ⚠️ v1.19.187 之前这里用的是新写法、生产用的却是旧写法 ——
+     * 测试**自己绿着**而产品是错的。镜像实现必须与生产逐字一致，
+     * 所以每次动 `familyWeights` 都要同步这一份。
+     */
     private fun familyWeights(lo: Int, hi: Int): List<Int> {
         val b = bodyRange(lo, hi)
         val base = stepsFor(b.first, b.last).ifEmpty { (100..900 step 100).toList() }
-        val extra = base.map { it + 200 }.filter { it in 101..1000 }
+        val t = titleTier(lo, hi)
+        val extra = (base.map { it + t / 2 } + base.map { it + t }).filter { it in 101..1000 }
         return (base + extra).distinct().sorted()
     }
 
@@ -207,6 +214,67 @@ class CustomFontWeightTest {
         for (w in listOf(100, 250, 449, 700, 1000)) {
             val got = tierOf(w, 0, reg)
             assertTrue("吸附结果 $got 必须在登记集合 $reg 内", got in reg)
+        }
+    }
+
+    /**
+     * ⭐⭐⭐ **滑条上的每一档都必须精确命中登记集合**（不被向上吸附）。
+     *
+     * 这是 v1.19.187 修的缺陷：`familyWeights` 的基准集取的是**全范围**档位
+     * （`stepsFor(range)`），而滑条出的是**正文范围**档位（`stepsFor(bodyRange)`）。
+     * 窄字体上两者上界不同：
+     *
+     * ```
+     * 字体 300..400 → 滑条档 [300, 350, 367]，登记集 [300, 350, 400]
+     *                用户拖到 367 → 不在集合里 → 向上吸附到 400
+     *                屏幕上是 400，滑条写着 367
+     * ```
+     *
+     * 后果比"没效果"更隐蔽：选的不是它显示的，而且 367 与 400 都撞到 400 时
+     * 正文跨度被吞掉一档。判据很直接 —— 正文档位 `tierOf(w, 0)` 必须 == w。
+     */
+    @Test
+    fun everySliderStep_hitsRegisteredExact() {
+        val fonts = listOf(
+            100 to 900, 100 to 1000, 300 to 400, 250 to 850, 600 to 900,
+            400 to 450, 250 to 350, 300 to 500, 200 to 700,
+        )
+        for ((lo, hi) in fonts) {
+            val b = bodyRange(lo, hi)
+            val reg = familyWeights(lo, hi)
+            for (w in stepsFor(b.first, b.last)) {
+                assertEquals(
+                    "字体 $lo..$hi：滑条档 $w 被吸附跑了（登记集 $reg）",
+                    w,
+                    tierOf(w, 0, reg),
+                )
+            }
+        }
+    }
+
+    /**
+     * ⭐⭐ **标题与副标题的两级偏移都必须落在字体能力范围内**。
+     *
+     * 旧实现硬编码 `+200`：300..400 的字体被登记 500/550/600，
+     * 全部超出 `wght` 上限。OpenType 规定超范围轴值被夹到 max，
+     * 于是标题实际渲染仍是 400 —— 与正文同粗，`tierOf` 的"向上吸附"白费。
+     *
+     * 现在的偏移是 `titleTier` 自适应的（窄字体 33），登记值必然 ≤ 上限。
+     */
+    @Test
+    fun titleWeights_neverExceedFontCeiling() {
+        for ((lo, hi) in listOf(300 to 400, 250 to 350, 400 to 450, 100 to 900)) {
+            val reg = familyWeights(lo, hi)
+            val t = titleTier(lo, hi)
+            // 登记集合里可以超过上限的只有「回退用的整百全集」那种情况，
+            // 但只要有真实范围，所有值都必须 ≤ hi。
+            for (v in reg) {
+                assertTrue(
+                    "字体 $lo..$hi：登记了 $v，超出字体上限 —— 会被夹紧，层级失效",
+                    v <= hi,
+                )
+            }
+            assertTrue("字体 $lo..$hi 的层级偏移应 ≥ 0", t >= 0)
         }
     }
 
