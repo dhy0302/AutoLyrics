@@ -629,6 +629,29 @@ object LyricEngine {
         order: List<String>,
         override: Map<String, String>,
     ) {
+        // ⭐⭐⭐ v1.19.205：自动链路**跟着用户的强制意图走**，而不是「让路」。
+        //
+        // ## v1.19.203 错在哪（用户实测：换源后必须再点一次「重取」）
+        //
+        // 上一版让自动链路「让路」= 这一趟什么都不做。于是那次
+        // 「改设置 → 自动链路」的触发被整条吞掉，只留下 `refresh` 那一个
+        // 强制请求当唯一来源。它一旦失败或被取消，用户看到的就是
+        // 「选了源、返回，歌词毫无变化，必须再点重取」——
+        // 而 v1.19.188 之前自动链路总会再跑一次，所以从不至于毫无反应。
+        //
+        // ## 现在：升级而不是让路
+        //
+        // 若用户刚要求强制刷新这首歌，那么这次自动加载也走
+        // `forceRefresh = true`。两条路径的**结果**因此一致（都绕过缓存），
+        // 谁后完成谁写 state 都无所谓 —— 不再需要「谁取消谁」的协调，
+        // 也就不存在「两边都不干活」的空档。
+        //
+        // 代价：用户改源的瞬间可能重复联网一次（`refresh` 与自动链路各一次）。
+        // 刻意接受 —— 这是用户主动动作（点「用此源」），
+        // 一次多余请求远比「点了没反应」可接受；且两者请求的是同一个源、
+        // 同一个候选，命中的是同一条结果。
+        val forceThisLoad = forcedIntentActive(track.key())
+
         loadJob?.cancel()
         // v1.12.7：切歌/改配置时作废上一首歌的退避重试。
         // 否则旧歌的重试醒来后会发现 track 不匹配而自行退出 ——
@@ -643,93 +666,168 @@ object LyricEngine {
             return
         }
         val effectiveOrder = order.filter { it in enabled }
-        // ⭐⭐ v1.19.203：**用户刚要求强制刷新这首歌时，自动链路让路**。
-        //
-        // 自动链路（本函数）恒为 `forceRefresh = false`，会命中缓存。
-        // 若它抢在用户的强制请求之后写 loadJob，就会把强制请求 cancel 掉，
-        // 结果是"源名变了、歌词没变"（见 [refresh] 的 KDoc）。
-        //
-        // 这里直接返回：用户的强制请求已经/即将由 [refresh] 发起，
-        // 本函数没必要再发一次走缓存的请求。
-        //
-        // ⚠️ 只让路给**同一首歌**。用户若已切歌，那个代号是上一首的，
-        // 不该拦住新歌的加载（否则切歌后歌词不出现，比原 bug 更严重）。
-        if (forcedRefreshKey == track.key()) return
 
-        fetch(track, effectiveOrder, forceRefresh = false)
+        fetch(track, effectiveOrder, forceRefresh = forceThisLoad)
     }
 
     /**
      * 手动重试。[force] 为真时忽略本地缓存。
      *
-     * ## ⭐⭐ v1.19.203：修「点重取没反应 / 换了源但歌词不变」
+     * ## ⭐⭐⭐ 为什么会有这个函数，以及它为什么长成现在这样
      *
-     * ### 用户报的两个现象，其实是同一个根因
+     * ### 用户先后报了三个症状
      *
      * 1. 歌词页右上角「重取」点下去**毫无反应**，连加载中都不出现；
-     * 2. 调试页里换一个歌词源并「选用」，返回歌词页后
-     *    **源的名字变了、歌词没变**。
+     * 2. 调试页换源「选用」后返回，**源名字变了、歌词没变**；
+     * 3. （v1.19.203 之后）**换源后必须再点一次「重取」才会走新源**。
      *
-     * ### 根因：强制刷新被自己触发的自动链路顶掉
+     * ### 根因：`loadJob` 是一个槽位，而有三方在抢它
      *
-     * `refresh()` 与自动链路（[startFetchPipeline] 里那条
-     * `combine(track, configFlow)`）走的是**同一个** `loadJob` 槽位，
-     * 而 [fetch] 开头就是 `loadJob?.cancel()`。于是后进入者取消先进入者。
+     * [fetch] 开头无条件 `loadJob?.cancel()`，[load] 也是。而参与方有三个：
+     * `refresh`（用户点按钮）、自动链路（改配置触发）、退避重试。
+     * 后进入者取消先进入者，**谁写最后谁赢**。
      *
-     * 平时这没问题 —— 用户点按钮时只有 `refresh` 一个请求。但
-     * `applyOverride` 的顺序是：
+     * 「改源」这个动作同时踩中前两条：
      *
      * ```kotlin
      * SettingsStore.update { ...sourceOverride... }   // ① 同步改内存
      * LyricEngine.refresh(force = true)               // ② 强制重取
      * ```
      *
-     * ①改的是 StateFlow（同步生效），它的订阅者那条 **自动链路** 会在
-     * 稍后的派发里跑 `load(forceRefresh = false)`；②立刻同步进入 `fetch`。
-     * 两者谁最后写 `loadJob`，谁就把对方 cancel 掉：
+     * ① 改 StateFlow（同步生效），其订阅者是自动链路，会在**稍后的派发**里
+     * 跑 `load(forceRefresh = false)`。② 立刻同步进入 `fetch`。于是：
      *
      * ```
-     * 时序 A：② 先建 job → ①的自动链路后到 → cancel ② → 走缓存（forceRefresh=false）
-     *         结果：命中的是旧缓存 ⇒ **歌词没变**，但 fromSourceId 来自新一次结果
-     *         ⇒ 「源名变了、歌词没变」
-     * 时序 B：①的自动链路先建 job → ②后到 → cancel 它 → 强制路径生效（正确）
+     * 时序 A：② 先建 job → ①的自动链路后到 → cancel ② → 走缓存
+     *         ⇒ 命中旧缓存：**歌词没变**，而 fromSourceId 来自新一次运行
+     *         ⇒ 症状 2「源名变了、歌词没变」
+     * 时序 B：①的自动链路先建 job → ②后到 → cancel 它 → 强制生效（正确）
      * ```
      *
-     * 两种时序随机发生，所以现象是「有时管用有时不管用」。
-     * 「重取」按钮那次则是被 [retryIfUnresolved] / 退避重试
-     * （都是 `force = false`）顶掉，同样表现为点了没联网。
+     * 两种时序随机发生 ⇒ 症状 2 是**间歇**的。
      *
-     * ### 修法：给强制刷新一个**一次性代号**，压过随后的自动请求
+     * ### v1.19.203 的错解（造成了症状 3）
      *
-     * 不去改 `loadJob` 的所有权（那会牵动切歌、退避、看门狗多条链路），
-     * 而是记录「用户刚刚明确要求强制刷新这首歌」。自动链路在发起
-     * `forceRefresh = false` 的请求前先查这个代号：
-     * 若命中，它**放弃自己这一次**（用户的强制请求已经在跑了）。
+     * 当时让自动链路「让路」= 这一趟什么都不做。结果那条触发被整条吞掉，
+     * 只剩 `refresh` 一个来源；它一旦失败或没发出去，就是
+     * 「选了源、返回，毫无变化，必须再点重取」——
+     * 而 v1.19.188 之前自动链路总会再跑一次，所以从不至于毫无反应。
      *
-     * 代号在**强制请求真正开始后**清掉（见 [fetch] 里 `forceRefresh` 分支），
-     * 所以它不会影响之后的正常切歌 —— 一次点击只吞掉一次自动请求。
+     * ### 现在的设计：**统一由自动链路取词**
+     *
+     * 治本的做法不是协调两条路径，而是**只留一条**：
+     *
+     * - 调试页那两个动作（用此源 / 清除）改为**只改设置**，
+     *   并先调 [requestForcedReloadFor] 登记「这次要绕过缓存」；
+     * - 自动链路看到登记，把那一次升级为 `forceRefresh = true`；
+     * - [refresh]（用户点按钮）仍然自己 `fetch`，但也登记同一个意图 ——
+     *   这样若随后有自动链路插进来，它也是强制，**结果一致**，
+     *   不会再把新结果覆盖成旧缓存。
+     *
+     * 关键点：两条路径的**结果相同**时，"谁取消谁"就不再有影响。
+     * 这比让某一方退让更稳 —— 退让会制造"没人干活"的空档。
+     *
+     * 代价：改源瞬间可能重复联网一次（`refresh` 与自动链路各一次）。
+     * 那是用户主动动作，一次多余请求远比"点了没反应"可接受。
      */
     fun refresh(force: Boolean = true) {
         val track = _state.value.track ?: PlaybackMonitor.track.value ?: return
         val settings = SettingsStore.current()
         if (force) {
-            // 记下「这首歌正在被强制刷新」。见上面 KDoc 的时序分析。
+            // 登记「这首歌这一轮要绕过缓存」。
+            //
+            // `refresh` 自己会立刻 `fetch(force = true)`，所以这里登记的目的
+            // 不是"让谁来替我做"，而是**兜住随后可能插入的自动链路**：
+            // 它读到同一个代号，那一次也会是强制 —— 结果与本次一致，
+            // 于是它不会把刚取到的新结果覆盖成旧缓存。
             forcedRefreshKey = track.key()
+            forcedRefreshAtMs = android.os.SystemClock.uptimeMillis()
         }
         fetch(track, settings.sourceOrder.filter { it in settings.enabledSources }, forceRefresh = force)
     }
 
     /**
-     * 「用户刚要求强制刷新这首歌」的一次性代号（v1.19.203）。
+     * 「用户刚要求强制刷新这首歌」的一次性代号（v1.19.203，v1.19.205 修正）。
      *
-     * 语义：非 null 且等于当前曲目 key ⇒ 自动链路应当让路。
-     * 由 [fetch] 在**强制分支真正启动后**清空，所以只吞一次。
+     * 语义：非 null 且等于当前曲目 key ⇒ 自动链路（[load]）这一趟
+     * 升级为 `forceRefresh = true`（绕过缓存取新结果）。
      *
-     * 为什么用 `@Volatile` 而不是 State：它不驱动任何 UI，
-     * 只用于两条协程之间的"让路"判定，`@Volatile` 的可见性足够。
+     * ## v1.19.205：从「让路」改为「升级」
+     *
+     * 上一版是「让路」即这一趟什么都不做，结果那条触发被整条吞掉，
+     * 只剩 `refresh` 一个来源；它一失败就毫无反应（用户实测必须再点重取）。
+     * 现在改为两条路径都绕过缓存，**结果一致**，谁赢都对，
+     * 不再需要「谁取消谁」的协调。
+     *
+     * ## 清理时机
+     *
+     * 由 [fetch] 里那条协程的 `finally` 清空 —— **不是**"启动后立即清"。
+     *
+     * 为什么必须等结束：自动链路是异步派发的，它可能在请求
+     * **刚开始**时到达。若提前清掉代号，那一趟会退回走缓存，
+     * 用户就看到「换了源、歌词没变」。
+     *
+     * 为什么用 finally 而不是成功分支：取消、异常、正常返回三条路都要清。
+     * 漏清任何一条，代号就永久挂着，之后同一首歌每次自动加载都会被
+     * 强制绕过缓存 —— 表现为「每次切回这首歌都重新联网」，白耗流量。
+     *
+     * `@Volatile` 而非 State：它不驱动 UI，只做两条协程之间的可见性判定。
      */
     @Volatile
     private var forcedRefreshKey: String? = null
+
+    /** 登记时刻（`SystemClock.uptimeMillis`），用于代号的自动过期。 */
+    @Volatile
+    private var forcedRefreshAtMs: Long = 0L
+
+    /**
+     * 代号的存活上限（毫秒）。
+     *
+     * ## 为什么需要一个上限
+     *
+     * 代号正常由 [fetch] 的 `finally` 清掉。但有两条路径可能让它**留下来**：
+     *
+     * 1. 登记后自动链路没有触发（例如目标曲目已不是当前曲目，
+     *    `combine` 不会为它发一次加载）；
+     * 2. 登记后进程内的取词链路因异常提前结束，`finally` 跑了但那次
+     *    并不是生效的强制请求。
+     *
+     * 残留的后果是：下次这首歌加载时被静默升级为强制 ⇒ 每次都重新联网，
+     * 用户看到的是"这首歌的缓存失效了"。
+     *
+     * 3 秒足够覆盖一次正常点击到请求发出的全过程（那是毫秒级），
+     * 又短到不会影响下一次有意为之的操作。
+     */
+    internal val FORCED_INTENT_TTL_MS = 3_000L
+
+    /**
+     * 代号是否对**当前**曲目生效（生产唯一调用点，转调下面的纯函数）。
+     *
+     * 只负责把三个字段与当前时钟喂给 [forcedIntentActive] 那个纯重载 ——
+     * 判据本身只有一份实现，测试测的就是生产跑的那份。
+     */
+    private fun forcedIntentActive(trackKey: String): Boolean = forcedIntentActive(
+        registeredKey = forcedRefreshKey,
+        targetKey = trackKey,
+        registeredAtMs = forcedRefreshAtMs,
+        nowMs = android.os.SystemClock.uptimeMillis(),
+    )
+
+    /**
+     * 登记「这首歌下一次加载要绕过缓存」（v1.19.205）。
+     *
+     * 供 [org.eu.dinghongyu.autolyrics.ui.screen.DebugScreen] 的
+     * 「用此源 / 用此候选」使用：那里只改设置、不再直接调 [refresh]，
+     * 让自动链路成为**唯一**的取词路径，从根上消除两条路径互抢。
+     *
+     * @param trackKey 目标曲目。只有这个 key 的加载会被升级为强制，
+     *   其他曲目不受影响（切歌不误伤）。
+     */
+    fun requestForcedReloadFor(trackKey: String) {
+        if (trackKey.isBlank()) return
+        forcedRefreshKey = trackKey
+        forcedRefreshAtMs = android.os.SystemClock.uptimeMillis()
+    }
 
     /**
      * 用户**从通知栏点进来**时的取词策略（v1.19.191）。
@@ -980,6 +1078,53 @@ object LyricEngine {
      *
      * 用户报的「明明歌词已经获取成功了，还重新获取」就是第一行。
      */
+    /**
+     * 一次性强制意图是否生效（v1.19.205）—— **纯函数，供测试直接驱动**。
+     *
+     * ## 为什么抽出来
+     *
+     * 这个判据有两个独立维度，判错任一个都会产生真实缺陷：
+     *
+     * | 判错的方向 | 用户看到什么 |
+     * | --- | --- |
+     * | 曲目匹配太宽 | 切歌时误升级成强制 ⇒ 白联网 |
+     * | 曲目匹配太窄 | 「用此源」不生效 ⇒ 换了源歌词不变 |
+     * | 过期判太宽 | 代号永久残留 ⇒ 这首歌每次加载都重新联网 |
+     * | 过期判太窄 | 用户点了「用此源」，请求还没发出意图就过期 ⇒ 无效 |
+     *
+     * 四个方向都是"看起来能跑、只有用户能发现"的类型，必须能被 JVM 穷举。
+     *
+     * @param registeredKey 已登记的曲目 key（`null` = 没有意图）
+     * @param targetKey 本次要加载的曲目 key
+     * @param registeredAtMs 登记时刻
+     * @param nowMs 当前时刻（显式传入，测试才能覆盖过期边界而不必 sleep）
+     * @param ttlMs 存活上限
+     */
+    internal fun forcedIntentActive(
+        registeredKey: String?,
+        targetKey: String,
+        registeredAtMs: Long,
+        nowMs: Long,
+        ttlMs: Long = FORCED_INTENT_TTL_MS,
+    ): Boolean {
+        // 空 key 一律不生效。
+        //
+        // 理由：`trackKey` 来自 `TrackInfo.key()`，理论上非空，但
+        // `DebugScreen` 用的是 `track?.key().orEmpty()` —— 没有曲目信息时
+        // 就是空串。若允许空串互相匹配，一个"没有曲目"的状态会与
+        // 另一处同样为空的登记意外对上，把加载误升级成强制。
+        //
+        // 这一条是测试 `blank key never matches` 抓出来的
+        //（初版实现确实漏了它）。
+        if (registeredKey.isNullOrBlank() || targetKey.isBlank()) return false
+        if (registeredKey != targetKey) return false
+        val age = nowMs - registeredAtMs
+        // 时钟回拨（age < 0）按"有效"处理：
+        // 宁可多一次强制请求，也不要让用户的「用此源」静默失效 ——
+        // 前者只是多耗一次流量，后者是功能不可用。
+        return age < 0 || age <= ttlMs
+    }
+
     internal fun shouldForceOnNotificationTap(hasLyric: Boolean): Boolean = !hasLyric
 
     /**

@@ -29,6 +29,115 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.205 · build283
+
+### Picking a source now actually refetches / 选定歌词源后真正重新取词
+
+**English**
+
+You reported three symptoms over two rounds. They turned out to be the same
+mechanism, and my first two attempts each fixed one and broke another:
+
+1. "Refetch does nothing."
+2. "After picking a source, the source name changes but the lyrics don't."
+3. "After picking a source I have to press Refetch again."
+
+**Why.** `fetch()` and `load()` both begin with `loadJob?.cancel()`, and three
+parties share that one slot: the Refetch button, the automatic pipeline
+(triggered by config changes), and the backoff retry. Last writer wins.
+
+Picking a source hits two of them at once:
+
+```kotlin
+SettingsStore.update { ...sourceOverride... }   // ① synchronous
+LyricEngine.refresh(force = true)               // ② immediate refetch
+```
+
+① mutates a `StateFlow` whose subscriber is the automatic pipeline; it runs
+`load(forceRefresh = false)` on a later dispatch. ② enters `fetch` right away.
+Depending on the ordering, either request cancels the other.
+
+**v1.19.203 made it worse.** It made the automatic pipeline "stand down" —
+meaning that trigger did nothing at all, leaving `refresh` as the only source.
+When that one failed, nothing happened, which is your symptom 3.
+
+**Now: one path, and the intent is shared.** The debug page's actions
+(Pin source / Pin candidate / Clear) no longer call `refresh`. They register a
+one-shot "bypass cache for this track" intent, then change the setting. The
+automatic pipeline reads that intent and upgrades its own load to
+`forceRefresh = true`.
+
+The key property: **both paths now produce the same result**, so it no longer
+matters which one wins or which one cancels the other. That is more robust than
+asking one side to yield, because yielding creates a window where nobody works.
+
+Two details that only showed up on closer inspection:
+
+- **Order matters.** The intent is registered *before* the setting change.
+  `SettingsStore.update` writes the `StateFlow` synchronously, so a subscriber
+  dispatched in between would otherwise miss the intent and fall back to cache.
+- **"Same source, different candidate" does not change `Config`.** The automatic
+  pipeline deduplicates on `Config`, which contains `sourceOverride`. Re-picking
+  a different candidate of the *same* already-pinned source leaves that map
+  unchanged, so the pipeline never fires. That case therefore still calls
+  `refresh` directly — it is the only path that produces a signal.
+
+The intent also expires after 3 seconds. `finally` clears it in the normal case,
+but two paths can leave it behind (the pipeline never fires, or the request is
+aborted), and a leftover intent would make that track re-fetch from the network
+on *every* later load. `ForcedReloadIntentTest` covers both dimensions —
+track match and expiry — including the clock-going-backwards case, which is
+deliberately treated as "still active": an extra request costs traffic, a
+silently dead "Pin source" costs the feature.
+
+**中文**
+
+你分两轮报了三个症状，其实是同一套机制，而我前两次修法各修好一个、弄坏另一个：
+
+1. 「重取点了没反应」
+2. 「换了源，源名变了歌词没变」
+3. 「换完源必须再点一次重取」
+
+**根因**：`fetch()` 与 `load()` 开头都是 `loadJob?.cancel()`，而有三方在抢
+这一个槽位 —— 重取按钮、自动链路（配置变化触发）、退避重试。谁写最后谁赢。
+
+换源同时踩中前两条：
+
+```kotlin
+SettingsStore.update { ...sourceOverride... }   // ① 同步
+LyricEngine.refresh(force = true)               // ② 立刻重取
+```
+
+①改的是 `StateFlow`，它的订阅者是自动链路，会在稍后派发里跑
+`load(forceRefresh = false)`；②马上进入 `fetch`。谁取消谁取决于时序。
+
+**v1.19.203 让它更糟**：它让自动链路「让路」= 那一趟什么都不做，
+于是只剩 `refresh` 一个来源。它一失败就毫无反应 —— 就是你的症状 3。
+
+**现在：只留一条路径，且共享意图。** 调试页三个动作（用此源 / 用此候选 /
+清除）不再调 `refresh`，而是先登记一个一次性「这首歌绕过缓存」意图，
+再改设置；自动链路读到意图就把自己那次升级为 `forceRefresh = true`。
+
+关键性质：**两条路径的结果现在一致**，所以谁赢、谁取消谁都不再有影响。
+这比让某一方退让更稳 —— 退让会制造「两边都不干活」的空档。
+
+两个只有细看才会发现的细节：
+
+- **顺序不能反**。意图必须在改设置**之前**登记：`SettingsStore.update`
+  是同步写 `StateFlow`，中间到达的订阅者会读不到意图而走缓存。
+- **「同一个源换候选」不会改变 `Config`**。自动链路按 `Config` 去重，
+  而 `Config` 含 `sourceOverride`；已 pin 源 A 时再选 A 的另一个候选，
+  那个映射不变 ⇒ 链路根本不触发。所以这种情形仍然直接调 `refresh` ——
+  它是唯一有信号的路径。
+
+意图还有 3 秒过期。正常由 `finally` 清，但有两条路径会漏（链路没触发、
+请求被中断），而残留的意图会让这首歌**每次**加载都重新联网。
+`ForcedReloadIntentTest` 覆盖两个维度（曲目匹配、是否过期），
+包括时钟回拨 —— 那种情况刻意判为「仍有效」：
+多一次请求只是费点流量，而「用此源」静默失效是功能没了。
+
+---
+
 ## v1.19.204 · build282
 
 ### Build fix: a Markdown table inside an XML comment / 构建修复：XML 注释里写了 Markdown 表格

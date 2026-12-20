@@ -203,13 +203,16 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f),
                 )
                 MiniAction(tr("清除", "Clear", "清除")) {
+                    // v1.19.205：与 [applyOverride] 同一处理 —— 只改设置，
+                    // 由自动链路取词，并先登记一次性强制意图绕过缓存。
+                    // 改前这里是「改设置 + refresh」双路径，同样会互抢。
+                    LyricEngine.requestForcedReloadFor(trackKey)
                     SettingsStore.update { s ->
                         s.copy(
                             sourceOverride = s.sourceOverride - trackKey,
                             sourceOverrideCandidate = s.sourceOverrideCandidate - trackKey,
                         )
                     }
-                    LyricEngine.refresh(force = true)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -471,9 +474,43 @@ private fun MiniAction(text: String, subtle: Boolean = false, onClick: () -> Uni
     }
 }
 
-/** 锁定本曲的歌词来源（与候选），并强制重新取词。 */
+/**
+ * 锁定本曲的歌词来源（与候选），并让歌词页**自动**重新取词。
+ *
+ * ## ⭐⭐⭐ v1.19.205：为什么这里不再调 `refresh(force = true)`
+ *
+ * 改前是「改设置 + 调 refresh」两条并行路径。而改设置本身就会触发
+ * [LyricEngine] 的自动链路（`configFlow` 含 `sourceOverride`），
+ * 两条路径共用同一个 `loadJob` 槽位、互相取消 ——
+ * 谁最后写谁赢，序不定，于是出现「源名变了歌词没变」
+ * 和「必须再点一次重取」两种症状轮流出现。
+ *
+ * 现在只保留**一条**路径：改设置 → 自动链路触发 → 自动取词。
+ *
+ * ## 为什么这样仍会绕过缓存
+ *
+ * 自动链路默认走 `forceRefresh = false`，而 pin 的结果缓存在
+ * `forced:<sourceId>:` 命名空间下。用户刚点「用此源」时若命中该源的旧缓存，
+ * 会看不到更新。
+ *
+ * 所以这里发一个**一次性强制意图**（[LyricEngine.requestForcedReloadFor]），
+ * 自动链路读到它就把这一次升级为 `forceRefresh = true`。
+ * 意图只作用于这一次触发，不影响之后的正常加载。
+ */
 private fun applyOverride(trackKey: String, sourceId: String, candidateId: String?) {
     if (trackKey.isBlank()) return
+
+    // ⚠️ 必须先读旧值：下面要判断「这次改动会不会让自动链路触发」。
+    val before = SettingsStore.current()
+    val sourceChanged = before.sourceOverride[trackKey] != sourceId
+    val candidateChanged = before.sourceOverrideCandidate[trackKey] != candidateId
+
+    // ⚠️ 顺序很重要：意图必须在改设置**之前**登记。
+    //
+    // 改设置会同步写 StateFlow，其订阅者在稍后派发时读意图。
+    // 若先改设置再登记，极短时间内到达的订阅者会读不到意图，
+    // 从而走缓存 —— 那正是这次要消除的症状。
+    LyricEngine.requestForcedReloadFor(trackKey)
     SettingsStore.update { s ->
         s.copy(
             sourceOverride = s.sourceOverride + (trackKey to sourceId),
@@ -482,7 +519,19 @@ private fun applyOverride(trackKey: String, sourceId: String, candidateId: Strin
             else s.sourceOverrideCandidate - trackKey,
         )
     }
-    LyricEngine.refresh(force = true)
+
+    // ⭐ 兜底：**候选换了但源没换**时，自动链路不会触发。
+    //
+    // 自动链路的判据是 `Config`（含 `override` = sourceOverride）。
+    // 已 pin 源 A 时再选源 A 的**另一个候选**，`sourceOverride[A]` 仍是 A
+    // ⇒ `Config` 不变 ⇒ `distinctUntilChanged` 把这次改动整个吞掉
+    // ⇒ 既不取词，那条一次性意图还会残留下来。
+    //
+    // 这种情形只有「候选变了」这一个信号，因此**必须**在这里直接发请求。
+    // 源变了的情形交给自动链路（它能覆盖到），两条路不重叠。
+    if (!sourceChanged && candidateChanged) {
+        LyricEngine.refresh(force = true)
+    }
 }
 
 @Composable
