@@ -520,13 +520,38 @@ object CustomFont {
      */
     fun install(ctx: Context, uri: Uri): String? {
         dir(ctx).mkdirs()
+        // ⭐ v1.19.196：先迁移老字体，再分配 id。
+        //
+        // 顺序很重要。老用户（v1.19.179 及以前）目录里只有 `custom_font`，
+        // 它的 id 由 `migrateLegacy` 用 mtime 生成。若先分配新 id 再迁移，
+        // 那个老字体在分配时还不存在 → 不计入 existingMax → 迁完可能拿到
+        // 比新字体更大的 id，于是「老字体排在刚装的字体前面」。
+        //
+        // 迁移本身幂等（没有 legacy 文件就直接 return），install 末尾的
+        // `refresh` 还会再调一次，那里是 no-op。
+        migrateLegacy(ctx)
         val name = queryDisplayName(ctx, uri) ?: "custom_font"
         // id 用毫秒时间戳：天然按时间排序，列表倒序即"新的在上"。
         //
+        // ⭐ v1.19.196：时间戳**不再直接取墙钟**，改由 [FontIdAllocator] 分配。
+        //
+        // 原实现 `System.currentTimeMillis().toString()` 在时钟回拨时会给出
+        // 比现存 id 更小的值，新装的字体于是排到列表末尾 —— 用户刚装完却
+        // 在最下面看到它，像是没装上。文件不会互相覆盖（下面是全新文件名），
+        // 所以这是纯粹的顺序错乱，也正因如此一直没人报。
+        //
+        // 分配器保证新 id 严格大于现存最大 id：时钟正常时仍用真实时间，
+        // 时钟落后时才退化成「最大 +1」。
+        //
+        // ⚠️ 不能只比较 `fontFile(ctx, id).exists()` 那个循环来做这件事 ——
+        // 它只处理"同一毫秒撞车"，无法感知"时钟整体落后"。
+        val stamp = FontIdAllocator.next(
+            now = System.currentTimeMillis(),
+            existingMax = FontIdAllocator.maxStamp(installedIds(ctx)),
+        ).toString()
         // 撞名处理：同一毫秒内连装两次几乎不可能（每次都要走 SAF 选文件），
         // 但真撞上时**绝不能覆盖**用户已有的字体 —— 所以在时间戳后面加序号，
         // 而不是 sleep 等下一毫秒（那会让 UI 卡住，且仍然可能撞）。
-        val stamp = System.currentTimeMillis().toString()
         var id = stamp
         var seq = 0
         while (fontFile(ctx, id).exists() || nameFile(ctx, id).exists()) {
@@ -829,13 +854,38 @@ object CustomFont {
         }
     }.getOrNull()
 
+    /**
+     * 目录里所有已安装字体的 id，**只读文件名**。
+     *
+     * 与 [scanInstalled] 的区别：后者为了拿展示名会为每个字体多读一个
+     * `.name` 文件。[FontIdAllocator] 只需要 id 来算最大值，在安装路径上
+     * 没必要把每个名字都读一遍（装 N 个字体就是 N 次额外 IO）。
+     */
+    private fun installedIds(ctx: Context): List<String> {
+        val files = dir(ctx).listFiles() ?: return emptyList()
+        return files.filter { isFontEntry(it) }
+            .map { it.name.removePrefix("f-").removeSuffix(".ttf") }
+            .filter { it.isNotEmpty() }
+    }
+
+    /**
+     * 「这个文件算不算一条已安装字体」。
+     *
+     * 抽出来的唯一理由是**两个扫描点必须用同一个判据**：`installedIds`
+     * 决定下一个 id 分配多大，`scanInstalled` 决定列表里显示什么。
+     * 若两处判据分叉，会出现「分配时看不见它、列表里却有它」——
+     * 新字体可能领到与它冲突的 id。判据只有一份就不会有这个问题。
+     */
+    private fun isFontEntry(f: File): Boolean =
+        f.isFile && f.name.startsWith("f-") && f.name.endsWith(".ttf") && f.length() > 0
+
     /** 扫描目录里所有 `f-<id>.ttf`，构造 [Entry] 列表（按 id 倒序 = 新的在前）。 */
     private fun scanInstalled(ctx: Context): List<Entry> {
         val d = dir(ctx)
         if (!d.isDirectory) return emptyList()
         val files = d.listFiles() ?: return emptyList()
         return files
-            .filter { it.isFile && it.name.startsWith("f-") && it.name.endsWith(".ttf") && it.length() > 0 }
+            .filter { isFontEntry(it) }
             .mapNotNull { f ->
                 val id = f.name.removePrefix("f-").removeSuffix(".ttf")
                 if (id.isEmpty()) return@mapNotNull null
@@ -845,9 +895,13 @@ object CustomFont {
             }
             // 排序：id 形如 `<毫秒时间戳>` 或 `<毫秒时间戳>-<序号>`（撞名时）。
             // 取连字符前的数字做键，于是同一毫秒内的两条也能保持安装顺序。
+            //
+            // v1.19.196：改用 [FontIdAllocator.stampOf]，与安装路径的分配规则
+            // **共用同一个解析器** —— 否则"分配时按规则 A、排序时按规则 B"
+            // 那种分叉迟早会让排序与分配对不上。
             // 解析失败的（不该出现）归到 0，排在最后而不是让整个列表崩掉。
             .sortedWith(
-                compareByDescending<Entry> { it.id.substringBefore('-').toLongOrNull() ?: 0L }
+                compareByDescending<Entry> { FontIdAllocator.stampOf(it.id) ?: 0L }
                     .thenByDescending { it.id },
             )
     }
@@ -884,8 +938,18 @@ object CustomFont {
         val name = runCatching { legacyNameFile.readText().trim() }
             .getOrNull()?.takeIf { it.isNotBlank() } ?: legacy.name
         // 用修改时间当 id：多数字体安装后就再没被写过，mtime 即安装时刻。
-        var id = legacy.lastModified().toString()
-        if (id == "0" || fontFile(ctx, id).exists()) id = System.currentTimeMillis().toString()
+        //
+        // v1.19.196：兜底分支同样走 [FontIdAllocator]。原来这里是裸的
+        // `System.currentTimeMillis()` —— mtime 缺失（0）或撞名时会落到它，
+        // 同样可能在时钟回拨下拿到比现存更小的 id。
+        val existingMax = FontIdAllocator.maxStamp(installedIds(ctx))
+        var id = legacy.lastModified().let { mt ->
+            if (mt <= 0L) FontIdAllocator.next(System.currentTimeMillis(), existingMax).toString()
+            else mt.toString()
+        }
+        if (fontFile(ctx, id).exists()) {
+            id = FontIdAllocator.next(System.currentTimeMillis(), existingMax).toString()
+        }
         val target = fontFile(ctx, id)
         if (!legacy.renameTo(target)) return   // 搬不动就留着，下次再试
         runCatching { nameFile(ctx, id).writeText(name) }

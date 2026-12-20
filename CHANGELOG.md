@@ -29,6 +29,93 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.196 · build274
+
+### Font ids stay monotonic when the clock rolls back / 时钟回拨时字体 id 仍单调递增
+
+**English**
+
+Font ids are wall-clock timestamps (`f-1734680000000.ttf`). The id does double
+duty: it names the file, it is the string `SettingsStore.customFontId` remembers,
+and it is the **sort key** — the list shows newest first, and there is no
+separate "installed at" field.
+
+That last role breaks when the clock goes backwards (the user edits the time,
+an NTP correction lands, a freshly flashed device syncs late). A font installed
+during that window gets an id *smaller* than fonts already present, so the
+just-installed font sorts to the **bottom** of the list. The user assumes it did
+not install and installs it again.
+
+Files never collide — install uses a fresh filename plus a `-<seq>` fallback — so
+this was never data loss, only a wrong order. That is also why it went unnoticed.
+
+Ids now come from `FontIdAllocator`, which guarantees the new id is strictly
+greater than every existing one: the real clock when it is ahead, `max + 1`
+when it is behind.
+
+**Why not switch to UUIDs.** The task list suggested UUIDs. Doing so would mean
+renaming every `f-<ts>.ttf`, rewriting `customFontId`, adding a separate field
+just to sort by, and accepting that a failed migration makes the user's fonts
+disappear — all to stop depending on a clock that only ever affected ordering.
+The clock is not the defect; the missing monotonic guarantee was.
+
+Two details worth noting:
+
+- `install()` now calls `migrateLegacy()` **before** allocating. For users coming
+  from the pre-multi-font version, the legacy file only gets its id during
+  migration; allocate first and it is invisible to `existingMax`, so the migrated
+  font could end up sorted ahead of the font just installed.
+- `next()` saturates at `Long.MAX_VALUE` instead of overflowing. An id of
+  `-9223372036854775808` would sort last — the exact failure being fixed. Such an
+  id can only come from a hand-placed file, and strict ordering is genuinely
+  unrepresentable there, so it returns `now` and accepts wrong order over a
+  negative id.
+
+`installedIds()` and `scanInstalled()` now share one `isFontEntry()` predicate:
+if they diverged, a font could be invisible when allocating an id yet present in
+the list, and the new font could collide with it.
+
+Tests: 13 cases driving `FontIdAllocator` directly, including the round trip that
+proves a font installed after a rollback sorts first, and its inverse proving the
+raw clock would have sorted it last.
+
+**中文**
+
+字体 id 是墙钟毫秒时间戳（`f-1734680000000.ttf`），一个字段干三件事：当文件名、
+当 `SettingsStore.customFontId` 记的那个字符串、以及**当排序键**——列表按安装时间
+倒序显示，并没有独立的"安装时间"字段。
+
+第三件事在时钟回拨时会坏掉（用户改系统时间、NTP 校正、刷机后首次联网前漂移）。
+那段时间里装的字体拿到**更小**的 id，于是刚装完的字体排到列表**最末**，
+用户以为没装上，再装一遍。
+
+文件不会互相覆盖（全新文件名 + `-<序号>` 兜底），所以这从来不是数据丢失，
+只是顺序错乱。也正因如此它一直没被发现。
+
+现在 id 由 `FontIdAllocator` 分配，保证严格大于现存所有 id：时钟领先时用真实时间，
+落后时用 `max + 1`。
+
+**为什么没换成 UUID。** 任务书建议改用 UUID。那样要重命名每一个 `f-<ts>.ttf`、
+改写 `customFontId`、新增一个专门用于排序的字段，还要接受"迁移失败 = 用户字体消失"
+——而这一切只是为了不再依赖一个本就只影响排序的时钟。缺陷不是时钟本身，
+是缺失的单调保证。
+
+两个容易漏掉的地方：
+
+- `install()` 现在**先迁移再分配**。老版本用户（多字体之前）的字体是在迁移时才
+  拿到 id 的；先分配的话它对 `existingMax` 不可见，迁完可能排在刚装的字体前面。
+- `next()` 在上限处**饱和而非溢出**。`-9223372036854775808` 会排到最末，
+  正是要修的病。这种 id 只可能来自手工放进目录的文件，那里严格递增本身已不可表达，
+  所以退回 `now`——宁可顺序错，也不给负数。
+
+`installedIds()` 与 `scanInstalled()` 现在共用同一个 `isFontEntry()` 判据：
+两处一旦分叉，会出现"分配时看不见它、列表里却有它"，新字体可能领到冲突的 id。
+
+测试：13 条直接驱动 `FontIdAllocator`，含"回拨后装的仍排第一"的完整往返，
+以及它的反向对照——证明裸墙钟确实会排到最后。
+
+---
+
 ## v1.19.195 · build273
 
 ### Audio release failures are no longer silent / 音频释放失败不再无声
