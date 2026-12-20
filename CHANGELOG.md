@@ -29,6 +29,43 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.206 · build284
+
+### Build fix: nullable `TrackInfo` used before the null check / 构建修复：判空之前用了可空 track
+
+**English**
+
+```
+e: LyricEngine.kt:653:53 Only safe (?.) or non-null asserted (!!.) calls are
+   allowed on a nullable receiver of type 'TrackInfo?'
+```
+
+In `load()`, `forcedIntentActive(track.key())` was evaluated before the
+`track == null || track.isBlank()` guard. Moved the guard to the top of the
+function (it also had to cancel the pending job and clear the state, which is
+the same work it did at the bottom) and the intent check now sits after it.
+
+This is the recurring cost of having no JDK locally: the whole project compiles
+only in CI, so a nullability mistake costs a full release cycle. Recorded here
+rather than silently fixed.
+
+**中文**
+
+```
+e: LyricEngine.kt:653:53 Only safe (?.) or non-null asserted (!!.) calls are
+   allowed on a nullable receiver of type 'TrackInfo?'
+```
+
+`load()` 里 `forcedIntentActive(track.key())` 被写在了
+`track == null || track.isBlank()` 这个判空**之前**。
+现在把判空提到函数开头（它要做的事 —— 取消在途 job、清 state —— 与原先在
+末尾时完全相同），意图检查放在它之后。
+
+这是本机无 JDK 的固定代价：整个项目只能在 CI 编译，一个空安全笔误就是一轮发布。
+如实记下来，而不是悄悄改掉。
+
+---
+
 ## v1.19.205 · build283
 
 ### Picking a source now actually refetches / 选定歌词源后真正重新取词

@@ -629,6 +629,23 @@ object LyricEngine {
         order: List<String>,
         override: Map<String, String>,
     ) {
+        // 先处理"没有曲目"的退化情形，后面的逻辑才能安全用非空 track。
+        //
+        // ⚠️ 这个判空必须在 `forcedIntentActive(track.key())` **之前** ——
+        // v1.19.205 首次提交把它放在后面，CI 直接报
+        // 「Only safe (?.) or non-null asserted (!!.) calls are allowed
+        //   on a nullable receiver of type 'TrackInfo?'」。
+        // 本机无 JDK，这类错误只能靠 CI 抓，代价是一轮发布。
+        if (track == null || track.isBlank()) {
+            loadJob?.cancel()
+            cancelRetry()
+            _state.value = State(
+                status = if (PlaybackMonitor.listenerConnected) Status.IDLE else Status.NO_PERMISSION
+            )
+            _index.value = -1
+            return
+        }
+
         // ⭐⭐⭐ v1.19.205：自动链路**跟着用户的强制意图走**，而不是「让路」。
         //
         // ## v1.19.203 错在哪（用户实测：换源后必须再点一次「重取」）
@@ -658,13 +675,6 @@ object LyricEngine {
         // 虽然最终不会污染状态，但会白占一个协程；更重要的是
         // 若用户切回同一首歌，旧任务的 key 恰好相等，会造成重复重试。
         cancelRetry()
-        if (track == null || track.isBlank()) {
-            _state.value = State(
-                status = if (PlaybackMonitor.listenerConnected) Status.IDLE else Status.NO_PERMISSION
-            )
-            _index.value = -1
-            return
-        }
         val effectiveOrder = order.filter { it in enabled }
 
         fetch(track, effectiveOrder, forceRefresh = forceThisLoad)
