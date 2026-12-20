@@ -279,7 +279,6 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                 CandidateCard(
                     candidate = candidate,
                     score = score,
-                    onUseSource = { applyOverride(trackKey, candidate.sourceId, null) },
                     onUseCandidate = { applyOverride(trackKey, candidate.sourceId, candidate.id) },
                 )
             }
@@ -388,7 +387,6 @@ fun DebugScreen(modifier: Modifier = Modifier) {
 private fun CandidateCard(
     candidate: Candidate,
     score: Double,
-    onUseSource: () -> Unit,
     onUseCandidate: () -> Unit,
 ) {
     // v1.13.8：门槛从 0.55 改为读 LyricRepository.minAcceptScore（0.70）——
@@ -440,9 +438,33 @@ private fun CandidateCard(
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.weight(1f))
-            MiniAction(tr("用此源", "Use this source", "使用此來源"), onClick = onUseSource)
-            Spacer(Modifier.width(6.dp))
-            MiniAction(tr("用此候选", "Use this candidate", "使用此候選"), subtle = true, onClick = onUseCandidate)
+            // v1.19.207：**只保留「用此候选」**，「用此源」已删除。
+            //
+            // ## 为什么它是冗余的（用户指出）
+            //
+            // 候选列表本身就是「用某个源搜索」之后的结果 —— 每一张卡片的
+            // `candidate.sourceId` 都等于当前搜索用的那个源。于是同一张卡片上
+            // 「用此源」与「用此候选」锁定的**是同一个源**：
+            //
+            // ```
+            // 用此源   → applyOverride(key, sourceId, null)      // 不锁候选
+            // 用此候选 → applyOverride(key, sourceId, candidate.id) // 锁这个候选
+            // ```
+            //
+            // 区别只在"要不要指定具体候选"。而用户的意图就是"我要这一条"，
+            // 点「用此源」反而把它选中的这条丢掉、让源再按得分自动挑一次 ——
+            // 那不是他在这个界面上想表达的意思。
+            //
+            // 再加上两个按钮并排、文案只差一个字，误点风险很高。
+            // 所以删掉前者，只留「用此候选」。
+            //
+            // ## 样式
+            //
+            // `subtle` 去掉 ⇒ 与原来「用此源」完全一致的视觉：
+            // 带 `surfaceContainerHighest` 底的圆角小框 + `primary` 色字。
+            // （`subtle = true` 是透明底 + `onSurfaceVariant` 灰字，
+            //  那原本是给次要动作用的；现在只剩一个动作，它才是主操作。）
+            MiniAction(tr("用此候选", "Use this candidate", "使用此候選"), onClick = onUseCandidate)
         }
     }
 }
@@ -490,14 +512,14 @@ private fun MiniAction(text: String, subtle: Boolean = false, onClick: () -> Uni
  * ## 为什么这样仍会绕过缓存
  *
  * 自动链路默认走 `forceRefresh = false`，而 pin 的结果缓存在
- * `forced:<sourceId>:` 命名空间下。用户刚点「用此源」时若命中该源的旧缓存，
+ * `forced:<sourceId>:` 命名空间下。用户刚点「用此候选」时若命中该源的旧缓存，
  * 会看不到更新。
  *
  * 所以这里发一个**一次性强制意图**（[LyricEngine.requestForcedReloadFor]），
  * 自动链路读到它就把这一次升级为 `forceRefresh = true`。
  * 意图只作用于这一次触发，不影响之后的正常加载。
  */
-private fun applyOverride(trackKey: String, sourceId: String, candidateId: String?) {
+private fun applyOverride(trackKey: String, sourceId: String, candidateId: String) {
     if (trackKey.isBlank()) return
 
     // ⚠️ 必须先读旧值：下面要判断「这次改动会不会让自动链路触发」。
@@ -514,9 +536,9 @@ private fun applyOverride(trackKey: String, sourceId: String, candidateId: Strin
     SettingsStore.update { s ->
         s.copy(
             sourceOverride = s.sourceOverride + (trackKey to sourceId),
-            sourceOverrideCandidate = if (candidateId != null)
-                s.sourceOverrideCandidate + (trackKey to candidateId)
-            else s.sourceOverrideCandidate - trackKey,
+            // v1.19.207：`candidateId` 改为非空 —— 「用此源」删掉之后
+            // 唯一的调用点恒定传入候选 id，不再有"只锁源不锁候选"的语义。
+            sourceOverrideCandidate = s.sourceOverrideCandidate + (trackKey to candidateId),
         )
     }
 

@@ -29,6 +29,68 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.207 · build285
+
+### "Use this source" removed from candidate cards / 候选卡片移除「用此源」
+
+**English**
+
+You pointed out that in the candidate list, **every card already belongs to the
+source you searched with** — the list is the output of "Search with QQ Music",
+so each candidate's `sourceId` is that same source. The two buttons therefore
+pinned the same source:
+
+```
+Use this source    → applyOverride(key, sourceId, null)       // source only
+Use this candidate → applyOverride(key, sourceId, candidate.id) // source + this one
+```
+
+The only difference was whether a specific candidate is pinned. Picking "Use this
+source" discards the row you just chose and lets the source re-rank its own
+candidates — the opposite of what clicking that row means. Two buttons whose
+labels differ by one character also invite mis-taps.
+
+Removed "Use this source". The remaining button keeps the **same visual as the
+old primary action**: `surfaceContainerHighest` rounded chip with `primary` text
+(previously "Use this candidate" was `subtle = true` — transparent background,
+`onSurfaceVariant` grey — because it was the secondary action). With only one
+action left, it should look like the primary one.
+
+`CandidateCard` loses its `onUseSource` parameter; `applyOverride` now takes a
+non-null `candidateId`, since "pin the source without a candidate" is no longer
+reachable from this screen.
+
+**Rollback status.** The earlier rollback (to v1.19.188 behaviour) was staged
+locally but **never pushed**, and has now been discarded at your request — the
+working tree is back to v1.19.206. Nothing on the remote was affected.
+
+**中文**
+
+你指出：候选列表本身就是「用某个源搜索」的产物 —— 每张卡片的 `sourceId`
+都等于你搜索时用的那个源，所以两个按钮锁定的**是同一个源**：
+
+```
+用此源   → applyOverride(key, sourceId, null)        // 只锁源
+用此候选 → applyOverride(key, sourceId, candidate.id)  // 锁源 + 这一条
+```
+
+区别只在"要不要指定具体候选"。而点「用此源」会把你刚选的这一条丢掉、
+让源再按得分自己挑一次 —— 那与点这一行的意思正好相反。
+两个按钮文案只差一个字并排放着，也容易误点。
+
+已删除「用此源」。保留的那个按钮**沿用原来主操作的视觉**：
+`surfaceContainerHighest` 底色圆角小框 + `primary` 色字。
+（原来「用此候选」是 `subtle = true`，透明底 + `onSurfaceVariant` 灰字，
+因为它是次要动作；现在只剩一个动作，它才是主操作。）
+
+`CandidateCard` 去掉 `onUseSource` 参数；`applyOverride` 的 `candidateId`
+改为非空 —— 从本页已经无法表达"只锁源不锁候选"了。
+
+**回滚状态**：先前那次回滚（退回 v1.19.188 行为）只在本地暂存，
+**从未推送**，现已按你的要求丢弃 —— 工作区回到 v1.19.206。远端未受影响。
+
+---
+
 ## v1.19.206 · build284
 
 ### Build fix: nullable `TrackInfo` used before the null check / 构建修复：判空之前用了可空 track
