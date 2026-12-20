@@ -29,6 +29,92 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.190 · build268
+
+### A second finger no longer inherits the back-gesture pass / 第二根手指不再继承返回手势的放行
+
+**English**
+
+During a transition, a full-screen blocker consumes pointer events so taps cannot
+reach the page underneath. It deliberately lets edge-originated swipes through,
+because that swipe *is* the back gesture.
+
+The test was read from a single pointer: `event.changes.firstOrNull()`, collapsed
+into one `passThrough` boolean covering the whole event. So:
+
+```
+first finger presses at the edge      → passThrough = true
+second finger presses a button mid-screen → same event, same true → allowed through
+```
+
+The second finger inherited the first one's permission, and the tap landed on the
+old page — exactly the cross-page input the blocker exists to prevent.
+
+Permission is now tracked per `PointerId`. Whichever finger started at an edge has
+it; the rest are consumed. The judgement lives in `ShellPointerOwnership`, a plain
+class with no Compose dependency, so it can be driven directly from JVM tests
+instead of copied into them.
+
+One subtlety was found while writing those tests: the set to consume must cover
+**every finger currently down**, not just the ones that changed this frame. A
+finger held motionless generates no change, so a per-frame check silently skipped
+it for that frame — and `consume()` acts per event, so the page underneath saw the
+unconsumed event each time.
+
+### Back to the lyrics page now clears the whole stack / 回到歌词页清空整个导航栈
+
+**English**
+
+Tapping the notification to return to the lyrics page cleared `overlay` and
+`subPage` but not `subPageOrigin`, the recorded "which page did this sub-page come
+from".
+
+Consequence: sitting at Settings → Appearance → Lyrics page and tapping the
+notification left `subPageOrigin = APPEARANCE`. The next sub-page opened from the
+Settings root was then treated as having come from Appearance, so backing out of
+it jumped to Appearance instead of the Settings root — one level off.
+
+The cleanup is now a single `NavState.resetToLyricsRoot()`. Keeping it in the
+state class is the point: `subPageOrigin` was added later and every caller had to
+remember it. Anything new that belongs to the overlay stack now has one place to
+be cleared.
+
+**中文**
+
+转场期间有一层全屏屏蔽，消费指针事件以免点到旧页。它故意放行"从边缘起手的滑动"
+—— 那正是返回手势本身。
+
+判据原先只读一根手指（`event.changes.firstOrNull()`），压成一个覆盖整个事件的
+`passThrough` 布尔。于是：
+
+```
+第一指从边缘按下        → passThrough = true
+第二指按在中央的按钮上  → 同一事件、同一个 true → 被放行
+```
+
+第二根手指继承了第一根的资格，点击落到了旧页 —— 正是这层屏蔽要防的串页。
+
+现在按 `PointerId` 逐根记账：谁从边缘起手谁有资格，其余一律消费。判定放在
+`ShellPointerOwnership` 里（无 Compose 依赖的普通类），JVM 测试可以直接驱动它，
+不必再抄一份。
+
+写测试时发现一个更隐蔽的点：要消费的集合必须覆盖**当前按着的全部手指**，
+而不只是本帧发生变化的那些。手指按住不动时不会产生 change，逐帧判的话那一帧
+就漏拦了 —— 而 `consume()` 是逐事件生效的，旧页每帧都会收到。
+
+点通知回歌词页时，原先只清 `overlay` 与 `subPage`，没清 `subPageOrigin`
+（记录的"这个二级页是从哪进来的"）。
+
+后果：停在 设置 → 外观 → 歌词页 时点通知，`subPageOrigin` 仍留着 `APPEARANCE`。
+之后从设置一级页点进任意二级页，会被当成"从外观进来的"，返回时跳到外观页
+而不是一级页 —— 层级差了一格。
+
+清理动作现在统一到 `NavState.resetToLyricsRoot()`。放在状态类里才是重点：
+`subPageOrigin` 是后来才加的，每个调用方都得记得清它。以后再有属于覆盖栈的
+新状态，也有了唯一该清的地方。
+
+---
+
 ## v1.19.189 · build267
 
 ### Forced cache writes now respect the cache epoch / 强制来源缓存写入接入代号保护

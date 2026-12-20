@@ -319,7 +319,7 @@ class MainActivity : ComponentActivity() {
  * 任何时候都能用返回键立刻回到歌词页。
  */
 @Stable
-private class NavState {
+internal class NavState {
     /** 当前覆盖在最上层的页面；null = 只显示歌词页。 */
     var overlay by mutableStateOf<Overlay?>(null)
     /** 设置二级页；非空时覆盖在设置一级页之上。 */
@@ -359,6 +359,50 @@ private class NavState {
 
     /** 是否有任何覆盖层（决定返回键是否拦截）。 */
     val hasOverlay: Boolean get() = subPage != null || overlay != null
+
+    /**
+     * 一次退回歌词页根层：清空**全部**覆盖状态（v1.19.190）。
+     *
+     * ## 为什么需要统一入口
+     *
+     * 修复前"回到歌词页"是散落的手工赋值。唯一的调用点是这样写的：
+     *
+     * ```kotlin
+     * nav.overlay = null
+     * nav.subPage = null          // ← subPageOrigin 漏了
+     * ```
+     *
+     * 漏掉的后果很具体：用户停在「设置 → 外观 → 歌词页」这条二级页链上
+     * 点了通知。`subPageOrigin` 仍留着 `APPEARANCE`，于是下一次从设置
+     * 一级页点进某个二级页时，那个**陈旧的来源**会被当成"从外观进来的"
+     * → 返回时跳到外观页而不是设置一级页。层级跳了一格。
+     *
+     * 这不是"再加一行就好"的问题：`NavState` 会继续长出新的子页状态
+     *（最近一次是 `subPageOrigin`），每一个都要求调用方记得清理 ——
+     * 漏一个就是一个只在特定路径下出现的层级错乱。所以清理动作
+     * 必须收进这个类，由它负责"什么算覆盖状态的完整集合"。
+     *
+     * ## 不清什么
+     *
+     * 只清**导航栈**。以下一律不动：
+     *
+     * | 不该清 | 为什么 |
+     * | --- | --- |
+     * | `SettingsStore` 里的设置 | 用户的持久化选择，与当前在哪个页面无关 |
+     * | 歌词缓存（`LyricRepository`） | 清一次要重新联网，代价与导航无关 |
+     * | 播放状态（`PlaybackMonitor`） | 正在播的歌不会因为点通知就变 |
+     * | `lastNavWasForward` | 由下一次导航显式赋值；这里清掉会让转场方向失去依据 |
+     *
+     * 最后一条特别说明：`lastNavWasForward` 看着像"导航状态"，但它
+     * **不是**栈的一部分 —— 它描述的是"上一次目标变化的方向"，
+     * 必须在真正发生下一次跳转时由那个跳转自己设置。在这里重置
+     * 会让紧随其后的返回动画选错方向。
+     */
+    fun resetToLyricsRoot() {
+        overlay = null
+        subPage = null
+        subPageOrigin = null
+    }
 
     fun openSettingsDirectory() {
         overlay = Overlay.SETTINGS
@@ -457,7 +501,14 @@ private class NavState {
 }
 
 /** 可从歌词页进入的覆盖页。 */
-private enum class Overlay { SOURCES, SETTINGS }
+/**
+ * 覆盖在最上层的页面类型。
+ *
+ * v1.19.190：从 `private` 改为 `internal` —— `NavState` 也一并放开，
+ * 让 `NavStateResetTest` 能直接驱动生产类而不是抄一份逻辑
+ *（任务书 9.1）。两者都是模块内部类型，不扩大公开 API。
+ */
+internal enum class Overlay { SOURCES, SETTINGS }
 
 /**
  * 应用主体。
@@ -485,8 +536,9 @@ private fun MainScaffold(
      */
     LaunchedEffect(gotoLyricsTick) {
         if (gotoLyricsTick > 0) {
-            nav.overlay = null
-            nav.subPage = null
+            // v1.19.190：改为统一入口。先前是手写 `overlay = null` +
+            // `subPage = null`，漏掉 `subPageOrigin` —— 详见 resetToLyricsRoot 的 KDoc。
+            nav.resetToLyricsRoot()
         }
     }
 
@@ -866,7 +918,13 @@ private fun MainScaffold(
 }
 
 /** 覆盖层的动画目标态（v1.19.48）。None 表示只显示歌词页。 */
-private sealed interface ShellTarget {
+/**
+ * 转场目标（决定哪两个页面参与这一次转场）。
+ *
+ * v1.19.190：从 `private` 改为 `internal`，理由同 [Overlay] ——
+ * `NavState.peekBack()` 返回它，测试要能断言"返回会落到哪一层"。
+ */
+internal sealed interface ShellTarget {
     data class Sub(val page: SettingsPage) : ShellTarget
     data object SettingsHome : ShellTarget
     data object Sources : ShellTarget

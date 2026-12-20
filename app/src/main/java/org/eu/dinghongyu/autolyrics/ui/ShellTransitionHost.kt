@@ -227,11 +227,18 @@ internal fun <T> ShellTransitionHost(
         // 判据是**结构证据**：舞台来自手势（`cur.gesture`）且装的目标就是新 target。
         // 只有手势提交会产生这种组合 —— 点击导航的舞台 `gesture` 恒为 false。
         //
-        // ⚠️ 不能用 `controller.consumeHandoff()` 当主判据：它有过期时间（防泄漏），
-        // 过期后会返回 false，那时会把一次提交误判成点击导航 → 动画完整重播
-        // 一遍（v1.22.3 的老病）。这里只把它**消费掉**，避免标记长期残留。
+        // ## v1.19.190：不再有 handoff 标志位
+        //
+        // 这里原先调 `controller.consumeHandoff()`（裸调、丢弃返回值），
+        // 连同 `HANDOFF_TTL_MS` / `handoffAt` 一起清掉了。
+        //
+        // 它们是历史遗留：v1.22.3 用"一次性标志位"识别手势提交，后来改为
+        // 上面这行结构判据。结构判据更强 —— 它每帧由舞台内容重新推导，
+        // 没有"标记忘记复位 / 过期误判"的窗口。标志位留着只是噪音：
+        // 一个没人读的返回值 + 一个只服务于该返回值的时间窗口。
+        //
+        // 因此现在**只有一处**判据，不存在"注释说甲、代码用乙"的分裂。
         if (cur.gesture && cur.from != null && cur.to == target && cur.from != target) {
-            controller.consumeHandoff()
             // 收拢成一页：此刻 sep=0，离开页在 +W（屏外）、目标页在 0 ——
             // 收拢后目标页仍在 0（静止态不看 sep）→ 像素相同，晚一帧不可见。
             stage = Stage(from = null, to = target, forward = false)
@@ -445,6 +452,20 @@ internal fun <T> ShellTransitionHost(
         //
         // 只放行「从屏幕边缘起始的滑动」（那正是返回手势本身），其余全消费。
         // 手指按在屏幕边缘往外滑时物理上不可能同时点按钮，所以放行不引入串页。
+        //
+        // ## v1.19.190：逐指针判定（修多指穿透）
+        //
+        // 改前这里只读 `event.changes.firstOrNull()`，把整个事件压成**一个**
+        // `passThrough` 布尔。后果是第二根手指继承第一根的放行资格：
+        //
+        // ```
+        // 第一指从边缘按下 → passThrough = true
+        // 第二指按在中央按钮 → 同一事件、同一 true → 放行 → 打到旧页
+        // ```
+        //
+        // 现在每根手指各自记账（[ShellPointerOwnership]），谁从边缘起手
+        // 谁才有资格。判定逻辑抽在纯类里，可被 JVM 测试直接驱动 ——
+        // 写在 `awaitPointerEventScope` 里是测不到的。
         if (controller.isBusy) {
             Box(
                 Modifier
@@ -452,28 +473,46 @@ internal fun <T> ShellTransitionHost(
                     .testTag(blockerTestTag)
                     .clearAndSetSemantics { }
                     .pointerInput(Unit) {
+                        // 每次进入这个 pointerInput 都是一段新的手势会话，
+                        // 所以状态可以就地创建，不必 remember 到组合层。
+                        val ownership = ShellPointerOwnership()
                         awaitPointerEventScope {
-                            var passThrough = false
-                            var sampled = false
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: continue
 
-                                // 手势结束必须复位，否则第二次手势沿用旧结论 → 串页
-                                if (event.changes.all { !it.pressed }) {
-                                    sampled = false
-                                    passThrough = false
-                                    continue
-                                }
-                                if (!sampled) {
-                                    sampled = true
-                                    passThrough = ShellEdgePass.isEdgeStart(
-                                        x = change.position.x,
-                                        screenWidth = size.width.toFloat(),
+                                // 投影成平台无关的样本（见 PointerSample 的 KDoc）。
+                                // `previousPressed` 用来识别 down 那一帧 ——
+                                // 只有它才可能获得穿透资格。
+                                val samples = event.changes.map {
+                                    PointerSample(
+                                        id = it.id.value,
+                                        x = it.position.x,
+                                        pressed = it.pressed,
+                                        previousPressed = it.previousPressed,
                                     )
                                 }
-                                if (passThrough) continue
-                                event.changes.forEach { it.consume() }
+
+                                val toConsume = ShellPointerOwnership.resolve(
+                                    ownership,
+                                    samples,
+                                    size.width.toFloat(),
+                                )
+                                // `toConsume` 是"当前按着的全部被拦手指"，
+                                // 可能含本帧没有对应 change 的 id（那根手指
+                                // 没动）。对它们消费没有对应对象，所以这里
+                                // 逐个比对再消费 —— 见 resolve 的 KDoc。
+                                if (toConsume.isNotEmpty()) {
+                                    event.changes.forEach { change ->
+                                        if (change.id.value in toConsume) change.consume()
+                                    }
+                                }
+
+                                // 手势全部结束 → 清表。理论上 resolve 已逐个
+                                // release 过，这里只是防御性收尾，避免任何
+                                // 漏网的 id 长期占位。
+                                if (event.changes.all { !it.pressed }) {
+                                    ownership.clear()
+                                }
                             }
                         }
                     },

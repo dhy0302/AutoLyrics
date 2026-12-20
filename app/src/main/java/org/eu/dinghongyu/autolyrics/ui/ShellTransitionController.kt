@@ -66,28 +66,44 @@ import org.eu.dinghongyu.autolyrics.ui.theme.StyleTokens
  * | 松手取消 | [cancel] | 从当前值弹回 1 |
  * | 点击导航 | [playEnter] | 从 1 tween 到 0，再切页 |
  *
- * # `handoff`：为什么需要一个额外标志位
+ * # 手势提交靠「结构证据」识别，不靠标志位（v1.19.190 清理）
  *
- * v1.22.3 修的是「返回时动画播两遍」。
+ * v1.22.3 修的是「返回时动画播两遍」。当时的做法是给"这一帧的切换"
+ * 一个只被消费一次的标记 `handoff`：`commit` 置位 → Host 下一帧消费。
  *
- * [commit] 结束时会调 `nav.back()` 改目标，而 `ShellTransitionHost`
- * 是在**下一帧重组**时才知道目标变了。那时如果只靠 `isSettling`
- * 判断"这次是手势提交、不该再播动画"，会遇到一个必败的时序：
+ * ## 它为什么已经被取代
  *
+ * 后来 Host 改成了**结构性判据**（见 `ShellTransitionHost` 的
+ * 「路径一：手势提交」）：
+ *
+ * ```kotlin
+ * if (cur.gesture && cur.from != null && cur.to == target && cur.from != target)
  * ```
- * 协程内：animateTo(0) → onSettled() → isSettling = false
- *                                   ↑ 这里就翻了
- * 下一帧：Host 读 isSettling == false → 当成普通点击 → 又播一遍
- * ```
  *
- * 把 `isSettling = false` 提前到 `onSettled()` **之前**也没用 ——
- * 那会让 Host 更早看到 false。真正的解法是给"这一帧的切换"
- * 一个**只被消费一次**的标记：[handoff]。
+ * 这组条件只有手势提交能产生 —— 点击导航的舞台 `gesture` 恒为 false。
+ * 它比标志位**更强**：标志位会被协程取消、Activity 重建、连续导航打乱，
+ * 而结构证据每一帧都由舞台当下的真实内容重新推导，没有"忘记复位"的窗口。
  *
- * Host 在 `LaunchedEffect` 里调 [consumeHandoff]，拿到 true 就
- * 只把 `displayed` 换掉 —— **不播动画**，也不动 `sep`（v1.22.7）。
- * 这两步在同一帧完成，所以复位那个跳变不可见：换页后"当前页"已是新页，
- * `sep` 归 1 只是让 `x = +W·(1-1) = 0`，位置没动。
+ * ## v1.19.190 删掉了什么
+ *
+ * 清理前 `handoff` 还留着三层残留，全都是死的：
+ *
+ * | 残留 | 为什么是死的 |
+ * | --- | --- |
+ * | `HANDOFF_TTL_MS` + `handoffAt` | 只用于 `consumeHandoff()` 的**返回值**，而整个仓库没有任何调用点使用那个返回值 |
+ * | `consumeHandoff()` 的 Boolean 返回 | 唯一调用点 `ShellTransitionHost:234` 裸调、丢弃结果 |
+ * | `snapToRest()` | 全仓库零调用 |
+ *
+ * 更糟的是**注释仍把它写成关键判据**（本类原来的「为什么需要一个额外标志位」
+ * 整节），而 Host 那边的注释早已写明"不能用它当主判据"。两处描述互相矛盾，
+ * 后来者读哪一个都会形成错误认知 —— 这正是要清理它的真正理由，
+ * 不是"零引用所以删掉"。
+ *
+ * ## 现在保留什么
+ *
+ * 一个**纯清理函数** `clearGestureHandoff()`：`finishImmediately()` 里调用，
+ * 语义是"首帧组合时把可能残留的手势状态清干净"。它不参与任何判断，
+ * 也不再有 TTL —— 一个只写不读的标记不需要过期时间。
  */
 @Stable
 class ShellTransitionController {
@@ -113,33 +129,17 @@ class ShellTransitionController {
         private set
 
     /**
-     * 「本次目标变化由手势提交造成」的一次性标记（v1.22.3）。
+     * 「本次目标变化由手势提交造成」的**纯状态标记**（v1.22.3 引入，
+     * v1.19.190 降级为只写不读）。
      *
-     * [commit] 收尾时置 true；`ShellTransitionHost` 在 `LaunchedEffect`
-     * 里调 [consumeHandoff] 消费它。见类注释中「为什么需要一个额外标志位」。
+     * ⚠️ **不要用它做任何判断**。手势提交的识别已经交给 Host 的结构性判据
+     *（舞台的 `gesture` / `from` / `to` 三项比对），那个判据没有时序窗口。
      *
-     * ⚠️ 这个标记替换了旧版的 `isSettling`。后者在 `onSettled()` 之后
-     * 就必须立刻翻 false（否则交互锁会一直挂着），而 Host 要到**下一帧**
-     * 才读到它 —— 两人生命周期差一帧，那一帧正好是「动画重播」的藏身处。
+     * 保留这个字段只为一件事：`finishImmediately()` 里有地方可以显式清掉它，
+     * 让"首帧组合时清干净一切残留"这句话有具体落点。它不参与读取，
+     * 因此也没有过期时间的需要 —— 见类注释「手势提交靠结构证据识别」。
      */
     private var handoff = false
-
-    /**
-     * [handoff] 的**失效时刻**（`SystemClock.uptimeMillis()`）。
-     *
-     * ## 为什么需要过期
-     *
-     * `handoff` 的正常生命周期只有一帧：commit 置位 → 下一帧 Host 消费。
-     *
-     * 但如果 commit 之后 `target` 连续变化（用户在 300ms 内又点了一次返回），
-     * Host 的 `LaunchedEffect` 会被**取消**，标记就没被消费而留在 true。
-     * 那之后**任意一次**点击导航都会被误判成"动画已播完"，
-     * 直接硬切换页、完全不播动画 —— 一个静默的、很难复现的缺陷。
-     *
-     * 加一个宽限期：超过 [HANDOFF_TTL_MS] 未消费就视为失效。
-     * 取 1 秒远大于一帧、又远小于"下一次用户操作"的正常间隔。
-     */
-    private var handoffAt = 0L
 
     /** 本次返回是否由边缘滑动手势发起（`EDGE_NONE` = 返回键）。 */
     var isGestureDriven by mutableStateOf(false)
@@ -275,8 +275,12 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
             // ⚠️ 顺序至关重要：先置标记，再切页。
             // 反过来的话 `nav.back()` 引起的重组可能先发生（Compose 允许
             // 在同一个协程恢复点内推进状态观察），Host 就会漏掉标记。
+            //
+            // v1.19.190：这个标记已降级为**只写不读**（见 [handoff] 的说明）。
+            // 保留写入是因为"提交后标记已置位"仍是对状态的如实记录，
+            // 且 `finishImmediately()` 需要它作为清理对象。
+            // 真正的换页判据在 Host 那边，由舞台结构推导。
             handoff = true
-            handoffAt = android.os.SystemClock.uptimeMillis()
             onSettled()
 
             // ⚠️ 这里**不能**写 `_sep = 1f`（见上面的说明）。
@@ -300,18 +304,20 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
 }
 
     /**
-     * 消费「本次切换已经由手势播完」的标记（v1.22.3）。
+     * 清掉手势提交留下的标记（v1.19.190）。
      *
-     * 只在 `ShellTransitionHost` 的 `LaunchedEffect` 里调用一次；
-     * 消费后自动复位，所以后续的点击导航仍会正常播转场。
+     * ## 它不参与任何判断
      *
-     * 超过 [HANDOFF_TTL_MS] 未消费的标记视为失效（见 [handoffAt] 的说明）。
+     * 手势提交的识别在 `ShellTransitionHost` 里靠舞台结构：
+     * `cur.gesture && cur.from != null && cur.to == target && cur.from != target`。
+     * 那组条件每一帧都从舞台当下的真实内容重新推导，不存在"标记忘记复位"
+     * 的窗口，所以这里不需要（也不该）保留任何返回值或过期时间。
+     *
+     * 唯一调用点是 [finishImmediately] —— 首帧组合时把可能残留的手势状态
+     * 清干净。没有调用点会读它的结果，所以返回类型是 `Unit`。
      */
-    fun consumeHandoff(): Boolean {
-        if (!handoff) return false
+    fun clearGestureHandoff() {
         handoff = false
-        val age = android.os.SystemClock.uptimeMillis() - handoffAt
-        return age in 0..HANDOFF_TTL_MS
     }
 
     /**
@@ -357,8 +363,7 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
      * 否则从上一个残留值开始播会跳。
      *
      * ⚠️ 结束时**不**复位 `_sep`。复位由 `ShellTransitionHost` 在
-     * `consumeHandoff()` 分支里完成 —— 那里与"换页"
-     * 同帧执行，才不会让旧页闪回。
+     * 换页那一步完成 —— 只有那里与"换页"同帧执行，才不会让旧页闪回。
      */
     fun playEnter(scope: CoroutineScope, onSettled: () -> Unit) {
         job?.cancel()
@@ -377,29 +382,17 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
         }
     }
 
-    /**
-     * 把 `sep` 置回静止值 1（v1.22.3，v1.22.7 保留但**只给手势分支用**）。
+    /*
+     * v1.19.190：`snapToRest()` 已删除。
      *
-     * ## 为什么只有手势分支需要它
+     * 它全仓库**零调用**。KDoc 描述的是"手势分支必须复位 sep"，
+     * 而那条复位实际由 `ShellTransitionHost` 在换页时直接写 sep 完成。
+     * 留着一个没人调用、注释却在解释"必须在这里做"的函数，
+     * 只会让人以为复位有两条路径，进而可能去掉对的那一条。
      *
-     * 主槽装的是谁，决定了静止态需要哪个 `sep`：
-     *
-     * | 分支 | 主槽装 | 公式 | 静止要求 |
-     * | --- | --- | --- | --- |
-     * | 点击 | 进入页 | `-W·sep` | `sep = 0` |
-     * | 手势 | 离开页 | `+W·(1-sep)` | `sep = 1` |
-     *
-     * 点击分支里 `sep` 由 `animateTo(0)` 走到 0，本来就正确，
-     * **不要**在这里复位 —— 复位会让 overlay（离开页）跳回屏幕正中，
-     * 闪一下旧页。见 `ShellTransitionHost` 里 `playEnter` 收尾的说明。
-     *
-     * 手势分支里 `sep` 也是 0（`commit` 走到 0），但提交后主槽换成
-     * 上一级、公式变成 `+W·(1-sep)`，sep=0 会给 `+W`（屏幕外）——
-     * 所以**必须**在这里复位成 1，让新页落在 0 位。
+     * 手势提交后的 sep 复位现在只有一处：Host 的换页分支。
+     * 见 `ShellTransitionHost` 的「路径一：手势提交」。
      */
-    fun snapToRest() {
-        _sep = 1f
-    }
 
     /**
      * 立即结束（首次组合时把画面摆正，并清掉一切残留状态）。
@@ -430,9 +423,12 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
         isBusy = false
         isGestureDriven = false
         // 首次组合时若还残留着手势标记（理论上不该有，但 Activity 重建
-        // 复用了同一个 controller 实例时会），必须清掉，否则第一下点击
-        // 导航会被误判成"动画已播完"而直接硬切。
-        handoff = false
+        // 复用了同一个 controller 实例时会），必须清掉。
+        //
+        // v1.19.190：改为调 [clearGestureHandoff]。这个标记已不参与判断，
+        // 但"首帧清干净一切残留"这句话仍然需要具体的落点 —— 否则它只是
+        // 一句注释，而不是一条被执行的约束。
+        clearGestureHandoff()
     }
 
     /** 供测试读取。 */
@@ -452,17 +448,19 @@ fun commit(scope: CoroutineScope, onSettled: () -> Unit) {
     }
 
     companion object {
+        /** 手势起手于屏幕左边缘。 */
         const val EDGE_LEFT = 0
+
+        /** 手势起手于屏幕右边缘。 */
         const val EDGE_RIGHT = 1
+
+        /** 不是边缘手势（返回键、点击导航）。 */
         const val EDGE_NONE = 2
 
-        /**
-         * [consumeHandoff] 的宽限期（毫秒）。
-         *
-         * 正常生命周期只有**一帧**（约 16ms），这里给到 1 秒是因为
-         * 低端机在 GC 或主线程繁忙时可能把一帧拖到几百毫秒；
-         * 而它仍然远小于"用户下一次主动操作"的间隔，所以不会误吞后续切换。
-         */
-        private const val HANDOFF_TTL_MS = 1_000L
+        // v1.19.190：`HANDOFF_TTL_MS` 已删除。
+        //
+        // 它只服务于 `consumeHandoff()` 的返回值，而那个返回值从未被使用
+        //（唯一调用点裸调后丢弃）。手势提交现在靠 Host 的舞台结构判据识别，
+        // 不需要任何时间窗口 —— 见类注释「手势提交靠结构证据识别」。
     }
 }
