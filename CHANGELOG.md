@@ -29,6 +29,111 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.201 · build279
+
+### Overlay drag: stop discarding sub-pixel movement, cache screen metrics / 悬浮窗拖动：不再丢弃亚像素位移，缓存屏幕度量
+
+**English**
+
+Two independent causes behind the same complaint: the desktop-lyrics window "can
+be dragged, but it does not follow your finger". Neither was visible in a code
+read — both are arithmetic and call-frequency problems, so they show up only as
+a feel defect, never as an exception.
+
+**1. Sub-pixel movement was thrown away every frame**
+
+`LayoutParams.x/y` are `Int` (pixels), while Compose's `detectDragGestures`
+hands over a `Float` delta every frame. The code was:
+
+```kotlin
+params.x += dx.toInt()   // Float.toInt() truncates toward zero
+params.y += dy.toInt()
+```
+
+The leftover fraction was discarded, not carried forward:
+
+| Finger delta per frame | Window moved | Result |
+| --- | --- | --- |
+| 0.8 px | **0 px** | slow drag does nothing at all |
+| 2.6 px | 2 px | loses 0.6 px × 60 frames = 36 px |
+| −0.6 px | **0 px** | same freeze in the reverse direction |
+
+That is why the window feels worst when you try to fine-tune its position and
+fine when you fling it. `OverlayDragAccumulator` now keeps the remainder across
+frames so total finger travel and total window travel stay equal (within the
+final < 1 px still pending). `roundToInt()` was rejected on purpose: it moves an
+extra pixel for every 0.5 px and drifts monotonically over a long drag.
+
+Frames where the accumulator has not yet reached 1 px return `Step.isZero`, and
+`moveBy` returns early — no clamping, no `updateViewLayout`. During a slow drag
+that is most frames.
+
+**2. Three `currentWindowMetrics` calls per drag frame**
+
+`clampWithinScreen()` runs on every `moveBy` (it ends with an unconditional
+`updateLayout()`), and it fetched the screen size and navigation-bar insets from
+three separate `WindowManager.currentWindowMetrics` accesses. That call is not a
+local field — it is a round trip to `WindowManagerService`. At 60–120 fps this
+was 180–360 main-thread binder round trips per second, queued in front of the
+gesture events that caused them.
+
+`ScreenMetricsCache` now serves all three values from one snapshot with a 500 ms
+TTL. The TTL is not laziness: a rotation or split-screen resize would be caught
+by an invalidate, but **auto-hiding the navigation bar does not raise any
+callback we observe**, so a hard staleness bound is the only safe fallback. The
+previous three helpers (`screenWidthPx`/`screenHeightPx`/`navBarInsets`) are
+deleted rather than kept, so nothing can quietly bypass the cache later. They
+also carried a subtler risk now gone: three reads could straddle a navigation-bar
+visibility change and yield a width and height from two different layouts.
+
+**Tests.** Both behaviour changes are guarded by JVM unit tests
+(`OverlayDragAccumulatorTest`, `ScreenMetricsCacheTest`). The important ones are
+falsifying: `0.4 px × 10 frames` must total 4 px (truncation gives 0), and 60
+cached reads must cause exactly one real load. Without those, a future
+"simplification" back to `toInt()` or to an uncached read would compile, pass
+everything, and silently restore the defect.
+
+**中文**
+
+同一条反馈（桌面歌词「能拖动，但不太跟手」）背后是两个独立成因。两者都不是读代码
+能一眼看出来的类型 —— 一个是算术截断，一个是调用频率，都只表现为手感缺陷，
+不会抛异常。
+
+**1. 每帧丢弃亚像素位移**
+
+`LayoutParams.x/y` 是 `Int`（像素），而 Compose 的 `detectDragGestures` 每帧给的是
+`Float` 位移。原来的写法是 `params.x += dx.toInt()` —— `Float.toInt()` 向零截断，
+零头**直接消失、不带入下一帧**。于是手指每帧走 0.8px 时窗口一米都不动；
+走 2.6px 时只走 2px，60 帧少走 36px；反向 −0.6px 同样卡死。
+
+这就是「慢慢拖没反应、一把甩很顺」的原因。现在 `OverlayDragAccumulator` 把零头
+跨帧保留，手指总位移与窗口总位移严格守恒（只差最后那不足 1px 的余量）。
+刻意**不用** `roundToInt()`：它每 0.5px 就多走 1px，方向恒定，长距离拖动会持续漂移。
+
+累积还不足 1px 的帧返回 `Step.isZero`，`moveBy` 直接 early return —— 不夹边界、
+不提交布局。慢速拖动时绝大多数帧都是这种帧。
+
+**2. 每个拖动帧三次 `currentWindowMetrics`**
+
+`clampWithinScreen()` 在每次 `moveBy` 里都跑（末尾无条件 `updateLayout()`），
+而它分三次访问 `WindowManager.currentWindowMetrics` 取屏宽、屏高、导航栏 insets。
+这个调用不是本地字段，是要往 `WindowManagerService` 走一趟的。60~120fps 下
+**每秒 180~360 次主线程 Binder 往返**，全排在自己触发的手势事件前面。
+
+现在 `ScreenMetricsCache` 用一次快照供这三个值，TTL 500ms。TTL 不是偷懒：
+旋转、分屏改尺寸都能靠事件失效，但**导航栏自动隐藏不会产生我们能观察到的回调**，
+一个硬性的陈旧上限是唯一可靠的兜底。原来那三个私有函数
+（`screenWidthPx`/`screenHeightPx`/`navBarInsets`）直接删掉而不是留着，
+免得以后又有人绕过缓存。顺带消除一个隐患：三次读取可能跨在导航栏显隐之间，
+拿到「宽度和高度分别来自两种布局」的自相矛盾度量。
+
+**测试**：两处改动都由 JVM 单测守住（`OverlayDragAccumulatorTest`、
+`ScreenMetricsCacheTest`）。关键是那几条**证伪型**用例：`0.4px × 10 帧` 必须等于
+4px（截断实现会是 0），60 次缓存读取必须只触发 1 次真实查询。没有它们，
+将来一次「简化」改回 `toInt()` 或不走缓存，照样编译通过、测试全绿，缺陷悄悄复活。
+
+---
+
 ## v1.19.200 · build278
 
 ### Dead `SettingsPage.summary` removed / 删除 `SettingsPage.summary` 死代码

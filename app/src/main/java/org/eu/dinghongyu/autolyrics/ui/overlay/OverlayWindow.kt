@@ -99,6 +99,11 @@ class OverlayWindow(private val context: Context) {
         params.y = startY
         // 记下基线，避免 show 之后第一次 moveBy 就误报一次"变化"
         lastPersistedY = startY
+        // v1.19.201：新窗口刚 attach，度量可能已经与上一轮不同（期间转过屏 /
+        // 改过分屏比例）。不能让上一轮的缓存跨窗口生效 —— 那会让
+        // 「关掉再打开」后的边界按旧屏幕算。残差同理归零。
+        dragAccumulator.reset()
+        metricsCache.invalidate()
 
         val composeView = ComposeView(context)
         // 必须先绑定生命周期宿主，再 setContent，否则 Compose 拿不到状态保存机制
@@ -187,8 +192,44 @@ class OverlayWindow(private val context: Context) {
     }
 
     fun moveBy(dx: Float, dy: Float) {
-        params.x += dx.toInt()
-        params.y += dy.toInt()
+        // ⭐⭐ v1.19.201：位移零头必须**跨帧累积**，不能每帧向零截断丢弃。
+        //
+        // ## 修复前（用户反馈：「很难被拖动，但可以被拖动，就是不太跟手」）
+        //
+        // ```kotlin
+        // params.x += dx.toInt()   // Float.toInt() = 向零截断
+        // params.y += dy.toInt()
+        // ```
+        //
+        // `dx` 是 Compose 逐帧给出的 Float 位移，而 `LayoutParams.x/y` 是 Int。
+        // 截断后每帧丢掉的零头**直接消失**，不会带到下一帧：
+        //
+        // | 手指每帧位移 | 修复前窗口移动 | 后果 |
+        // | --- | --- | --- |
+        // | 0.8 px | **0** | 慢速拖完全不动 |
+        // | 2.6 px | 2 px | 每帧丢 0.6 px，60 帧少走 36 px |
+        // | −0.6 px | **0** | 反向同样卡住 |
+        //
+        // 所以症状是"**越慢拖越不灵**"：手指快速滑反而正常，
+        // 想微调位置时窗口纹丝不动 —— 这正是"不跟手"的观感来源。
+        //
+        // ## 为什么不是四舍五入
+        //
+        // `roundToInt()` 会把 0.5 变成 1，是**凭空多走**，误差方向恒定
+        // ⇒ 拖动距离越长漂移越多。累积残差才是守恒的。
+        //
+        // 具体算术在 [OverlayDragAccumulator]（纯类，有单测锁住守恒性）。
+        val step = dragAccumulator.consume(dx, dy)
+        params.x += step.x
+        params.y += step.y
+        // 本帧累积不足 1 px ⇒ 位置**根本没变** ⇒ 不必走 clamp + updateLayout。
+        //
+        // 这一步不只是省开销：`clampWithinScreen()` 要查屏幕度量、
+        // `updateLayout()` 是跨进程调用。慢速拖动时绝大多数帧都是
+        // `step` 为零 —— 早期返回能让这些帧直接归零成本，
+        // 而不是"位置没变但还是跑了一整套窗口刷新"。
+        if (step.isZero) return
+
         clampWithinScreen()
         // ⭐⭐ v1.20.5（第十一轮 P0）：**拖动时必须记录位置**。
         //
@@ -244,6 +285,26 @@ class OverlayWindow(private val context: Context) {
 
     /** 上次已持久化的 y（避免每次 moveBy 都重复写设置）。 */
     private var lastPersistedY: Int = Int.MIN_VALUE
+
+    /**
+     * 拖动位移的小数残差（v1.19.201）。
+     *
+     * 见 [moveBy] 里的说明与 [OverlayDragAccumulator] 本身。
+     * 生命周期跟随本窗口对象：`hide()` → `show()` 会重建，天然清空。
+     */
+    private val dragAccumulator = OverlayDragAccumulator()
+
+    /**
+     * 屏幕度量的短时缓存（v1.19.201）。
+     *
+     * 修复前每帧三次 `currentWindowMetrics` 查询（两次 bounds + 一次 insets），
+     * 拖动 60fps 就是每秒 180 次主线程 Binder 往返。见 [ScreenMetricsCache]。
+     *
+     * 500ms 的依据也写在那个类的 KDoc 里 —— 简述：屏幕尺寸/导航栏
+     * 不可能在一帧内变，但**导航栏自动隐藏**不会触发配置变更，
+     * 所以不能只靠事件失效，必须有个兜底的陈旧上限。
+     */
+    private val metricsCache = ScreenMetricsCache(ttlMs = 500L)
 
     /**
      * 落盘的最小位移（px）。
@@ -317,7 +378,12 @@ class OverlayWindow(private val context: Context) {
         val v = view ?: return
         val viewHeight = v.height
         if (viewHeight <= 0) return
-        val height = screenHeightPx()
+        // v1.19.201：改走缓存。这个函数由 onLayoutChange 触发（不是逐帧），
+        // 本身开销不高，但共用同一条度量路径能保证"救援"与"夹边界"
+        // 用的是**同一份**屏幕尺寸 —— 否则两者可能对"屏高"有不同理解，
+        // 出现"clamp 认为没越界、rescue 认为越界"的循环抖动。
+        val height = metricsCache.get(android.os.SystemClock.uptimeMillis(), ::readMetrics)?.height
+            ?: return
         if (height <= 0) return
 
         // 窗口顶边 >= 屏高（整窗在下方之外）或 底边 <= 0（整窗在上方之外）
@@ -355,15 +421,39 @@ class OverlayWindow(private val context: Context) {
         val viewHeight = v.height
         if (viewHeight <= 0) return
 
-        val width = screenWidthPx()
-        val height = screenHeightPx()
+        // ⭐⭐ v1.19.201：三个度量**一次取完并缓存**。
+        //
+        // ## 修复前
+        //
+        // ```kotlin
+        // val width = screenWidthPx()    // currentWindowMetrics ①
+        // val height = screenHeightPx()  // currentWindowMetrics ②
+        // val nav = navBarInsets()       // currentWindowMetrics ③
+        // ```
+        //
+        // 三次独立查询，而本函数在**拖动的每一帧**被调用（见 moveBy 末尾的
+        // updateLayout）。60~120fps ⇒ 每秒 180~360 次主线程上的
+        // `WindowManagerService` 往返 —— 手势事件排在自己触发的度量查询后面，
+        // 表现就是"拖得动但跟不上手指"。
+        //
+        // ## 现在
+        //
+        // 一次 [metricsCache.get]，500ms 内复用。屏幕尺寸在一帧之内不可能变化，
+        // 所以拖动期间实际查询次数从"每帧 3 次"降到"每次拖动 3~4 次"。
+        //
+        // ⚠️ 注意**不能**把度量提到 `moveBy` 外面算一次就存着：
+        // 旋转 / 分屏 / 导航栏自动隐藏都会让它变，而那三个时机不一定经过
+        // 本类的任何方法。TTL 是这里唯一可靠的兜底。
+        val metrics = metricsCache.get(android.os.SystemClock.uptimeMillis(), ::readMetrics)
+            ?: return
+        val width = metrics.width
+        val height = metrics.height
         if (width <= 0 || height <= 0) return
 
         // 物理可绘制范围。API 30+ 的 currentWindowMetrics.bounds 恒为 (0,0,w,h)；
         // 低版本退回 (0,0,realSize)。把原点显式传进纯函数，
         // 而不是在内部写死 0 —— 将来若改成多窗口/画中画只需改这里。
-        // 只取导航栏（底部 + 横屏侧边）。状态栏与挖孔**不参与** —— 见 navBarInsets 的 KDoc。
-        val nav = navBarInsets()
+        // 只取导航栏（底部 + 横屏侧边）。状态栏与挖孔**不参与** —— 见 readMetrics。
 
         val result = OverlayBounds.compute(
             boundsLeft = 0,
@@ -375,9 +465,9 @@ class OverlayWindow(private val context: Context) {
             viewHeight = viewHeight,
             currentX = params.x,
             currentY = params.y,
-            navBarBottomPx = nav[2],
-            navBarLeftPx = nav[0],
-            navBarRightPx = nav[1],
+            navBarBottomPx = metrics.navBarBottom,
+            navBarLeftPx = metrics.navBarLeft,
+            navBarRightPx = metrics.navBarRight,
         )
 
         if (result.y != params.y || result.x != params.x) {
@@ -387,45 +477,51 @@ class OverlayWindow(private val context: Context) {
         }
     }
 
-
     /**
-     * 只取**系统导航栏**占用的空间（v1.20.7，第十轮任务二）。
+     * 真正去查一次 WindowManager（v1.19.201）。
      *
-     * ## 与已删除的 [旧 realInsets] 的区别
+     * 这是**唯一**碰 `currentWindowMetrics` 的地方 —— 三个度量在同一次
+     * 调用里取完，保证它们来自同一时刻的快照。
      *
-     * 旧实现取 `systemBars() or displayCutout()` 的**四边**，然后把整个"缩过的矩形"
-     * 当成物理禁区 —— 于是状态栏与挖孔区都不许进入（v1.19.72~v1.20.2 的 bug）。
+     * 修复前它们分属三个私有函数（`screenWidthPx` / `screenHeightPx` /
+     * `navBarInsets`），各自查一次。拆开还有个隐性风险：三次查询之间
+     * 若发生导航栏显隐，会得到"宽度和高度来自两种布局"的**自相矛盾**度量，
+     * 而 `OverlayBounds.compute` 无从分辨。合并后这个窗口关闭。
      *
-     * 这里**只取导航栏**，而且只在本函数返回给 [OverlayBounds.compute] 之后
-     * 用于「底部上限」与「横向侧边上限」。**状态栏与挖孔一律不参与。**
-     *
-     * ## 为什么分开取四边而不是一个 Rect
-     *
-     * 横屏时导航栏在**左右两侧**（bottom 为 0），竖屏时在**底部**（left/right 为 0）。
-     * 若只取 `getInsets(navigationBars).bottom`，横屏就永远是 0，侧边栏完全被忽略 ——
-     * 那会让横屏下窗口能拖到侧边手势条底下，右侧按钮点不到。
-     *
-     * 所以四边都要取，各自交给纯函数处理。
-     *
-     * ## API < 30
-     *
-     * 无 `WindowMetrics`，返回全 0（沿用 v1.20.3 的行为：这些设备上
-     * 不做导航栏避让，但也不会错误地禁止拖动）。**明确记录为已知限制。**
+     * @return 度量；未就绪时返回 null（交给 [ScreenMetricsCache] 不缓存并下次重试）。
      */
-    private fun navBarInsets(): IntArray {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return intArrayOf(0, 0, 0)
+    private fun readMetrics(): ScreenMetricsCache.Metrics? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return runCatching {
+                val wm = windowManager.currentWindowMetrics
+                val bounds = wm.bounds
+                // 只取导航栏。状态栏与挖孔**不参与** —— 这一条是 OverlayBounds.compute 的契约。
+                val i = wm.windowInsets.getInsets(WindowInsets.Type.navigationBars())
+                ScreenMetricsCache.Metrics(
+                    width = bounds.width(),
+                    height = bounds.height(),
+                    navBarLeft = i.left,
+                    navBarRight = i.right,
+                    navBarBottom = i.bottom,
+                )
+            }.getOrNull()
         }
-        val v = view ?: return intArrayOf(0, 0, 0)
+        // API < 30：无 WindowMetrics。退回 getRealSize，且**不做导航栏避让**
+        //（沿用 v1.20.3 的行为：这些设备上不避让，但也不会错误地禁止拖动）。
+        // 明确记录为已知限制。
         return runCatching {
-            val i = windowManager.currentWindowMetrics.windowInsets
-                .getInsets(WindowInsets.Type.navigationBars())
-            intArrayOf(i.left, i.right, i.bottom)
-        }.getOrElse {
-            // 某些 ROM 在窗口未 attach 时抛异常 —— 退化为"不避让"，
-            // 而不是让整个 clamp 失效（那会连顶部拖动都一起坏掉）。
-            intArrayOf(0, 0, 0)
-        }
+            val point = Point()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealSize(point)
+            if (point.x <= 0 || point.y <= 0) return@runCatching null
+            ScreenMetricsCache.Metrics(
+                width = point.x,
+                height = point.y,
+                navBarLeft = 0,
+                navBarRight = 0,
+                navBarBottom = 0,
+            )
+        }.getOrNull()
     }
 
     private fun minVisiblePx(): Int {
@@ -453,39 +549,16 @@ class OverlayWindow(private val context: Context) {
      */
     private val MIN_VISIBLE_DP_FALLBACK_PX = 144
 
-    // v1.20.3：`realInsets()` 与 `visibleRect()` 已删除。
+    // v1.19.201：`screenWidthPx()` / `screenHeightPx()` / `navBarInsets()` 已删除。
     //
-    // 它们的职责（算"真实可触达矩形"）现在归 [OverlayBounds.compute]，
-    // 但**语义已改变**：
+    // 三者各自访问一次 `windowManager.currentWindowMetrics`（那是 Binder 往返，
+    // 不是本地字段），而调用它们的 `clampWithinScreen()` 在拖动时**逐帧**执行。
+    // 合并成 [readMetrics] 单次查询 + [ScreenMetricsCache] 短时缓存后：
+    //  - 每帧 3 次查询 → 每次拖动 3~4 次
+    //  - 三个度量来自**同一时刻**的快照（不再有"宽高来自两种布局"的可能）
     //
-    // 旧实现把 insets 当作"物理禁区"——窗口不许进入状态栏/挖孔区。
-    // 而本窗口带 FLAG_LAYOUT_NO_LIMITS + LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES，
-    // 这两个 flag 的用途恰恰是允许画进那些区域。把她们当禁区，
-    // 等于声明了 flag 又不许它生效。
-    //
-    // 现在 insets 不参与边界计算，边界只由**物理可绘制范围**（bounds）
-    // 与"至少留 48dp 可见"决定。这样用户能把歌词放到状态栏那片空白里，
-    // 同时窗口永远不会整个跑出屏幕。
-
-    private fun screenHeightPx(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            windowManager.currentWindowMetrics.bounds.height()
-        } else {
-            val point = Point()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealSize(point)
-            point.y
-        }
-
-    private fun screenWidthPx(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            windowManager.currentWindowMetrics.bounds.width()
-        } else {
-            val point = Point()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealSize(point)
-            point.x
-        }
+    // 删除而不是保留给别的调用方：本文件内再无其他调用点，
+    // 留着就是下一次"又有人绕过缓存"的入口。
 
     private fun updateLayout() {
         view?.let { runCatching { windowManager.updateViewLayout(it, params) } }
