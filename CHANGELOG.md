@@ -29,6 +29,99 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.202 · build280
+
+### Solid lyric color was compositing onto its own RGB / 不透明歌词色被合成到了自己的 RGB 上
+
+**English**
+
+`AlbumTextColor.textColorFor` is the opaque variant used by UI that cannot
+accept translucency — player-bar button tints and the settings color-wheel
+preview. It ended with:
+
+```kotlin
+return ContrastColor.compositeOver(t, alpha, rgb)   // rgb = t's own RGB!
+```
+
+The third parameter is the **background**. Passing `t`'s own RGB makes the
+blend a no-op:
+
+```
+r = t.r × a + t.r × (1 − a) = t.r      (identity, independent of a)
+```
+
+So the only thing it did was force alpha to 255. And since `t` — the result of
+`translucentTextColorFor` — always has a pure white or pure black base, the
+function **always returned `#000000` or `#FFFFFF`**. The carefully bisected
+minimum alpha was discarded entirely.
+
+Measured overshoot (background → expected vs actual):
+
+| Background | Should return | Actually returned | Required contrast | Actual contrast |
+| --- | --- | --- | --- | --- |
+| white | `#686868` | `#000000` | 5.57 | **21.00** |
+| dark gray | `#BDBDBD` | `#FFFFFF` | 5.52 | **10.37** |
+| dark blue | `#9DA2B7` | `#FFFFFF` | 5.53 | **13.94** |
+
+Contrast far above the 5.5 target is not "better" — it means the color stopped
+being a tuned neutral and became a hard black-or-white. The colour information
+was lost too: a dark blue cover should yield a faintly blue `#9DA2B7`, but got
+pure white, so the player bar and the lyrics adopted different tones.
+
+**Why the existing test missed it.** `LyricThemeTest` had
+`solid and translucent share rgb for same background`, asserting the two RGBs
+match within 1. Its comment even "proved" the behaviour:
+`r = t.r × a + t.r × (1 − a) = t.r`, calling the identity a correctness argument.
+The equation was right; the identity *was* the bug. The test has been rewritten
+to assert that the opaque version differs from the translucent one, still meets
+the contrast target, and lands channel-wise between foreground and background.
+
+**Lesson.** When an expression repeats the same `x` twice, as in
+`x = a × x + b × (1 − a)`, that identity is itself a signal that one argument
+was passed wrong — not a proof of correctness.
+
+**中文**
+
+`AlbumTextColor.textColorFor` 是给"吃不了半透明"的 UI 用的不透明版本 —— 播放条
+按钮 tint、设置页色轮预览。它最后一行是：
+
+```kotlin
+return ContrastColor.compositeOver(t, alpha, rgb)   // rgb 是 t 自己的 RGB！
+```
+
+第三个参数是**背景**。传成 `t` 自己的 RGB 后，混合变成空操作：
+
+```
+r = t.r × a + t.r × (1 − a) = t.r      （恒等，与 a 无关）
+```
+
+也就是说它唯一做的事是把 alpha 强制成 255。而 `t`（`translucentTextColorFor`
+的结果）的基准色恒为纯白或纯黑，于是本函数**永远返回 `#000000` / `#FFFFFF`**，
+那套精心二分出来的最小 alpha 被整条丢掉。
+
+实测过冲（背景 → 应返回 vs 实际返回）：
+
+| 背景 | 应返回 | 实际返回 | 应有对比度 | 实际对比度 |
+| --- | --- | --- | --- | --- |
+| 纯白 | `#686868` | `#000000` | 5.57 | **21.00** |
+| 深灰 | `#BDBDBD` | `#FFFFFF` | 5.52 | **10.37** |
+| 深蓝 | `#9DA2B7` | `#FFFFFF` | 5.53 | **13.94** |
+
+对比度远高于 5.5 不是"更清楚"，而是"从调好的中性色退化成了黑白硬碰"。
+颜色信息也一起丢了：深蓝封面本该压出微微偏蓝的 `#9DA2B7`，实际给纯白，
+播放条与歌词页的色调因此裂开。
+
+**为什么现有测试没抓到**：`LyricThemeTest` 里有条
+`solid and translucent share rgb for same background`，断言两者 RGB 相同（容差 1），
+注释甚至把 `r = t.r × a + t.r × (1 − a) = t.r` 当成正确性证明。
+式子是对的，但那个**恒等本身就是 bug**。已重写为：
+不透明版必须与半透明版不同、仍满足对比度、且逐通道落在前景与背景之间。
+
+**教训**：式子里同一个 `x` 出现两次（`x = a × x + b × (1 − a)`）时，
+它的"恒等"是**参数传错**的信号，不是正确性证明。
+
+---
+
 ## v1.19.201 · build279
 
 ### Overlay drag: stop discarding sub-pixel movement, cache screen metrics / 悬浮窗拖动：不再丢弃亚像素位移，缓存屏幕度量

@@ -104,11 +104,53 @@ object AlbumTextColor {
 
     /**
      * 按背景色算**不透明**歌词字色 —— [translucentTextColorFor] 的结果
-     * 与背景预合成后的版本。
+     * 与**该背景**预合成后的版本。
      *
      * 供**不能吃半透明**的实心 UI 使用（播放条按钮 tint、设置页色轮预览）：
      * 那些控件如果直接拿半透明色再叠加自己的透明度，字会淡到看不清
-     * （v1.19.36 的教训）。观感上等价于把字画在「平均背景色」上。
+     * （v1.19.36 的教训）。观感上等价于把字画在这个背景上。
+     *
+     * ## ⭐ v1.19.202：修一个「合成到自己的 RGB 上」的 bug
+     *
+     * 修复前最后一行是：
+     *
+     * ```kotlin
+     * return ContrastColor.compositeOver(t, alpha, rgb)   // rgb = t 自己的 RGB！
+     * ```
+     *
+     * 第三个参数是**背景**分量，却传了 `t` 自己的 RGB。于是：
+     *
+     * ```
+     * r = t.r × a + t.r × (1 − a) = t.r      （恒等，与 a 无关）
+     * ```
+     *
+     * 整个合成变成空操作，只是把 alpha 强制成 255。而 `t` 的 RGB
+     * 恒为**纯白或纯黑**（`translucentTextColorFor` 的基准色只有这两个），
+     * 所以本函数**永远返回 `#000000` 或 `#FFFFFF`** —— 那个精心求出的
+     * 最小 alpha 被完全丢弃。
+     *
+     * ### 后果（实测对比度，背景 → 应有的 vs 实际的）
+     *
+     * | 背景 | 应返回 | 实际返回 | 应有的对比度 | 实际的对比度 |
+     * | --- | --- | --- | --- | --- |
+     * | 纯白 | `#686868` | `#000000` | 5.57 | **21.00** |
+     * | 深灰 | `#BDBDBD` | `#FFFFFF` | 5.52 | **10.37** |
+     * | 深蓝 | `#9DA2B7` | `#FFFFFF` | 5.53 | **13.94** |
+     *
+     * 对比度被大幅过冲：本该"刚好够读"的中性色，变成了黑白硬碰。
+     * 更要紧的是**颜色信息全丢了** —— 深蓝封面本该压出微微偏蓝的
+     * `#9DA2B7`，实际给了纯白，播放条按钮与歌词页字色的色调裂开。
+     *
+     * ### 为什么现有测试没抓到
+     *
+     * `LyricThemeTest` 里有一条 `solid and translucent share rgb for same background`，
+     * 断言两者 RGB 相同（容差 1）。**它断言的正是这个 bug 的表达式** ——
+     * 注释里甚至写着「r = t.r × a + t.r × (1 − a) = t.r」，
+     * 把恒等当成了正确性证明。而修复后两者的 RGB 必然不同（差 40~124），
+     * 那条测试已重写为"合成结果必须满足对比度且不等于纯黑白"。
+     *
+     * **教训**：`x = a × x + b × (1 − a)` 这种式子里出现同一个 `x` 两次，
+     * 就该立刻怀疑哪个参数传错了 —— 它的"恒等"本身就是信号。
      */
     fun textColorFor(
         background: Int,
@@ -116,12 +158,13 @@ object AlbumTextColor {
     ): Int {
         val t = translucentTextColorFor(background, ratio)
         val alpha = (t ushr 24) and 0xFF
-        val rgb = intArrayOf(
-            (t shr 16) and 0xFF,
-            (t shr 8) and 0xFF,
-            t and 0xFF,
+        // ⭐ 必须是**真实背景**的 RGB，不是 t 自己的。
+        val bg = intArrayOf(
+            (background shr 16) and 0xFF,
+            (background shr 8) and 0xFF,
+            background and 0xFF,
         )
-        return ContrastColor.compositeOver(t, alpha, rgb)
+        return ContrastColor.compositeOver(t, alpha, bg)
     }
 
     /** 把基准色（RGB 有效）与 alpha 打包成 ARGB。 */

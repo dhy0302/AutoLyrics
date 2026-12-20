@@ -9,6 +9,7 @@
 package org.eu.dinghongyu.autolyrics.ui.theme
 
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.util.ContrastColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -164,46 +165,124 @@ class LyricThemeTest {
     }
 
     /**
-     * 不透明版与半透明版**在同一背景下的 RGB 应一致**。
+     * ⭐⭐ v1.19.202：不透明版必须是**真的合成**，不是把 alpha 掰成 255。
      *
-     * 依据：`AlbumTextColor.textColorFor` 的实现是
-     * 「先求 translucent，再把 alpha 预合成进 RGB」。
-     * 所以两者的 RGB 必须相同，区别只在 alpha。
+     * ## 这条测试原来写错了，而且错得很典型
      *
-     * 如果不一致，说明"实心版本"与"字色"走了不同的判据，
-     * 用户会看到按钮图标与歌词文字色调微妙不同。
+     * 修复前它叫 `solid and translucent share rgb for same background`，
+     * 断言两者 RGB 相同（容差 1）。注释里还"证明"了一遍：
+     *
+     * ```
+     * textColorFor 内部是 compositeOver(fg = t, alpha = t.alpha, bg = t.rgb)
+     *   r = t.r × a + t.r × (1 − a) = t.r
+     * 所以 RGB 恒等于半透明版的 RGB。
+     * ```
+     *
+     * 那个式子是**对的** —— 但它证明的是「恒等」，而恒等恰恰是 bug：
+     * 第三个参数是背景，传了 `t` 自己的 RGB，于是合成什么都不做，
+     * 只是把 alpha 强制成 255。而 `t` 的 RGB 恒为纯黑或纯白，
+     * 所以 `textColorFor` 永远返回 `#000000` / `#FFFFFF`，
+     * 二分求出的最小 alpha 被整条丢弃。
+     *
+     * 实测过冲：纯白背景应返回 `#686868`（对比度 5.57），实际 `#000000`（21.00）；
+     * 深蓝背景应返回 `#9DA2B7`（5.53），实际 `#FFFFFF`（13.94）。
+     *
+     * ## 现在断言什么
+     *
+     * 三条，都能**区分**修复前后：
+     * 1. 不透明版与半透明版的 RGB **应当不同**（除极少数恰好重合的背景）
+     * 2. 不透明版与背景的对比度仍达标（≥ ratio × 0.95，容忍整数截断与 float32）
+     * 3. 不透明版是"介于前景与背景之间"的颜色 —— 不是纯黑纯白冲天
+     *
+     * 第 3 条是关键：它把「非空合成」这件事本身钉住，
+     * 而不是只钉住某个具体色值（那样换个背景就失效）。
      */
     @Test
-    fun `solid and translucent share rgb for same background`() {
+    fun `solid version is a real composite not just alpha=255`() {
+        // 覆盖亮/中/暗三档，且都远离纯黑白边界（那两种情况下
+        // 合成结果可能恰好接近纯色，无法区分实现）。
         val backgrounds = listOf(
-            0xFF101010.toInt(),
-            0xFFEFEFEF.toInt(),
-            0xFF3050A0.toInt(),
+            0xFFEFEFEF.toInt(),   // 亮
+            0xFFB4A08C.toInt(),   // 中（米黄）
+            0xFF3050A0.toInt(),   // 暗蓝
+            0xFF141210.toInt(),   // 深色兜底
         )
+        val ratio = 5.5
+
         for (bg in backgrounds) {
             val t = resolveTranslucentLyricColor(bg, isDarkTheme = true)
             val s = resolveSolidLyricColor(bg, isDarkTheme = true)
-
-            // 数学推导：textColorFor 内部是
-            //   compositeOver(fg = t, alpha = t.alpha, bg = t.rgb)
-            // 即「把 t 合成到它自己的 RGB 上」：
-            //   r = t.r * a + t.r * (1 - a) = t.r
-            // 所以 RGB 恒等于半透明版的 RGB。
-            //
-            // ⚠️ 但 compositeOver 里用了 .toInt() 截断，
-            // 浮点乘加后可能产生 ±1 的偏差。所以这里用逐通道容差 1，
-            // 而不是断言完全相等——后者会变成脆弱测试。
-            val tr = (t shr 16) and 0xFF
-            val tg = (t shr 8) and 0xFF
-            val tb = t and 0xFF
-            val sr = (s shr 16) and 0xFF
-            val sg = (s shr 8) and 0xFF
-            val sb = s and 0xFF
             val label = "bg=${bg.toUInt().toString(16)}"
-            assertTrue("R 通道差应 ≤1（$label）：$tr vs $sr", kotlin.math.abs(tr - sr) <= 1)
-            assertTrue("G 通道差应 ≤1（$label）：$tg vs $sg", kotlin.math.abs(tg - sg) <= 1)
-            assertTrue("B 通道差应 ≤1（$label）：$tb vs $sb", kotlin.math.abs(tb - sb) <= 1)
+
+            // 1) 必须真的不同 —— 修复前这里恒等
+            val trgb = t and 0x00FFFFFF
+            val srgb = s and 0x00FFFFFF
+            assertNotEquals(
+                "$label：不透明版不能等于半透明版的 RGB（恒等说明合成参数传错了）",
+                trgb, srgb,
+            )
+
+            // 2) 对比度仍必须达标
+            val bgArr = intArrayOf((bg shr 16) and 0xFF, (bg shr 8) and 0xFF, bg and 0xFF)
+            val fgArr = intArrayOf((s shr 16) and 0xFF, (s shr 8) and 0xFF, s and 0xFF)
+            val c = ContrastColor.contrastOf(fgArr, bgArr)
+            assertTrue(
+                "$label：合成后对比度应仍达标（实际 $c，要求 ≥ ${ratio * 0.95}）",
+                c >= ratio * 0.95f,
+            )
+
+            // 3) 每个通道都应落在「前景值」与「背景值」之间 —— 真合成的特征
+            for ((name, shift) in listOf("R" to 16, "G" to 8, "B" to 0)) {
+                val fgC = (t shr shift) and 0xFF
+                val bgC = (bg shr shift) and 0xFF
+                val sC = (s shr shift) and 0xFF
+                val lo = minOf(fgC, bgC)
+                val hi = maxOf(fgC, bgC)
+                assertTrue(
+                    "$label 的 $name 通道 = $sC 不在 [$lo, $hi] 内 —— " +
+                        "说明没和背景合成（前景 $fgC / 背景 $bgC）",
+                    sC in lo..hi,
+                )
+            }
         }
+    }
+
+    /**
+     * 亮背景 → 深字，暗背景 → 浅字（方向不能反）。
+     *
+     * 这是"实心 UI 可读"的最低要求：修复前返回纯黑白时方向也是对的
+     * （纯黑对白底当然可读），所以这条**不**能区分修复前后 ——
+     * 它防的是另一种错：某人把 compositeOver 的 fg/bg 参数彻底对调。
+     * 与上面那条配合，两条一起才能覆盖两个方向。
+     */
+    @Test
+    fun `solid color direction follows background luminance`() {
+        fun luminance(c: Int): Double {
+            fun lin(v: Int): Double {
+                val x = v / 255.0
+                return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * lin((c shr 16) and 0xFF) +
+                0.7152 * lin((c shr 8) and 0xFF) +
+                0.0722 * lin(c and 0xFF)
+        }
+        val lightBg = 0xFFEFEFEF.toInt()
+        val darkBg = 0xFF141210.toInt()
+
+        val sLight = resolveSolidLyricColor(lightBg, isDarkTheme = false)
+        val sDark = resolveSolidLyricColor(darkBg, isDarkTheme = true)
+
+        // 亮底上的字必须比亮底**更暗**，暗底上的字必须比暗底**更亮**。
+        assertTrue(
+            "亮底上的字应比亮底更暗：字发光=${luminance(sLight)}，" +
+                "亮底发光=${luminance(lightBg)}（字=${sLight.toUInt().toString(16)}）",
+            luminance(sLight) < luminance(lightBg),
+        )
+        assertTrue(
+            "暗底上的字应比暗底更亮：字发光=${luminance(sDark)}，" +
+                "暗底发光=${luminance(darkBg)}（字=${sDark.toUInt().toString(16)}）",
+            luminance(sDark) > luminance(darkBg),
+        )
     }
 
     // ---------------- 玻璃片 ----------------
