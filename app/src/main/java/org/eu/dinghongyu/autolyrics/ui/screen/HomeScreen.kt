@@ -60,8 +60,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -508,8 +506,23 @@ fun HomeScreen(
                     cover = cover,
                     modifier = Modifier
                         .size(smallCover)
-                        .clip(RoundedCornerShape(8.dp))
+                        // ⚠️ v1.19.188：这里原先有一层 `.clip(RoundedCornerShape(8.dp))`，已删 ——
+                        // 它是**多余且无效**的。
+                        //
+                        // 圆角只写在这外层，看起来"设了 8dp"。但 `AlbumArtCard` 内部那个
+                        // `Surface` 又用自己的 `cornerRadius = 20.dp` 建了一次 shape。
+                        // Surface 会先按**自己的** shape 裁剪内容再绘制，外层的 8dp 于是
+                        // 只作用在"已经画完的方块"上 —— 那时四角早是 20dp 圆弧，
+                        // 8dp 的裁剪落在圆角之外的空白处，什么都不切。
+                        //
+                        // 实测印证：按截图比例（封面 224px ≈ 56dp，即 4x）拟合深色方块的
+                        // 左上角圆弧，半径稳定落在 19.4–19.7dp，即 20dp。也就是说
+                        // "小图圆角应该比大图小"这个设计意图从未生效过。
+                        //
+                        // 现在圆角只走组件自己的 `cornerRadius` 参数（唯一出口），
+                        // 不存在两层 shape 打架的可能。
                         .clickable { minimal = true },
+                    cornerRadius = 8.dp,
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
