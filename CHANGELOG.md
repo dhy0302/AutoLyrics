@@ -29,6 +29,72 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.193 · build271
+
+### Variable font collections (TTC) are now read correctly / 可变 TTC 字体现在能正确读取
+
+**English**
+
+Fonts come in two container shapes:
+
+```
+plain sfnt:  offset 0 = table directory
+TTC:         offset 0 = "ttcf" + version + numFonts + offsets[]
+             each offset points at a full sfnt table directory
+```
+
+The weight-axis reader assumed the first shape. On a TTC it read `ttcf` as the
+table count, then tried to read a directory at a nonsense offset and gave up —
+so **every TTC was silently reported as "no variable weight axis"**.
+
+This was not a new defect: the pre-1.19.192 `readBytes()` version had it too. It
+went unnoticed because all 15 TTCs on this machine (Microsoft YaHei, SimSun,
+JhengHei, Yu Gothic, Cambria, Nirmala…) are static collections, where returning
+nothing happens to be correct. But variable TTCs exist — Noto Sans CJK variable,
+Apple's SF family — and those would show a disabled slider despite supporting it.
+
+The reader now detects `ttcf` and uses the first font's directory. Taking the
+first is the sensible default: someone installing a collection wants *that font*.
+
+Verified by synthesising a variable TTC and reading it back, plus four edge cases
+(zero fonts, truncated header, absurd table count, plain sfnt regression). On this
+machine's 214 fonts, old and new still agree on every one — as they must, since
+none of the TTCs here is variable.
+
+I also confirmed on a real TTC that table offsets are **absolute** and not
+relative to each font's directory start (`msyh.ttc`: directory at 32, but
+`GDEF` at 856). Writing them as relative would have read garbage.
+
+**中文**
+
+字体有两种容器形态：
+
+```
+普通 sfnt:  偏移 0 = 表目录
+TTC:        偏移 0 = "ttcf" + version + numFonts + offsets[]
+            各 offset 指向一个完整的 sfnt 表目录
+```
+
+字重轴读取器只认第一种。遇到 TTC 时它把 `ttcf` 当成表数量，然后去一个荒谬的
+偏移读目录，失败返回 —— 于是**每个 TTC 都被静默判成「没有可变字重轴」**。
+
+这不是新缺陷：1.19.192 之前的 `readBytes()` 版也有。之所以一直没人发现，
+是因为本机 15 个 TTC（微软雅黑、宋体、微软正黑、游 Gothic、Cambria、Nirmala…）
+全是静态集合 —— 对它们返回空恰好是对的。但可变 TTC 确实存在
+（Noto Sans CJK 可变版、Apple SF 系列），装上就会看到滑条被禁用，而字体其实支持。
+
+现在会识别 `ttcf` 并取第一个字体的表目录。取首个是合理默认：用户装集合字体
+就是要*那个字体*。
+
+验证方式：合成一个可变 TTC 再读回来，另加四种边界（零字体、头截断、
+荒谬表数量、普通 sfnt 回归）。本机 214 个字体新旧实现仍然逐个一致 ——
+这是必然的，因为这里的 TTC 没有一个是可变的。
+
+我还在真实 TTC 上确认了表偏移是**绝对偏移**、不是相对各字体目录起点
+（`msyh.ttc`：目录在 32，而 `GDEF` 在 856）。写成相对会读到垃圾。
+
+---
+
 ## v1.19.192 · build270
 
 ### Font weight detection reads 400 bytes instead of 24 MB / 字重检测从读 24MB 变为读 400 字节

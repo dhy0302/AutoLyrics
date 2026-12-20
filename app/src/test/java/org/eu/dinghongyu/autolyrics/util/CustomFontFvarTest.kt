@@ -453,6 +453,192 @@ class CustomFontFvarTest {
     }
 
     // ------------------------------------------------------------------
+    // TTC 集合字体（v1.19.193）
+    // ------------------------------------------------------------------
+
+    /**
+     * 构造一个 TTC（TrueType Collection）。
+     *
+     * ## 与 [buildFont] 的结构差异
+     *
+     * ```
+     * 普通 sfnt:  偏移 0 = 表目录
+     * TTC:        偏移 0 = "ttcf" + version + numFonts + offsets[N]
+     *             各 offset 各自指向一个**完整的 sfnt 表目录**
+     * ```
+     *
+     * ## 为什么每条偏移都写成绝对位置
+     *
+     * TTC 里各字体共享同一个数据区，所以表目录记录的 `offset` 是
+     * **相对文件起点**的绝对偏移，不是相对 `sfntBase`。
+     * 这一点是我先在真实 TTC 上验证过才敢写死的：
+     *
+     * ```
+     * msyh.ttc  dirOffsets = [32, 444]
+     * base=32 的表目录里 GDEF.offset=856  ← 856 > 32，说明是绝对值
+     * ```
+     *
+     * 若写成相对偏移，解析器 seek 到 824 处读到的就是垃圾。
+     *
+     * @param fonts 每个元素是一个字体的表集
+     */
+    private fun buildTtc(fonts: List<List<Pair<String, ByteArray>>>) {
+        val numFonts = fonts.size
+        val ttcHeaderLen = 12 + numFonts * 4
+
+        // ① 排布：每个字体 = sfnt 头 12 + 表目录 16*nt，紧接各表数据（4 字节对齐）
+        val dirOffsets = mutableListOf<Int>()
+        val layouts = mutableListOf<List<Triple<String, ByteArray, Int>>>()
+        var cursor = ttcHeaderLen
+        for (tables in fonts) {
+            dirOffsets.add(cursor)
+            cursor += 12 + tables.size * 16
+            val placed = mutableListOf<Triple<String, ByteArray, Int>>()
+            for ((tag, content) in tables) {
+                placed.add(Triple(tag, content, cursor))
+                cursor += content.size
+                val rem = content.size % 4
+                if (rem != 0) cursor += (4 - rem)
+            }
+            layouts.add(placed)
+        }
+
+        // ② 一次性开好大小，再按位置写 —— 与 Python 版 struct.pack_into 同构。
+        // 用"先 setLength 再 seek 写"而不是顺序 write，避免累积长度算错。
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            raf.setLength(cursor.toLong())
+
+            fun writeAt(off: Int, bytes: ByteArray) {
+                raf.seek(off.toLong())
+                raf.write(bytes)
+            }
+
+            // TTC 头
+            writeAt(0, "ttcf".toByteArray(Charsets.US_ASCII))
+            writeAt(4, i32(0x00010000))          // version
+            writeAt(8, i32(numFonts))
+            for ((i, o) in dirOffsets.withIndex()) {
+                writeAt(12 + i * 4, i32(o))
+            }
+
+            // 各字体的 sfnt 头 + 表目录 + 表体
+            for ((idx, placed) in layouts.withIndex()) {
+                val base = dirOffsets[idx]
+                writeAt(base, byteArrayOf(0, 1, 0, 0))       // sfntVersion
+                writeAt(base + 4, u16(placed.size))
+                writeAt(base + 6, u16(0))                    // searchRange
+                writeAt(base + 8, u16(0))                    // entrySelector
+                writeAt(base + 10, u16(0))                   // rangeShift
+                for ((i, t) in placed.withIndex()) {
+                    val rec = base + 12 + i * 16
+                    writeAt(rec, t.first.toByteArray(Charsets.US_ASCII))
+                    writeAt(rec + 4, i32(0))                 // checksum
+                    writeAt(rec + 8, i32(t.third))           // 绝对 offset
+                    writeAt(rec + 12, i32(t.second.size))
+                }
+                for ((_, content, off) in placed) {
+                    writeAt(off, content)
+                }
+            }
+        }
+    }
+
+    /**
+     * ⭐⭐⭐ **可变 TTC 必须能读出 wght**（v1.19.193 修的结构性盲区）。
+     *
+     * ## 改前为什么读不出
+     *
+     * 旧实现假定偏移 0 处是表目录。TTC 的偏移 0 是 `ttcf` 头，于是：
+     *
+     * ```
+     * numTables  ← 从 ttcf 头的第 4~5 字节读，得到 0x0001 之类的小数 或 垃圾
+     * readAt(12, numTables*16)  → 越界或读到垃圾
+     * ⇒ 整个 TTC 被判成"没有可变字重"
+     * ```
+     *
+     * 本机 15 个 TTC（微软雅黑/宋体/微软正黑/游 Gothic/Cambria…）恰好
+     * 全是静态集合，所以这个盲区从未被用户撞见。但可变 TTC 是存在的
+     *（Noto Sans CJK 可变版、Apple SF 系列），装上就会看到"滑条不可用"。
+     */
+    @Test
+    fun `reads wght from a variable ttc`() {
+        buildTtc(
+            listOf(
+                // 第一个字体：可变
+                listOf(
+                    "fvar" to buildFvar(listOf("wght" to Triple(100, 400, 900))),
+                    "glyf" to ByteArray(100),
+                ),
+                // 第二个字体：静态
+                listOf("glyf" to ByteArray(50)),
+            ),
+        )
+        assertEquals("TTC 里第一个字体的可变轴必须被读出", 100..900, read())
+    }
+
+    /**
+     * ⭐ **TTC 只取第一个字体**（用户装集合字体时的合理默认）。
+     *
+     * 第一条字体静态、第二条可变 → 应返回 null（不是第二条的范围）。
+     * 这条锁住"取首个"这个语义，避免将来有人改成"遍历找第一个有 fvar 的"
+     * 而不自知改了行为。
+     */
+    @Test
+    fun `uses the first font of a ttc`() {
+        buildTtc(
+            listOf(
+                listOf("glyf" to ByteArray(40)),
+                listOf("fvar" to buildFvar(listOf("wght" to Triple(200, 300, 700)))),
+            ),
+        )
+        assertNull("只应看第一个字体；它不是可变的，就该返回 null", read())
+    }
+
+    /** **numFonts = 0 的 TTC**（损坏）→ null，不崩。 */
+    @Test
+    fun `returns null for ttc with zero fonts`() {
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write("ttcf".toByteArray(Charsets.US_ASCII))
+            raf.write(i32(0x00010000))
+            raf.write(i32(0))
+        }
+        assertNull(read())
+    }
+
+    /** **ttcf 头被截断**（只有 6 字节）→ null，不崩。 */
+    @Test
+    fun `returns null for truncated ttc header`() {
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write("ttcf".toByteArray(Charsets.US_ASCII))
+            raf.write(byteArrayOf(0, 1))
+        }
+        assertNull(read())
+    }
+
+    /**
+     * ⭐ **numTables 荒谬时不越界**（文件损坏的防御）。
+     *
+     * 把 `ttcf` 当 `numTables` 读（旧缺陷）会得到一个几万的值。
+     * 现在的实现显式挡住 `numTables > 256`，这条验证那层防御真的在。
+     *
+     * 构造：一个普通 sfnt，但 numTables 写成 0xFFFF。
+     */
+    @Test
+    fun `rejects absurd table count`() {
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            raf.write(byteArrayOf(0, 1, 0, 0))
+            raf.write(u16(0xFFFF))       // numTables 荒谬
+            raf.write(u16(0)); raf.write(u16(0)); raf.write(u16(0))
+            raf.setLength(64)
+        }
+        assertNull("荒谬的 numTables 应直接判失败，而不是尝试读 8MB 目录", read())
+    }
+
+    // ------------------------------------------------------------------
     // 性能契约
     // ------------------------------------------------------------------
 

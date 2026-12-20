@@ -708,6 +708,29 @@ object CustomFont {
         // 那样只是把 19MB 的读取挪到别的线程，浪费还在。先把它降到
         // 300 字节，同步读的代价可以忽略，才谈得上"要不要异步"。
         // 两件事分开做，各自都能独立成立。
+        //
+        // ## v1.19.193：支持 TTC 集合字体
+        //
+        // 旧实现（以及 v1.19.192 那版）都假定**偏移 0 处就是表目录**。
+        // 但 TTC（TrueType Collection）不是：它的文件头是 `ttcf`，
+        // 后面跟着各字体的表目录偏移表。
+        //
+        // ```
+        // TTC:  "ttcf"(4) version(4) numFonts(4) offset[numFonts](4×N)
+        //       各 offset 各自指向一个完整的 sfnt 表目录
+        // ```
+        //
+        // 把 `ttcf` 当 `numTables` 读，会得到一个几万的大数，
+        // 然后 `readAt(12, numTables*16)` 直接越界返回 null ——
+        // 于是**整个 TTC 都被判成"没有可变字重"**。
+        //
+        // 实测本机 15 个 TTC（微软雅黑、宋体、微软正黑、游 Gothic、
+        // Cambria、Nirmala 等）全是静态集合，所以此前没有用户察觉。
+        // 但 Noto Sans CJK 的可变版本、Apple SF 系列都是可变 TTC ——
+        // 装上它们会看到"字重滑条不可用"，而字体其实支持。
+        //
+        // 现在：检测到 `ttcf` 就取**第一个字体**的表目录。
+        // 用户装 TTC 时意图通常是"用这个字体"，取首个是合理默认。
         RandomAccessFile(file, "r").use { raf ->
             val len = raf.length()
             if (len < 12) return@use null
@@ -730,13 +753,31 @@ object CustomFont {
             fun i32(b: ByteArray, o: Int): Int =
                 ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
                     ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
+            fun u32(b: ByteArray, o: Int): Long = i32(b, o).toLong() and 0xFFFFFFFFL
 
-            val head = readAt(0, 12) ?: return@use null
+            // 判断是否 TTC，并定位表目录起点。
+            val magic = readAt(0, 4) ?: return@use null
+            val sfntBase: Long = if (magic.contentEquals("ttcf".toByteArray(Charsets.US_ASCII))) {
+                // ttcf 头：tag(4) version(4) numFonts(4) offsets...
+                val tcHead = readAt(0, 12) ?: return@use null
+                val numFonts = u32(tcHead, 8)
+                if (numFonts <= 0L) return@use null
+                // 只取第一个字体的表目录偏移
+                val first = readAt(12, 4) ?: return@use null
+                u32(first, 0)
+            } else {
+                0L
+            }
+
+            val head = readAt(sfntBase, 12) ?: return@use null
             val numTables = u16(head, 4)
+            // 防御：非 TTC 文件里若出现荒谬的 numTables，说明文件损坏。
+            // 256 张表已远超任何真实字体（常见 10~20 张）。
+            if (numTables == 0 || numTables > 256) return@use null
 
-            // 表目录：每项 16 字节。只读目录本身（最多 300 字节）。
+            // 表目录：每项 16 字节。只读目录本身（最多 4KB）。
             val dirSize = numTables * 16
-            val dir = readAt(12, dirSize) ?: return@use null
+            val dir = readAt(sfntBase + 12, dirSize) ?: return@use null
 
             var fvarOff = -1L
             for (i in 0 until numTables) {
@@ -746,10 +787,7 @@ object CustomFont {
                 if (dir[rec] == 0x66.toByte() && dir[rec + 1] == 0x76.toByte() &&
                     dir[rec + 2] == 0x61.toByte() && dir[rec + 3] == 0x72.toByte()
                 ) {
-                    fvarOff = ((dir[rec + 8].toInt() and 0xFF) shl 24 or
-                        (dir[rec + 9].toInt() and 0xFF) shl 16 or
-                        (dir[rec + 10].toInt() and 0xFF) shl 8 or
-                        (dir[rec + 11].toInt() and 0xFF)).toLong() and 0xFFFFFFFFL
+                    fvarOff = u32(dir, rec + 8)
                     break
                 }
             }
