@@ -45,19 +45,59 @@ class ShellTransitionDirectionMathTest {
 
     private val width = 1000f
 
-    // ---------------- 两条轨迹 ----------------
+    // ---------------- 两条轨迹：**直接调生产** ----------------
+
+    /*
+     * ⭐ v1.19.194：这四个函数原先各自手写了一个公式。
+     *
+     * 它们与生产的关系是"我以为生产是这样算的" —— 典型镜像测试。
+     *
+     * 但**不能简单替换成 `offsetOf` 就完事**：这个文件守的核心不变量是
+     *
+     * > 静止态必须归位（否则前进方向下新页被推到 +W，整屏空白）
+     *
+     * 而那条归位**不来自公式本身** —— `offsetOf(leaving=false, forward=true, sep=1)`
+     * 恰好等于 `+W`（屏幕外）。生产是靠 `running` 短路抹平它的。
+     *
+     * 所以这里用 [TransitionGeometry.offsetOfRendered]（带 running），
+     * 让"有短路"和"没短路"两种结果都来自生产代码：
+     *  · 转场中 → running=true
+     *  · 静止态 → running=false
+     *
+     * 这样那条不变量仍然被守护，而公式不再有第二份拷贝。
+     */
+
+    /** 转场中某一页的位移（`running=true`）。 */
+    private fun xOf(sep: Float, isLeaving: Boolean, forward: Boolean): Float =
+        TransitionGeometry.offsetOfRendered(
+            isLeaving = isLeaving,
+            forward = forward,
+            width = width,
+            sep = sep,
+            running = true,
+        )
+
+    /** 静止态某一页的位移（`running=false`，必须一律归位）。 */
+    private fun restX(forward: Boolean): Float =
+        TransitionGeometry.offsetOfRendered(
+            isLeaving = false,
+            forward = forward,
+            width = width,
+            sep = 1f,          // 静止态 sep 名义上是 1
+            running = false,   // 但 running 短路保证归位
+        )
 
     /** 前进：进来的新页从右侧滑入。`sep=1` 在 +W（屏外），`sep=0` 到 0。 */
-    private fun pushEnteringX(sep: Float): Float = width * sep
+    private fun pushEnteringX(sep: Float): Float = xOf(sep, isLeaving = false, forward = true)
 
     /** 前进：被覆盖的旧页**完全不动**。 */
-    private fun pushCoveredX(sep: Float): Float = 0f
+    private fun pushCoveredX(sep: Float): Float = xOf(sep, isLeaving = true, forward = true)
 
     /** 返回：进来的新页从左侧浮现。`sep=1` 在 -W（屏外），`sep=0` 到 0。 */
-    private fun popEnteringX(sep: Float): Float = -width * sep
+    private fun popEnteringX(sep: Float): Float = xOf(sep, isLeaving = false, forward = false)
 
     /** 返回：正在离开的旧页往右退出。`sep=1` 在 0，`sep=0` 到 +W。 */
-    private fun popLeavingX(sep: Float): Float = width * (1f - sep)
+    private fun popLeavingX(sep: Float): Float = xOf(sep, isLeaving = true, forward = false)
 
     /**
      * ⭐ 前进：`sep=1` 时新页在**屏幕右侧外**，`sep=0` 时铺满。
@@ -541,6 +581,62 @@ class ShellTransitionDirectionMathTest {
             "动画中重按必须保留进度，不能重置（否则页面跳回原位再重来）",
             midSep,
             sepAfter,
+            0.01f,
+        )
+    }
+
+    /**
+     * ⭐⭐⭐ **静止态必须一律归位**（v1.19.194 新增，把本文件守护的核心不变量显式化）。
+     *
+     * ## 这条为什么之前没有被直接断言
+     *
+     * 原文件在类注释里写下了这个不变量（"生产靠 running 抹平它"），
+     * 但四个镜像函数都只描述**公式**、不含 running，所以没有用例能
+     * 真正验证"有短路时的结果"。
+     *
+     * 现在 [TransitionGeometry.offsetOfRendered] 带上了 running，
+     * 这条用例第一次可以直接问生产：**静止时四组参数是不是都归位？**
+     *
+     * ## 若这条失败意味着什么
+     *
+     * 意味着 `running` 短路被删了或写错了。后果：
+     * ```
+     * 前进方向 + 静止 → 新页 x = +W（完全在屏幕右侧外）
+     * → 两个槽都不在可视区 → 整屏空白
+     * ```
+     * 与 v1.22.1 那次"没有转场时页面被推出屏幕"的表现完全一致。
+     */
+    @Test
+    fun atRest_allPagesSnapHome() {
+        for (forward in listOf(true, false)) {
+            assertEquals(
+                "静止态 forward=$forward 时新页必须归位（否则整屏空白）",
+                0f,
+                restX(forward),
+                0.01f,
+            )
+        }
+    }
+
+    /**
+     * ⭐ **对照：没有 running 短路时，前进方向下新页确实会被推出屏幕**。
+     *
+     * 这条把上面那条的必要性量化下来 —— 它不是"防御性冗余"，
+     * 而是唯一挡住整屏空白的东西。若哪天有人觉得 `if (!running) 0f`
+     * 是多余的判断顺手删掉，这条会显示代价。
+     */
+    @Test
+    fun withoutRunningGuard_forwardPageIsPushedOffScreen() {
+        val x = TransitionGeometry.offsetOf(
+            isLeaving = false,
+            forward = true,
+            width = width,
+            sep = 1f,
+        )
+        assertEquals(
+            "无短路时前进新页应在 +W（屏幕外）—— 这就是整屏空白的成因",
+            width,
+            x,
             0.01f,
         )
     }

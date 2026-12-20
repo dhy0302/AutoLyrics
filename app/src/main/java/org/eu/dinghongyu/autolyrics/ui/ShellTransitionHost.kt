@@ -298,13 +298,29 @@ internal fun <T> ShellTransitionHost(
 
     // ---- 两个物理槽的住户簿记 ----
     //
-    // 规则（幂等，同样输入永远同样结果）：
-    //  1. 已经装着某页的槽继续用它（**零重建**，这是"字不刷新"的全部秘密）
-    //  2. 除目标页外的旧住户可以被顶掉（它已经不在舞台上了）
-    //  3. 目标页不抢"还需要的槽"，但可以在空闲时占用主槽
+    // 规则全部在 [SlotBook.assign] 里（v1.19.194 抽出）。
     //
-    // 分配写在 `SideEffect` 里：组合体保持纯净，且写入只影响**下一帧**的归属，
-    // 而下一帧才需要新归属。不能用 `LaunchedEffect`（要等一帧，换页那一帧会错）。
+    // ## 为什么抽出去
+    //
+    // 这段逻辑原先内联在下面的 `SideEffect` 里，而 `SlotAssignmentTest`
+    // 自己抄了一份等同实现 —— 两份代码分叉时测试不会失败，用户看到的是
+    // 闪烁回归。这属于任务书 5.3 点名的"镜像测试"：测的是拷贝，不是产品。
+    //
+    // 现在唯一实现是 [SlotBook]：生产把两槽的状态灌进去、算完写回，
+    // 测试直接 new 一个用内存值驱动。两边跑同一份代码。
+    //
+    // ## 为什么仍用两个 mutableStateOf，而不是把 SlotBook 当状态
+    //
+    // 读槽的地方（渲染）需要**按槽订阅**：主槽变化只该让主槽那一块重组。
+    // `SlotBook` 内部的普通字段没有这个粒度；把它整体做成 `mutableStateOf`
+    // 会让任一槽变化都触发两槽重组。
+    //
+    // 所以 [SlotBook] 只承担**算法**，状态仍由 Compose 持有。
+    //
+    // ## 为什么写在 `SideEffect` 里
+    //
+    // 组合体保持纯净，且写入只影响**下一帧**的归属 —— 而下一帧才需要新归属。
+    // 不能用 `LaunchedEffect`（要等一帧，换页那一帧会错）。
     //
     // ⚠️ 初值直接给首帧的目标页：`SideEffect` 要等组合跑完才写，
     // 若初值是 null，首帧两个槽都空、**一帧白屏**（App 冷启动可见）。
@@ -312,40 +328,21 @@ internal fun <T> ShellTransitionHost(
     var slot1Page by remember { mutableStateOf<T?>(null) }
 
     SideEffect {
-        val leaving = fromPage
-        val arriving = toPage
-        val keep0 = slot0Page
-        val keep1 = slot1Page
+        // 把当前两槽灌进算法对象，算完写回。
+        //
+        // 这个"灌入—算—写回"的形态不优雅，但零风险：SlotBook 只读 s0/s1
+        // 并原地改，不持有外部引用，也没有生命周期。若让它自己持有
+        // Compose State，就得处理"remember key 变化时如何迁移"，
+        // 而那段逻辑本身又会变成不可测的。
+        val book = SlotBook<T>()
+        book.s0 = slot0Page
+        book.s1 = slot1Page
+        book.assign(leaving = fromPage, arriving = toPage)
 
-        if (leaving != null && leaving != arriving) {
-            // 转场中：两个住户都必须留下，且必须分处两槽。
-            when {
-                // 已经在某槽 → 原地不动（零重建）
-                keep0 == leaving || keep1 == leaving -> Unit
-                // 目标页占了主槽 → 离开页进副槽
-                keep0 == arriving -> slot1Page = leaving
-                // 主槽空着或装的是无关旧页 → 离开页占主槽（目标页去副槽）
-                else -> slot0Page = leaving
-            }
-            // 目标页：不能顶掉离开页那个槽
-            when {
-                slot0Page == arriving || slot1Page == arriving -> Unit
-                slot0Page == leaving -> slot1Page = arriving
-                slot1Page == leaving -> slot0Page = arriving
-                else -> slot0Page = arriving
-            }
-        } else {
-            // 静止 / 单页：目标页只要**已经在某个槽**里就一动不动
-            //（副槽里可能还留着刚离开的那一页，它 `shows()` 为 false，
-            //  这一帧不画、内容被 dispose、状态写回 holder，住户簿记留着，
-            //  下次回到舞台时仍是零重建）。
-            //
-            // 只有当它两个槽都不在时才落到主槽 —— 首次组合就是这种情况。
-            // ⚠️ 少了这一句会**整屏空白**：两槽皆空 ⇒ 两槽都不画。
-            if (slot0Page != arriving && slot1Page != arriving) {
-                slot0Page = arriving
-            }
-        }
+        // 只在真的变化时写。写相同值到 mutableStateOf 不会触发重组
+        //（Compose 用 equals 比较），但显式判断让意图清楚。
+        if (slot0Page != book.s0) slot0Page = book.s0
+        if (slot1Page != book.s1) slot1Page = book.s1
     }
 
     // 本帧用上一帧的分配结果。
@@ -388,11 +385,16 @@ internal fun <T> ShellTransitionHost(
          * 前进时若反过来：`sep=0.5` 时新页占 `[540,1620]`、旧页占 `[0,1080]`，
          * 重叠区里 zIndex 高的旧页赢 ⇒ 新页可见部分全在屏幕外，屏幕一片空。
          */
-        fun zOf(p: T): Float = when {
-            !running -> 0f
-            p == fromPage -> if (forwardThis) 0f else 1f
-            else -> if (forwardThis) 1f else 0f
-        }
+        /**
+         * Z 轴层级。
+         *
+         * v1.19.194：公式抽到 [TransitionGeometry.zOf]，生产与测试共用。
+         */
+        fun zOf(p: T): Float = TransitionGeometry.zOf(
+            isLeaving = p == fromPage,
+            forward = forwardThis,
+            running = running,
+        )
 
         /**
          * 位移（公式见类注释）。
@@ -404,11 +406,29 @@ internal fun <T> ShellTransitionHost(
          * 只要有一帧时序错位，页面就从 0 跳到 ±W（整屏空白或闪回）。
          * 现在静止态的坐标是常量，`sep` 在哪都无所谓。
          */
-        fun xOf(p: T, width: Float, sep: Float): Float = when {
-            !running -> 0f
-            p == fromPage -> if (forwardThis) 0f else width * (1f - sep)
-            else -> if (forwardThis) width * sep else -width * sep
-        }
+        /**
+         * 某一页的水平位移。
+         *
+         * v1.19.194：公式抽到 [TransitionGeometry.offsetOf]，生产与测试共用。
+         *
+         * 原因：`ShellTransitionDirectionTest` 原先自己定义了四个函数
+         *（popOldLeft / popNewLeft / pushOldLeft / pushNewLeft）来复刻位移，
+         * 而它们与生产的关系只是"我以为生产是这样算的"。生产把 30% 改成 40%，
+         * 那四个函数一字不改、测试照绿 —— 典型的镜像测试。
+         *
+         * 现在这里是薄包装，真正的算术在 [TransitionGeometry] 里。
+         */
+        fun xOf(p: T, width: Float, sep: Float): Float =
+            TransitionGeometry.offsetOfRendered(
+                isLeaving = p == fromPage,
+                forward = forwardThis,
+                width = width,
+                sep = sep,
+                // `running` 就是"舞台里有没有离开页"。静止时必须短路成 0 ——
+                // 否则前进方向下新页会被推到 +W 屏幕外（整屏空白）。
+                // 详见 TransitionGeometry.offsetOfRendered 的 KDoc。
+                running = running,
+            )
 
         // ---- 槽 0（先声明）----
         val p0 = page0

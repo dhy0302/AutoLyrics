@@ -48,19 +48,51 @@ class ShellTransitionDirectionTest {
 
     private val width = 1000
 
-    // ---------- 与生产代码对应的位移公式 ----------
+    // ---------- 位移公式：**直接调生产** ----------
 
-    /** pop（返回）：旧页整屏右移。 */
-    private fun popOldLeft(p: Float): Float = width * p
+    /*
+     * ⭐ v1.19.194：这个文件原先自己定义了四个公式
+     *（popOldLeft / popNewLeft / pushOldLeft / pushNewLeft），
+     * 说"与 shellTransitionSpec 里的表达式逐一对应"。
+     *
+     * 实测验证后发现三处对应、**一处完全不对**：
+     *
+     * ```
+     * 镜像 pushOld(p) = -(W * 3 / 10) * p     // 旧版"左退 30%"
+     * 生产 forward=true 时的离开页 = 0f            // 旧页完全不动
+     * ```
+     *
+     * 也就是说最后两条 push 用例**在断言一个已经被取代的行为**。
+     * 这不是"测试没覆盖到"，而是"测试在保护错误的实现"——
+     * 若有人按旧公式去改生产，这些测试反而会通过。
+     *
+     * 现在四个包装全部转调 [TransitionGeometry.offsetOf]。
+     *
+     * ## `p` 与 `sep` 的关系
+     *
+     * 生产用的进度是 `sep`（**1 = 静止**，见 `ShellTransitionController`），
+     * 而这些用例的历史写法是 `p`（**1 = 完成**）。两者是 `p = 1 - sep`。
+     * 包装里只做这一次换算，算术本身全在生产。
+     */
 
-    /** pop（返回）：新页从**整屏外**（`-width`）滑入到 0。v1.21.6 由 `-width/4` 改来。 */
-    private fun popNewLeft(p: Float): Float = -width.toFloat() + width * p
+    /** 把用例的 `p`（1=完成）换算成生产的 `sep`（1=静止）。 */
+    private fun sepOf(p: Float): Float = 1f - p
 
-    /** push（进入）：旧页左退 30%。 */
-    private fun pushOldLeft(p: Float): Float = -(width * 3 / 10f) * p
+    /** pop（返回）：离开页位移。 */
+    private fun popOld(p: Float): Float =
+        TransitionGeometry.offsetOf(isLeaving = true, forward = false, width = width.toFloat(), sep = sepOf(p))
 
-    /** push（进入）：新页从右侧整屏外滑入到 0。 */
-    private fun pushNewLeft(p: Float): Float = width * (1f - p)
+    /** pop（返回）：进入页位移。 */
+    private fun popNew(p: Float): Float =
+        TransitionGeometry.offsetOf(isLeaving = false, forward = false, width = width.toFloat(), sep = sepOf(p))
+
+    /** push（进入）：离开页位移。 */
+    private fun pushOld(p: Float): Float =
+        TransitionGeometry.offsetOf(isLeaving = true, forward = true, width = width.toFloat(), sep = sepOf(p))
+
+    /** push（进入）：进入页位移。 */
+    private fun pushNew(p: Float): Float =
+        TransitionGeometry.offsetOf(isLeaving = false, forward = true, width = width.toFloat(), sep = sepOf(p))
 
     /**
      * 两个矩形 `[aLeft, aLeft+width]` 与 `[bLeft, bLeft+width]` 的并集
@@ -81,10 +113,10 @@ class ShellTransitionDirectionTest {
         assertEquals(
             "p=1 时旧页左边缘应等于屏宽（完全离屏）",
             width.toFloat(),
-            popOldLeft(1f),
+            popOld(1f),
             0.01f,
         )
-        assertEquals("p=0 时旧页在原位", 0f, popOldLeft(0f), 0.01f)
+        assertEquals("p=0 时旧页在原位", 0f, popOld(0f), 0.01f)
     }
 
     /** 返回时新页从左侧进入：p=0 在最左外侧，p=1 归位到 0。 */
@@ -93,10 +125,10 @@ class ShellTransitionDirectionTest {
         assertEquals(
             "p=0 时新页应在**整屏之外**（v1.21.6：不再是 1/4 屏）",
             -width.toFloat(),
-            popNewLeft(0f),
+            popNew(0f),
             0.01f,
         )
-        assertEquals("p=1 时新页归位", 0f, popNewLeft(1f), 0.01f)
+        assertEquals("p=1 时新页归位", 0f, popNew(1f), 0.01f)
     }
 
     /**
@@ -111,7 +143,7 @@ class ShellTransitionDirectionTest {
      */
     @Test
     fun pop_newPageStartsFullyOffscreen() {
-        val start = popNewLeft(0f)
+        val start = popNew(0f)
         assertEquals(
             "入页必须从整屏之外开始（否则两页重叠成一片）",
             -width.toFloat(),
@@ -140,8 +172,8 @@ class ShellTransitionDirectionTest {
     @Test
     fun pop_twoPagesSplitAtMidpoint() {
         val p = 0.5f
-        val oldLeft = popOldLeft(p)     // 500
-        val newLeft = popNewLeft(p)     // -500
+        val oldLeft = popOld(p)     // 500
+        val newLeft = popNew(p)     // -500
         val newRight = newLeft + width  // 500
 
         assertEquals(
@@ -272,8 +304,8 @@ class ShellTransitionDirectionTest {
     fun pop_displacementCoversWholeScreen() {
         var p = 0f
         while (p <= 1f) {
-            val oldLeft = popOldLeft(p)
-            val newLeft = popNewLeft(p)
+            val oldLeft = popOld(p)
+            val newLeft = popNew(p)
             assertFalse(
                 "返回进度 $p 时位移留下缝隙",
                 coverageHasGap(oldLeft, newLeft),
@@ -282,28 +314,59 @@ class ShellTransitionDirectionTest {
         }
     }
 
-    // ---------- push：原有行为不能被改坏 ----------
+    // ---------- push：前进时旧页必须**完全不动** ----------
 
-    /** 进入时旧页只需退 30%（视差），新页整屏进 —— 这套原本就是对的。 */
+    /** 前进时旧页不动，新页整屏进 —— 两者并集始终覆盖全屏。 */
     @Test
     fun push_neverExposesBackdrop() {
         var p = 0f
         while (p <= 1f) {
-            // 进入时新页从右侧来，旧页左退；两者并集是否覆盖？
-            // p=0.5：旧页 [-150,850]，新页 [500,1500] → 并集 [-150,1500] 覆盖 [0,1000] ✓
-            val oldLeft = pushOldLeft(p)
-            val newLeft = pushNewLeft(p)
+            // 前进时新页从右侧来，旧页**停在原位**（不是旧版的"左退 30%"）。
+            // p=0.5：旧页 [0,1000]，新页 [500,1500] → 并集 [0,1500] 覆盖 [0,1000] ✓
+            val oldLeft = pushOld(p)
+            val newLeft = pushNew(p)
             assertFalse(
-                "进入进度 $p 时露出底板",
+                "前进进度 $p 时露出底板",
                 coverageHasGap(oldLeft, newLeft),
             )
             p += 0.05f
         }
     }
 
+    /**
+     * ⭐⭐⭐ **前进时旧页位移恒为 0**（v1.19.194 纠正了一条断言了错误行为的用例）。
+     *
+     * ## 这条用例原先测的是什么
+     *
+     * 改前它是：
+     * ```kotlin
+     * fun push_oldPageDoesNotFullyExit() {
+     *     // 进入时旧页只退 30%，p=1 时仍在屏内（-300）
+     *     assertEquals(-300f, pushOldLeft(1f), 0.01f)
+     * }
+     * ```
+     *
+     * 而生产的实际行为是 `forward=true` 时离开页位移 = **0f**。
+     * 那个 -300 来自更早的版本（`slideOutHorizontally { -(it*3)/10 }`），
+     * 早在本项目要求"接受前进时旧页面不动"之后就废弃了。
+     *
+     * 也就是说：**这条测试在保护一个已被推翻的旧行为**。若有人照着它
+     * 把生产改回"左退 30%"，测试会通过、用户会看到旧页在动 ——
+     * 这正是镜像测试最坏的一种形态：它不仅无效，还在反向指路。
+     *
+     * 现在断言生产真实行为：前进全程旧页一动不动。
+     */
     @Test
-    fun push_oldPageDoesNotFullyExit() {
-        // 进入时旧页只退 30%，p=1 时仍在屏内（-300）
-        assertEquals(-300f, pushOldLeft(1f), 0.01f)
+    fun push_oldPageStaysPut() {
+        var p = 0f
+        while (p <= 1f) {
+            assertEquals(
+                "前进进度 $p 时旧页必须完全不动（不是旧版的左退 30%）",
+                0f,
+                pushOld(p),
+                0.01f,
+            )
+            p += 0.05f
+        }
     }
 }

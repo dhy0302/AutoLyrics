@@ -36,28 +36,29 @@ import org.junit.Test
  *
  * `startForeground` 的类型常量是按 SDK 分流的，分流写错会直接崩
  *（`IllegalArgumentException: foregroundServiceType 0x... is not a subset`）。
- * 纯 JVM 跑不了 `ServiceInfo`，所以这里把**分流规则**钉住：
- * 一旦有人改成"永远传 specialUse"，低版本设备会崩，这条会提醒他。
+ *
+ * ## ⭐ v1.19.194：这个文件曾经是"假绿"的典型
+ *
+ * 它原先自己抄了一份 `when { sdk >= 34 -> ...; sdk >= 29 -> ... }`，
+ * 与 `startForegroundCompat()` 里的实现逐字相同。两者一旦分叉，
+ * 测试**不会失败** —— 它测的是拷贝，不是产品。
+ *
+ * 现在分流规则已抽成 [ForegroundServiceTypeRule]，生产与测试调用
+ * 同一个函数。这类"镜像测试"在本项目里是最值得警惕的一种：
+ * 它看起来覆盖充分、数字漂亮，实际只有装饰作用。
  */
 class ForegroundServiceTypeTest {
 
     /**
-     * 复刻 `startForegroundCompat` 的类型分流。
+     * ⭐ v1.19.194：**直接调用生产的规则**，不再抄一份。
      *
-     * 生产代码：
-     * ```kotlin
-     * val type = when {
-     *     Build.VERSION.SDK_INT >= 34 -> FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-     *     Build.VERSION.SDK_INT >= Q   -> FOREGROUND_SERVICE_TYPE_DATA_SYNC
-     *     else                         -> 0
-     * }
-     * ```
+     * 这个文件原先自己写了一个 `typeFor(sdk)`，规则与生产代码逐字相同 ——
+     * 也就是说它测的是"我抄得对不对"，不是"产品对不对"。生产改动后
+     * 测试照样绿，而后果是设备崩溃（build249→255 那次六版未发现）。
+     *
+     * 现在唯一实现是 [ForegroundServiceTypeRule]，生产与测试都调它。
      */
-    private fun typeFor(sdk: Int): String = when {
-        sdk >= 34 -> "specialUse"
-        sdk >= 29 -> "dataSync"
-        else -> "none"
-    }
+    private fun typeFor(sdk: Int): String = ForegroundServiceTypeRule.nameFor(sdk)
 
     /**
      * ⭐⭐ **核心**：API 34+ 必须用 specialUse（无时长上限）。
@@ -179,7 +180,19 @@ class ForegroundServiceTypeTest {
         assertTrue("Manifest 里应找到 foregroundServiceType 声明（实际 $declared）", declared.isNotEmpty())
 
         // 代码在所有支持的 API 上会传的值。
-        val dispatched = (26..40).map { typeFor(it) }.filter { it != "none" }.toSet()
+        //
+        // v1.19.194：改为从**生产规则**直接取（`dispatchedTypes()` 返回位掩码，
+        // 这里换成 Manifest 里用的名字）。不再本地重新 range + map ——
+        // 那样等于又抄一遍分流。
+        val dispatched = (26..40)
+            .map { ForegroundServiceTypeRule.nameFor(it) }
+            .filter { it != "none" }
+            .toSet()
+        assertEquals(
+            "dispatchedTypes() 与实际 dispatch 的名称集合应当一致",
+            ForegroundServiceTypeRule.dispatchedTypes().size,
+            dispatched.size,
+        )
 
         for (t in dispatched) {
             assertTrue(

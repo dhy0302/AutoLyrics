@@ -14,7 +14,6 @@ import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -343,14 +342,13 @@ class LyricsForegroundService : Service() {
         //
         // ⚠️ `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` 是 API 34 加入的常量：
         // 34 以下传它会在 `startForeground` 时被系统拒绝，所以按版本分流。
-        val type = when {
-            Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            // 30~33：这两档没有 specialUse；dataSync 在那几版也没有时长上限，
-            // 用它完全够（限制是 34 才引入的）。
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else -> 0
-        }
+        //
+        // ⭐ v1.19.194：分流规则抽到 [ForegroundServiceTypeRule]。
+        //
+        // 原因不是"为了整洁"，而是**测试原先抄了一份同样的 when**：
+        // 生产改动后测试照样绿，而后果是设备崩溃（build249→255 那次，
+        // 六版没发现，因为模拟器在跑 0 条）。抽出来后两边调同一个函数。
+        val type = ForegroundServiceTypeRule.typeFor(Build.VERSION.SDK_INT)
         ServiceCompat.startForeground(this, NOTIFICATION_ID_SERVICE, placeholder, type)
     }
 

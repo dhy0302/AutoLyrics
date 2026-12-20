@@ -39,12 +39,15 @@ import org.junit.Test
  * 这条一旦成立，"换舞台早一帧还是晚一帧"就完全不可见 ——
  * 于是所有时序竞态都被隔离在"看不见"的范围内。
  *
- * ## 为什么用镜像实现
+ * ## 关于"镜像实现"（v1.19.194 已消除）
  *
- * 位移映射写在 `graphicsLayer {}` 的 lambda 里，依赖 `size.width`
- *（绘制阶段才可用），纯 JVM 驱动不了。这里复刻 [ShellTransitionHost]
- * 里的 `xOf` / `zOf`，并对**端点与交叉点**做断言。
- * 一旦生产公式改了而这里没改，端点断言会一起失效，不会静默假绿。
+ * 位移与层级原先在这里被逐行复刻（`xOf` / `zOf` 各一份）。那份注释说
+ * "一旦生产公式改了而这里没改，端点断言会一起失效，不会静默假绿" ——
+ * **这句话是错的**：生产改了而镜像没改时，端点断言仍然基于镜像计算，
+ * 照样通过。真正失效的只有"测试与产品之间的一致性"，而这一点没有任何
+ * 断言能发现。
+ *
+ * 现在两者都调 [TransitionGeometry]，同一份代码。
  */
 class TransitionStageTest {
 
@@ -54,21 +57,30 @@ class TransitionStageTest {
     private data class Look(val x: Float, val z: Float)
 
     /**
-     * 复刻 `ShellTransitionHost` 的渲染：
-     * 返回 [from, to] 两页各自的坐标，静止时只返回 [to]。
+     * 渲染两页各自的坐标（静止时只返回 [to]）。
+     *
+     * ⭐ v1.19.194：`xOf` / `zOf` 不再手写，改为调生产 [TransitionGeometry]。
+     *
+     * 原先这里把两个公式逐行抄了一遍。抄对的版本与生产一致，
+     * 但**生产改了对这里毫无影响** —— 测试继续绿，用户看到转场穿透或错位。
+     * 这就是任务书 5.3 说的镜像测试。
+     *
+     * 现在唯一实现是 `TransitionGeometry`，生产与测试跑同一份代码。
      */
     private fun render(from: String?, to: String, forward: Boolean, sep: Float): Map<String, Look> {
         val running = from != null
-        fun xOf(p: String): Float = when {
-            !running -> 0f
-            p == from -> if (forward) 0f else width * (1f - sep)
-            else -> if (forward) width * sep else -width * sep
-        }
-        fun zOf(p: String): Float = when {
-            !running -> 0f
-            p == from -> if (forward) 0f else 1f
-            else -> if (forward) 1f else 0f
-        }
+        fun xOf(p: String): Float = TransitionGeometry.offsetOfRendered(
+            isLeaving = p == from,
+            forward = forward,
+            width = width,
+            sep = sep,
+            running = running,
+        )
+        fun zOf(p: String): Float = TransitionGeometry.zOf(
+            isLeaving = p == from,
+            forward = forward,
+            running = running,
+        )
         return if (from == null) {
             mapOf(to to Look(xOf(to), zOf(to)))
         } else {

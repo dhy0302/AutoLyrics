@@ -40,11 +40,32 @@ class ShellTransitionSepTest {
 
     private val width = 1000f
 
-    /** 上层（正在离开的那页）: `x = +W·(1-sep)`。 */
-    private fun upperX(sep: Float): Float = width * (1f - sep)
+    /*
+     * ⭐ v1.19.194：两个公式改为**直接调生产** [TransitionGeometry]。
+     *
+     * 它们原先各自手写了一份（`width*(1-sep)` 与 `-width*sep`），
+     * 与生产的关系只是"看起来一样"。生产把系数从 1 改成 0.9，
+     * 这里一字不改、测试照绿。
+     *
+     * 这两条对应的是**返回方向**（上层=离开页、底层=进入页），
+     * 所以 forward=false。
+     */
 
-    /** 底层（正在进入的那页）: `x = -W·sep`。 */
-    private fun underX(sep: Float): Float = -width * sep
+    /** 上层（正在离开的那页）。 */
+    private fun upperX(sep: Float): Float = TransitionGeometry.offsetOf(
+        isLeaving = true,
+        forward = false,
+        width = width,
+        sep = sep,
+    )
+
+    /** 底层（正在进入的那页）。 */
+    private fun underX(sep: Float): Float = TransitionGeometry.offsetOf(
+        isLeaving = false,
+        forward = false,
+        width = width,
+        sep = sep,
+    )
 
     /**
      * 静止态：`sep = 1`，上层正好在 0 位（可见可点），底层在 -W。

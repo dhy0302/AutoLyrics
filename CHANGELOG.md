@@ -29,6 +29,95 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.194 · build272
+
+### Mirror tests now exercise production code / 镜像测试改为驱动生产代码
+
+**English**
+
+Several test files duplicated a production formula and asserted against the copy.
+That pattern has one failure mode, and it is the worst kind: production changes,
+the test still passes, and the bug ships.
+
+The audit found five such files. Two had drifted far enough that they were
+**protecting behaviour that no longer exists**:
+
+```
+test asserted:  pushOldLeft(p) = -(W * 3 / 10) * p    // "old page slides back 30%"
+production:     forward direction leaves the old page completely still (0f)
+```
+
+So the test was not merely ineffective — it pointed the wrong way. Anyone
+"fixing" production to match it would have reintroduced a discarded animation
+while the suite stayed green.
+
+Everything now routes through two production objects:
+
+| Extracted | Replaces |
+| --- | --- |
+| `ForegroundServiceTypeRule` | a copied `when(sdk)` in the test |
+| `SlotBook` | a copied `SideEffects` slot allocator |
+| `TransitionGeometry` | four hand-written displacement formulas, spread over three files |
+
+`TransitionGeometry` keeps two entry points on purpose. `offsetOf` is the bare
+formula; `offsetOfRendered` adds the `running` guard. Both are needed because one
+test exists specifically to show what happens *without* that guard — with the
+`running` short-circuit removed, the forward direction pushes the incoming page to
+`+W`, off-screen, which is the blank-screen failure from v1.22.1. Collapsing them
+into one function would force that test to fall back to a copied formula.
+
+Two assertions were corrected rather than just moved:
+
+- `push_oldPageDoesNotFullyExit` asserted `-300f` for the forward direction; the
+  real value is `0f`, every frame. Renamed to `push_oldPageStaysPut`.
+- A collision check used `assertNotEquals(s0, s1)`, which fails when both slots
+  are legitimately empty (`null == null`). It now uses the production
+  `hasCollision`.
+
+Mutation-tested to confirm the fix: reintroducing the old 30% behaviour, flipping
+the pop formula, deleting the `running` guard, and inverting the z-order each make
+the suite fail. Before, all four would have passed.
+
+**中文**
+
+多个测试文件复制了一份生产公式，然后针对拷贝做断言。这种模式只有一种失效方式，
+而且是最坏的那种：生产改了、测试照绿、缺陷发出去。
+
+审查发现五个这样的文件。其中两个偏离得足够远，**已经在保护一个不存在的行为了**：
+
+```
+测试断言：  pushOldLeft(p) = -(W * 3 / 10) * p    // "旧页左退 30%"
+生产实际：  前进方向旧页完全不动（0f）
+```
+
+所以它不只是无效 —— 它指错了方向。谁要是照着它去"修"生产，会把一个已废弃的动画
+改回来，而测试套件仍然是绿的。
+
+现在全部走两个生产对象：
+
+| 抽出 | 取代了什么 |
+| --- | --- |
+| `ForegroundServiceTypeRule` | 测试里抄的一份 `when(sdk)` |
+| `SlotBook` | 抄的一份 `SideEffects` 槽位分配 |
+| `TransitionGeometry` | 手写的四个位移公式，散在三个文件里 |
+
+`TransitionGeometry` 故意留了两个入口：`offsetOf` 是裸公式，`offsetOfRendered`
+带上 `running` 判据。两个都需要，因为有一条测试专门用来展示"没有那个判据会怎样"
+—— 去掉 `running` 短路后，前进方向会把进入页推到 `+W` 屏幕外，正是 v1.22.1
+那次整屏空白。把两个函数合成一个，那条测试就只能退回抄公式。
+
+有两条断言是**修正**而不是搬移：
+
+- `push_oldPageDoesNotFullyExit` 断言前进方向是 `-300f`；真实值是每一帧都 `0f`。
+  已改名为 `push_oldPageStaysPut`。
+- 一处碰撞检查用 `assertNotEquals(s0, s1)`，而两槽合法地同时为空时它会失败
+ （`null == null`）。现在用生产的 `hasCollision`。
+
+用变异测试确认修复有效：把旧的 30% 行为改回去、翻转 pop 公式、删掉 `running`
+判据、反转 z 层级 —— 四种改动都会让测试失败。修改之前，四种全都会通过。
+
+---
+
 ## v1.19.193 · build271
 
 ### Variable font collections (TTC) are now read correctly / 可变 TTC 字体现在能正确读取

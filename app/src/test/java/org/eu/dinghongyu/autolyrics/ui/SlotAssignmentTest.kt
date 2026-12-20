@@ -10,7 +10,6 @@ package org.eu.dinghongyu.autolyrics.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,55 +34,44 @@ import org.junit.Test
  */
 class SlotAssignmentTest {
 
-    /** 复刻 `ShellTransitionHost` 的槽位分配（`SideEffect` 里的那段）。 */
-    private class Slots {
-        var s0: String? = null
-        var s1: String? = null
+    /**
+     * ⭐ v1.19.194：**直接用生产类** [SlotBook]。
+     *
+     * 这个文件原先自己定义了 `private class Slots`，把 `SideEffect` 里那段
+     * 分配规则逐行抄了一遍。抄得对的时候测试绿，抄错的时候也绿 ——
+     * 因为它测的是拷贝。而生产改动后它**不会失败**，用户却在看闪烁。
+     *
+     * 现在唯一实现是 [SlotBook]，生产与测试跑同一份代码。
+     * 类型别名只是为了让下面的用例少改几个字。
+     */
+    /**
+     * 造一个两槽皆空的新簿记（生产里的初值是"主槽给首帧目标页"，见下面的用例）。
+     *
+     * ⚠️ 不用 `typealias`：Kotlin 的 typealias **不能声明在类内部**
+     *（只能顶层或 nested class 内），写在这里是编译错误。
+     * 直接写 `SlotBook<String>` 反而更清楚 —— 一眼能看出它是什么类型。
+     */
+    private fun newBook(): SlotBook<String> = SlotBook()
 
-        /**
-         * v1.22.9 版分配规则（与生产代码逐行对应）：
-         *
-         * 1. 已经装着某页的槽**原地不动**（零重建）
-         * 2. 转场中离开页与目标页必须分处两槽，谁已在某槽就留哪
-         * 3. 静止态：目标页只要在任一槽里就不搬；两槽都没有才落到主槽
-         *
-         * ⚠️ 第 3 条的"两槽都没有才落到主槽"不能省 —— 首次组合两槽皆空，
-         * 少了它两槽都不画，整屏空白。
-         */
-        fun assign(displayed: String, overlay: String?, showOverlay: Boolean) {
-            val leaving = if (showOverlay) overlay else null
-            val arriving = displayed
-            val keep0 = s0
-            val keep1 = s1
-
-            if (leaving != null && leaving != arriving) {
-                when {
-                    // 已在某槽 → 不动
-                    keep0 == leaving || keep1 == leaving -> Unit
-                    // 目标页占了主槽 → 离开页进副槽
-                    keep0 == arriving -> s1 = leaving
-                    else -> s0 = leaving
-                }
-                when {
-                    s0 == arriving || s1 == arriving -> Unit
-                    s0 == leaving -> s1 = arriving
-                    s1 == leaving -> s0 = arriving
-                    else -> s0 = arriving
-                }
-            } else {
-                if (s0 != arriving && s1 != arriving) {
-                    s0 = arriving
-                }
-            }
-        }
-
-        /** 本帧实际渲染的页面（`shows()` 的镜像）。 */
-        fun active(displayed: String, overlay: String?, showOverlay: Boolean): List<String> {
-            val collision = s0 != null && s0 == s1
-            if (collision) return emptyList()
-            val from = if (showOverlay) overlay else null
-            return listOfNotNull(s0, s1).filter { it == displayed || it == from }
-        }
+    /**
+     * 三参数入口，把旧用例的写法映射到生产 `assign`。
+     *
+     * ## 为什么保留这个形态
+     *
+     * 旧用例是 `assign(displayed, overlay, showOverlay)`，与生产
+     * `assign(leaving, arriving)` 只差一个"overlay 只在转场时算离开页"的换算。
+     * 保留它可以让断言一行不改地继续验证**同一批场景** ——
+     * 而真正被换掉的是下面这行调用：它现在走生产代码。
+     */
+    private fun SlotBook<String>.assign(displayed: String, overlay: String?, showOverlay: Boolean) {
+        // ⚠️ 必须用带接收者的调用写清目标，否则 `assign(leaving=..., arriving=...)`
+        // 会解析回这个三参数扩展自己（重载解析优先同签名），变成无限递归。
+        //
+        // 显式 `this.assign(...)` + 命名参数 → 匹配到生产的两参数版本。
+        this.assign(
+            leaving = if (showOverlay) overlay else null,
+            arriving = displayed,
+        )
     }
 
     /** 一帧的输入。 */
@@ -100,13 +88,19 @@ class SlotAssignmentTest {
      * 「搬家」= 从 s0 移到 s1，或反之。同一槽内换内容不算。
      */
     private fun countMoves(frames: List<Frame>): Map<String, Int> {
-        val slots = Slots()
+        val slots = newBook()
         val moves = mutableMapOf<String, Int>()
         var prev0: String? = null
         var prev1: String? = null
 
         for (f in frames) {
-            slots.assign(f.displayed, f.overlay, f.showOverlay)
+            // 把 Frame 的三元组换算成生产 assign 的两个参数：
+            //   leaving  = 有转场时才存在（showOverlay），就是 overlay
+            //   arriving = displayed
+            slots.assign(
+                leaving = if (f.showOverlay) f.overlay else null,
+                arriving = f.displayed,
+            )
             val pages = setOfNotNull(prev0, prev1, slots.s0, slots.s1)
             for (p in pages) {
                 val wasIn0 = prev0 == p
@@ -187,7 +181,7 @@ class SlotAssignmentTest {
      */
     @Test
     fun afterSettle_oldPageStopsRendering() {
-        val slots = Slots()
+        val slots = newBook()
         slots.assign("SET", null, false)              // 静止：设置页
         slots.assign("NONE", "SET", true)             // 返回中
 
@@ -207,7 +201,7 @@ class SlotAssignmentTest {
      */
     @Test
     fun twoSlotsNeverHoldSamePage() {
-        val slots = Slots()
+        val slots = newBook()
         // 反复在各种切换下检查
         val sequence = listOf(
             Frame("a", "SET"),
@@ -220,10 +214,14 @@ class SlotAssignmentTest {
         )
         for (f in sequence) {
             slots.assign(f.displayed, f.overlay, f.showOverlay)
-            assertNotEquals(
-                "第 ${f.label} 帧两槽装了同一页，会抛异常",
-                slots.s0,
-                slots.s1,
+            // v1.19.194：用生产的 `hasCollision`（它排除了"两槽都空"这个伪碰撞）。
+            //
+            // 原先写的是 `assertNotEquals(slots.s0, slots.s1)` —— 那个断言在
+            // **两槽都是 null** 时会失败（null == null），而那其实是合法状态。
+            // 本序列碰巧没出现，属侥幸；换成生产的判据才是真的在验生产规则。
+            assertFalse(
+                "第 ${f.label} 帧两槽装了同一页，会抛异常（s0=${slots.s0} s1=${slots.s1}）",
+                slots.hasCollision,
             )
         }
     }
@@ -236,7 +234,7 @@ class SlotAssignmentTest {
      */
     @Test
     fun returningToSamePage_reusesItsSlot() {
-        val slots = Slots()
+        val slots = newBook()
         slots.assign("SET", null, false)          // 静止在设置页
         val setSlotFirst = if (slots.s0 == "SET") 0 else 1
 
