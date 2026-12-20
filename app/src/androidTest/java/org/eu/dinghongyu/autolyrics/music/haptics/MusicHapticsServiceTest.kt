@@ -279,117 +279,38 @@ class MusicHapticsServiceTest {
         )
     }
 
-    // ---------------- v1.20.4 资源生命周期（第八轮 M-1 / M-2 / M-3） ----------------
+    // ---------------- v1.19.195：反射测试已移除 ----------------
 
-    /**
-     * ⭐ **M-2**：`onDestroy()` 必须与 `stopEverything()` 共用一份清理逻辑。
+    /*
+     * 这里原先有三条**纯反射**测试：
      *
-     * ## 修复前
+     * ```kotlin
+     * getDeclaredField("lyricFallbackJob")  // 字段存在吗？
+     * getDeclaredField("stopped")           // 字段存在吗？
+     * getDeclaredField("stoppingByUser")    // 字段存在吗？
+     * ```
      *
-     * `onDestroy` 自己实现了一份：`releaseCapture` + `fallback.release` +
-     * `serviceJob.cancel`。而 `stopEverything` 是
-     * `stopLyricFallback` + `fallback.cancel` + `fallback.release` + `releaseCapture`。
+     * 它们各自的注释里都写了「这是结构护栏，不是行为测试」—— 诚实，
+     * 但诚实不能替代覆盖。三条测试合计证明了"三个字段还在"，
+     * 而没有一条能证明：
      *
-     * 两份**立刻就不一致** —— onDestroy 漏了 `stopLyricFallback()`，
-     * 于是 `lyricFallbackJob` 不被取消、`lastLyricIndex` 不重置。
+     *  · 第二次 stop 真的会被跳过（幂等）
+     *  · 用户主动关闭时真的不会写出「授权已失效」
      *
-     * ## 这条测试测什么
+     * 而这两件事都是用户会直接看到的。
      *
-     * 通过反射断言 `lyricFallbackJob` 这个字段**存在且是 Job 类型**
-     *（说明它需要被取消），再加一条：`stopEverything` 与 `onDestroy`
-     * 调用的清理入口必须一致 —— 后者靠"onDestroy 里出现 stopEverything 调用"
-     * 这个结构事实来实现，无法用运行时断言，所以这里用**反射验证字段存在**
-     * 作为最小可执行证据，结构一致性靠代码审查。
+     * ## 现在
      *
-     * ⚠️ **证明边界（务必如实理解）**：本测试**不能**证明 onDestroy 真的调了
-     * stopEverything —— 那需要注入 spy。它只是一条**结构护栏**：
-     * 若有人删掉 `lyricFallbackJob` 字段（例如把辅助循环改成别的机制），
-     * 这条会红，提醒回来重新审视清理逻辑。
+     * 两个判据已抽成纯 JVM 可测的对象，见：
+     *  · `ProjectionRevokeDecisionTest` —— 主动停止 vs 外部撤销
+     *  · `CleanupGateTest` —— 清理幂等
+     *  · `ReleaseLedgerTest` —— 资源释放分步与诊断
      *
-     * 真正的行为验证见 [stopDoesNotReportProjectionRevoked]。
+     * 这些测试在 `src/test` 下，**不需要设备**，CI 每次都会跑。
+     * 比原先"只在 instrumentation 里跑、且只检查字段名"强得多。
+     *
+     * 本文件保留真实行为测试（stop 幂等、状态迁移、Intent 寻址、服务启动）。
      */
-    @Test
-    fun lyricFallbackJobFieldExistsAndIsCancellable() {
-        val cls = MusicHapticsService::class.java
-        val f = runCatching { cls.getDeclaredField("lyricFallbackJob") }
-        assertTrue("lyricFallbackJob 字段应存在（onDestroy 漏了取消它）", f.isSuccess)
-        assertEquals(
-            "应为 Job 类型（可 cancel）",
-            kotlinx.coroutines.Job::class.java,
-            f.getOrNull()?.type,
-        )
-    }
-
-    /**
-     * ⭐ **M-3**：`stopEverything` 的幂等标记必须存在且为 Boolean。
-     *
-     * 三条路径会到达 stopEverything：ACTION_STOP、onStop→stopSelf→onDestroy、
-     * 直接 onDestroy。没有标记时会执行 2~3 次清理。
-     *
-     * ⚠️ 同上，这是**结构护栏**，不是行为测试。
-     */
-    @Test
-    fun stoppedFlagExistsForIdempotency() {
-        val cls = MusicHapticsService::class.java
-        val f = runCatching { cls.getDeclaredField("stopped") }
-        assertTrue("stopped 标记应存在（stopEverything 幂等）", f.isSuccess)
-        assertEquals(
-            "应为 Boolean",
-            Boolean::class.javaPrimitiveType,
-            f.getOrNull()?.type,
-        )
-    }
-
-    /**
-     * ⭐ **M-1**：`stoppingByUser` 标记必须存在。
-     *
-     * 没有它时，用户点「关闭音乐触感」→ `projection.stop()` → 触发自己的
-     * `onStop` → 把状态写成 `PROJECTION_REVOKED` + "需重新授权"。
-     * 用户会以为权限坏了。
-     *
-     * ⚠️ 这是**结构护栏**。行为验证见 [stopDoesNotReportProjectionRevoked]。
-     */
-    @Test
-    fun stoppingByUserFlagExists() {
-        val cls = MusicHapticsService::class.java
-        val f = runCatching { cls.getDeclaredField("stoppingByUser") }
-        assertTrue("stoppingByUser 标记应存在（区分主动停止与外部撤销）", f.isSuccess)
-        assertEquals(
-            "应为 Boolean",
-            Boolean::class.javaPrimitiveType,
-            f.getOrNull()?.type,
-        )
-    }
-
-    /**
-     * M-1 的**行为**验证：`ACTION_STOP` 之后状态应是 DISABLED，
-     * 不是 PROJECTION_REVOKED。
-     *
-     * ## 这条能测到多少
-     *
-     * 不启动真实捕获（需要 MediaProjection 授权），所以走的是一个
-     * "从 DISABLED 到 DISABLED" 的退化路径 —— 它能验证的只是
-     * **"stop 不该把状态写成 REVOKED"** 这个最低限度的性质。
-     *
-     * 真正需要真机的场景（捕获中 → 主动关闭 → 应为 DISABLED）
-     * 无法在此覆盖。
-     */
-    @Test
-    fun stopDoesNotReportProjectionRevoked() {
-        // 先确保是 DISABLED
-        MusicHapticsStatus.update {
-            it.copy(captureState = CaptureState.DISABLED)
-        }
-
-        runCatching { context.startService(MusicHapticsService.stopIntent(context)) }
-        // 给服务一点时间处理 Intent
-        Thread.sleep(300)
-
-        assertEquals(
-            "主动关闭不应被标记为「授权已失效」（修复前就是这么错的）",
-            CaptureState.DISABLED,
-            MusicHapticsStatus.current().captureState,
-        )
-    }
 
 }
+

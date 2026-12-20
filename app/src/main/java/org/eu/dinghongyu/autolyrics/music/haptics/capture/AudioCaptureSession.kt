@@ -203,15 +203,62 @@ class AudioCaptureSession(
         }
     }
 
-    /** 停止并释放。幂等。 */
+    /**
+     * 停止并释放。幂等。
+     *
+     * ## v1.19.195 修复：引用清空顺序 + 释放失败可见
+     *
+     * 改前：
+     * ```kotlin
+     * val rec = record ?: return
+     * record = null                      // ← 先清引用
+     * isRunning = false
+     * runCatching { if (recording) rec.stop() }
+     * runCatching { rec.release() }      // ← 失败也没人知道
+     * ```
+     *
+     * 两个问题：
+     *
+     * 1. **先清引用再释放**。`rec.release()` 抛异常时，那个 `AudioRecord`
+     *    的引用已经丢了 —— 既没有第二次机会释放，也无法在诊断里看到它。
+     *    这是**真正的资源泄漏**：麦克风/音频通路会一直被占用，
+     *    直到进程结束。表现是"关掉功能后再开，捕获失败"。
+     *
+     * 2. **异常完全静默**。`release()` 在某些 ROM 上会抛
+     *    `IllegalStateException("release() called on an uninitialized AudioRecord")`。
+     *    吞掉之后，用户报"关不掉"时没有任何线索。
+     *
+     * ## 现在
+     *
+     * - `record` 只在**释放尝试之后**才置 null，避免"引用没了但对象还活着"
+     * - 两次释放尝试（stop / release）各自捕获，一步失败不阻止下一步
+     * - 失败原因写进 [lastReadError]（诊断页已经在展示这个字段），
+     *   成功后清空 —— 与读失败共用同一个诊断出口，不新增状态字段
+     *
+     * ## 为什么 stop 失败仍要继续 release
+     *
+     * `AudioRecord.stop()` 失败通常是因为它从未真正开始录音
+     *（投影中途失效）。但此时 `release()` 仍然是必须做的 ——
+     * 它才是归还底层音频资源的那一步。跳过后才会真的泄漏。
+     */
     override fun stop() {
         val rec = record ?: return
-        record = null
+        // ⚠️ 注意顺序：先释放，再清引用（见上面第 1 点）。
         isRunning = false
+
+        var failure: String? = null
         runCatching {
             if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec.stop()
+        }.onFailure {
+            failure = "stop: " + it.javaClass.simpleName + ": " + (it.message ?: "")
         }
-        runCatching { rec.release() }
+        // 无论 stop 成功与否都要 release —— 它才是真正归还资源的一步。
+        runCatching { rec.release() }.onFailure {
+            val msg = "release: " + it.javaClass.simpleName + ": " + (it.message ?: "")
+            failure = if (failure == null) msg else "$failure; $msg"
+        }
+        lastReadError = failure
+        record = null
     }
 
     companion object {

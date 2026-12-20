@@ -88,15 +88,21 @@ class MusicHapticsService : Service() {
     private var stoppingByUser = false
 
     /**
-     * 是否已经停止过（v1.20.4，M-3 幂等）。
+     * 清理流程的幂等闸门（v1.19.195，抽自原先的 `stopped: Boolean`）。
      *
      * `stopEverything()` 可能被三条路径调到：`ACTION_STOP`、
      * `onStop` 里的 `stopSelf` → `onDestroy`、以及直接 `onDestroy`。
-     * 没有幂等保护时，清理步骤会被执行 2~3 次 —— 目前靠每步都包
-     * `runCatching` 侥幸不出错，但任何新增清理都必须自己保证幂等。
+     * 没有闸门时清理会被执行 2~3 次。
+     *
+     * ## 为什么从裸布尔换成对象
+     *
+     * 原先是 `@Volatile private var stopped`，配套一条**反射测试**
+     * 断言"字段存在且是 Boolean"。那条测试证明了字段存在，
+     * 但**没证明第二次真的会跳过** —— 而"重复清理会不会出错"才是要守的东西。
+     *
+     * [CleanupGate] 的行为可被纯 JVM 测试直接驱动（见 `CleanupGateTest`）。
      */
-    @Volatile
-    private var stopped = false
+    private val cleanupGate = CleanupGate()
     // v1.19.71：类型从 AudioCaptureSession? 放宽为 AudioCapture?，
     // 以便测试可通过 CaptureFactory 注入 Fake。
     // 现有用法（stop 及属性读取）全部走接口方法，行为不变。
@@ -201,7 +207,10 @@ class MusicHapticsService : Service() {
             ACTION_START -> {
                 // v1.20.4（M-3）：重新启动时清掉"已停止"标记，
                 // 否则关一次之后再开就没反应了。
-                stopped = false
+                //
+                // v1.19.195：改为 [CleanupGate.reset]。语义比"清个布尔"更清楚 ——
+                // 那是"开始一轮新的生命周期"，闸门要重新可以进入。
+                cleanupGate.reset()
                 handleStart(intent)
             }
             ACTION_STOP -> {
@@ -275,7 +284,13 @@ class MusicHapticsService : Service() {
                 // `releaseCapture()` 里会 `projection.stop()`，那会回调到这里。
                 // 若不加判断，用户点「关闭音乐触感」就会看到
                 //「投影授权已失效，需重新授权」—— 而那正是他自己关的。
-                if (stoppingByUser) {
+                //
+                // v1.19.195：判据抽到 [ProjectionRevokeDecision]，纯 JVM 可测。
+                // 原先这里是一个内联 if，配三条"字段存在性"反射测试 ——
+                // 那种测试证明不了判断对错，而错误提示是用户直接看到的。
+                if (ProjectionRevokeDecision.decide(stoppingByUser) ==
+                    ProjectionRevokeDecision.Outcome.IGNORE
+                ) {
                     // 主动停止：调用方负责后续清理与状态，这里什么都不做。
                     // 不写 REVOKED、不 stopSelf（stopEverything 会处理）。
                     return
@@ -615,31 +630,78 @@ class MusicHapticsService : Service() {
      * 这条路径**必须**保留，否则用户不知道为什么歌词突然不动了。
      */
     private fun releaseCapture() {
+        // ⭐ v1.19.195：改为分步记录（[ReleaseLedger]），不再静默吞异常。
+        //
+        // ## 修复前的三个问题
+        //
+        // ```kotlin
+        // runCatching { captureSession?.stop() }
+        // captureSession = null                      // ← 先清引用，失败也查不到
+        // runCatching { projection?.stop() }
+        // projection = null
+        // ```
+        //
+        // 1. `AudioRecord.release()` 在某些 ROM 上抛 IllegalStateException，
+        //    被 runCatching 吞掉后**没有任何痕迹** —— 用户报"关掉后仍在采集"
+        //    时完全无从下手。
+        // 2. 引用无条件清空，即使 stop() 失败也查不到那个还活着的对象。
+        // 3. "请求停止"与"释放成功"混为一个 DISABLED 状态，无法区分。
+        //
+        // ## 现在
+        //
+        // 每步独立捕获、独立记录，**一步失败不阻止后续步骤**（captureLoop
+        // 已经 cancel 了，若因为 AudioRecord 释放失败就跳过 projection.stop()，
+        // 投屏会一直挂着 —— 那是比异常更严重的后果）。
+        //
+        // 失败信息写进 captureDetail，正常时保持 null（不污染界面）。
         captureLoop?.cancel()
         captureLoop = null
-        runCatching { captureSession?.stop() }
+
+        val ledger = ReleaseLedger()
+        ledger.step("captureSession.stop") { captureSession?.stop() }
         captureSession = null
-        // 标记"这次 stop 是我们自己发起的"，让 onStop 不要误报授权失效
+        // 标记"这次 stop 是我们自己发起的"，让 onStop 不要误报授权失效。
+        //
+        // 放在 projection.stop() 之前：那个调用会同步触发 onStop 回调，
+        // 回调里读的就是这个标记。
         stoppingByUser = true
-        runCatching { projection?.stop() }
+        ledger.step("projection.stop") { projection?.stop() }
         projection = null
         analyzer = null
+
+        // 诊断：只有真失败时才写 detail。
+        ledger.summaryOrNull()?.let { detail ->
+            MusicHapticsStatus.update { it.copy(captureDetail = detail) }
+        }
     }
 
     private fun stopEverything() {
         // 幂等（v1.20.4，M-3）：三条路径可能重复到达这里 ——
         // ACTION_STOP、onStop 的 stopSelf→onDestroy、直接 onDestroy。
-        if (stopped) return
-        stopped = true
+        //
+        // v1.19.195：闸门抽到 [CleanupGate]，纯 JVM 可测。
+        // 原先只有一个 `stopped` 布尔，配一条"字段存在且是 Boolean"的
+        // 反射测试 —— 那条测试证明了字段存在，但**没证明第二次真的会跳过**。
+        if (!cleanupGate.tryEnter()) return
         stopLyricFallback()
         fallback.cancel()
         fallback.release()
         releaseCapture()
+        // ⚠️ v1.19.195：**先读走** releaseCapture 写下的诊断，再清 detail。
+        //
+        // 顺序错了会让诊断永远看不到：releaseCapture 发现
+        // AudioRecord.release() 抛异常、把原因写进 captureDetail，
+        // 而紧接着这里无条件 `captureDetail = null` 把它抹掉 ——
+        // 那正是"异常被吞掉"的另一种形式，只是吞在下一行。
+        //
+        // 保留方式：把失败信息留在状态里（用户点关闭后仍能在诊断页看到
+        // 上次释为什么没干净）。正常路径下它是 null，不污染界面。
+        val releaseDetail = MusicHapticsStatus.current().captureDetail
         MusicHapticsStatus.update {
             it.copy(
                 enabled = false,
                 captureState = CaptureState.DISABLED,
-                captureDetail = null,
+                captureDetail = releaseDetail,
             )
         }
         MusicHapticsStatus.resetRuntimeFields()

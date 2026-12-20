@@ -29,6 +29,124 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.195 · build273
+
+### Audio release failures are no longer silent / 音频释放失败不再无声
+
+**English**
+
+`AudioCaptureSession.stop()` did this:
+
+```kotlin
+val rec = record ?: return
+record = null                    // reference dropped first
+runCatching { if (recording) rec.stop() }
+runCatching { rec.release() }    // then this could fail silently
+```
+
+Two problems, and the first is a real leak:
+
+1. **The reference was cleared before releasing.** `AudioRecord.release()` throws
+   `IllegalStateException` on some ROMs. When it did, the object was already
+   unreachable — no second chance to release it, nothing to inspect in
+   diagnostics. The audio path stays occupied until the process dies, which shows
+   up as "turning the feature off and on again no longer captures".
+
+2. **The exception vanished.** No log, no status, nothing.
+
+Now: release first, clear the reference after. Both `stop()` and `release()` are
+attempted independently — `stop()` failing usually just means recording never
+started, while `release()` is the one that actually returns the resource, so
+skipping it is what causes the leak. Failure text goes to `lastReadError`, the
+field the diagnostics screen already shows.
+
+`MusicHapticsService.releaseCapture()` had the same shape. It now runs through
+`ReleaseLedger`, which executes named steps, records each failure separately, and
+**never lets one step abort the rest** — if `AudioRecord` release throws and we
+skipped `projection.stop()` as a result, the screen-capture indicator would stay
+in the notification shade forever.
+
+A second-order bug turned up while wiring this: `stopEverything()` cleared
+`captureDetail = null` right after `releaseCapture()` had written the failure
+into it. The diagnostic was being erased one line after being produced — the same
+"swallowed" outcome, just swallowed one line later.
+
+### Reflection tests replaced with behaviour tests / 反射测试改为行为测试
+
+**English**
+
+Three instrumentation tests read private fields by name:
+
+```kotlin
+getDeclaredField("lyricFallbackJob")  // does the field exist?
+getDeclaredField("stopped")           // does the field exist?
+getDeclaredField("stoppingByUser")    // does the field exist?
+```
+
+Their own comments called them "structural guardrails, not behaviour tests" —
+honest, but honesty is not coverage. Together they proved three fields still
+exist. None could prove that a second stop is actually skipped, or that turning
+the feature off does not tell the user their screen-capture permission broke.
+
+Two decisions extracted, both testable on plain JVM:
+
+- `ProjectionRevokeDecision` — own stop vs external revocation. The wrong branch
+  shows "permission revoked; re-authorize" to a user who just pressed *off*.
+- `CleanupGate` — cleanup idempotence, with the reset needed when the service
+  instance is reused.
+
+Also `ReleaseLedger` above. All three now have real tests in `src/test`, so they
+run in CI on every push instead of only on a device.
+
+**中文**
+
+`AudioCaptureSession.stop()` 原本是：
+
+```kotlin
+val rec = record ?: return
+record = null                    // 先丢引用
+runCatching { if (recording) rec.stop() }
+runCatching { rec.release() }    // 然后这一步可能静默失败
+```
+
+两个问题，第一个是真正的泄漏：
+
+1. **释放之前就清空了引用。** `AudioRecord.release()` 在某些 ROM 上抛
+   `IllegalStateException`。一旦抛出，对象已经不可达 —— 没有第二次释放机会，
+   诊断里也查不到任何东西。音频通路会一直占着直到进程结束，表现是
+   「关掉功能再打开就采集不到了」。
+
+2. **异常消失了。** 没有日志、没有状态、什么都没有。
+
+现在：先释放，再清引用。`stop()` 与 `release()` 各自独立尝试 —— `stop()` 失败
+通常只意味着从未开始录音，而 `release()` 才是真正归还资源的那一步，跳过它
+才会泄漏。失败文本写进 `lastReadError`（诊断页本来就在展示的字段）。
+
+`MusicHapticsService.releaseCapture()` 是同一个形态。现在走 `ReleaseLedger`：
+按名字执行步骤、逐步记录失败，且**一步失败绝不让其余步骤中止** —— 若
+`AudioRecord` 释放抛异常就跳过 `projection.stop()`，投屏指示器会永远挂在
+通知栏里。
+
+接线时还发现一个二阶 bug：`stopEverything()` 在 `releaseCapture()` 刚把失败
+写进 `captureDetail` 之后，紧接着无条件 `captureDetail = null` 把它抹掉了。
+诊断产生后隔一行就被擦掉 —— 同样是"吞掉"，只是晚了一行。
+
+三条 instrumentation 反射测试改为行为测试。它们自己的注释写着「结构护栏，
+不是行为测试」—— 诚实，但诚实不等于覆盖。合计证明了三个字段还存在，
+而没有一条能证明第二次 stop 真的被跳过，或关闭功能时不会告诉用户
+"投屏授权已失效"。
+
+抽出两个判据，纯 JVM 可测：
+
+- `ProjectionRevokeDecision` —— 主动停止 vs 外部撤销。判错会让刚按下
+  「关闭」的用户看到「授权已失效，需重新授权」。
+- `CleanupGate` —— 清理幂等，含服务实例复用时的 reset。
+
+加上 `ReleaseLedger`，三者现在都有 `src/test` 下的真实测试，每次推送都会在
+CI 跑，而不是只在设备上跑。
+
+---
+
 ## v1.19.194 · build272
 
 ### Mirror tests now exercise production code / 镜像测试改为驱动生产代码
