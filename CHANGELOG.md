@@ -29,6 +29,45 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.3 · build294
+
+### Build fix: local `const val` / 构建修复：局部 const
+
+**English**
+
+`v1.20.2` failed to compile:
+
+```
+e: HomeScreen.kt:1365 Modifier 'private' is not applicable to 'local variable'.
+e: HomeScreen.kt:1365 Modifier 'const' is not applicable to 'local variable'.
+```
+
+I declared `private const val INACTIVE_ROW_ALPHA` inside composable scope. Kotlin
+only allows `const` at file/object level — those modifiers cannot appear on a
+local. Moved to the file-level constant block (next to `ACTIVE_FONT_SCALE` and
+`LINE_HEIGHT_RATIO`, which is where the related values already live).
+
+No behavioural change: the value is still 0.70, the reasoning still lives in that
+constant's KDoc.
+
+**中文**
+
+`v1.20.2` 编译失败：
+
+```
+e: HomeScreen.kt:1365 Modifier 'private' is not applicable to 'local variable'.
+e: HomeScreen.kt:1365 Modifier 'const' is not applicable to 'local variable'.
+```
+
+我把 `private const val INACTIVE_ROW_ALPHA` 写在了 composable 作用域里。
+Kotlin 的 `const` 只允许在文件级或 object 内 —— 局部变量不能带这些修饰符。
+已移到文件级常量区（`ACTIVE_FONT_SCALE`、`LINE_HEIGHT_RATIO` 旁边，
+相关数值本来就在那里）。
+
+行为不变：值仍是 0.70，推导仍写在该常量的 KDoc 里。
+
+---
+
 ## v1.20.2 · build293
 
 ### Unsung lines were dimmed twice / 未唱行被压暗了两次
