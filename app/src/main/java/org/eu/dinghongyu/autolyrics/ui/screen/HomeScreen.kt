@@ -326,7 +326,26 @@ fun HomeScreen(
             label = "lyricColorFromArtwork",
         ).value
     }
-    val lyricDim = lyricColor.copy(alpha = LYRIC_DIM_ALPHA)
+    // ⭐ v1.20.1：未唱色用**相乘**，不是覆盖。
+    //
+    // 改前是 `lyricColor.copy(alpha = LYRIC_DIM_ALPHA)` —— 直接覆盖成 0.45。
+    // 问题在于 `lyricColor` 本身就带 alpha（自动取色算出的"刚好够 5.5
+    // 对比度"的最小值，深色主题约 0.51、浅色约 0.60）。覆盖式写法于是变成：
+    //
+    // | 主题 | 已唱 alpha | 未唱 alpha（覆盖） | 差距 |
+    // | --- | --- | --- | --- |
+    // | 深色 | 0.51 | 0.45 | **0.06 ← 几乎分不出** |
+    // | 浅色 | 0.60 | 0.45 | 0.15 |
+    //
+    // 深色主题下已唱/未唱只差 6%，用户实测"当前行和其他行差不多"。
+    //
+    // 改成相乘后：深色 0.51×0.45 = 0.23、浅色 0.60×0.45 = 0.27，
+    // 相对落差恒为 55%，与主题无关。这也才是"未唱部分自动降低亮度"
+    // 这句设置说明的字面含义。
+    //
+    // 自定义色（`inAppTextColor != 0`）时 alpha 是 1.0，相乘结果 0.45，
+    // 与旧行为完全一致 —— 所以这条修改不影响固定色用户。
+    val lyricDim = lyricColor.copy(alpha = lyricColor.alpha * LYRIC_DIM_ALPHA)
 
     // v1.19.32：歌词页上的玻璃片底色（按钮、权限卡片等半透明块）。
     // 跟随主题：深色主题压黑、浅色主题提白，否则浅底上会留下突兀黑斑。
@@ -1417,7 +1436,16 @@ Column(
             positionMs = smoothPosition,
             wordByWord = true,
             highlightColor = highlightColor,
-            dimColor = highlightColor.copy(alpha = 0.45f),
+            // v1.20.1：与上面的 `lyricDim` 同一条规则 —— **相乘，不是覆盖**。
+            //
+            // 改前是 `highlightColor.copy(alpha = 0.45f)`，把自动取色算出的
+            // alpha（深色约 0.51）直接压成 0.45，逐字未唱部分几乎不淡。
+            // 现在 0.51×0.45 = 0.23，落差恒为 55%。
+            //
+            // 注：这里的 `highlightColor` 是**当前行**的高亮色，与上文的
+            // `lyricColor` 是同一个值（都来自 `lyricColor`），所以两处的
+            // 未唱色现在数值一致 —— 逐字行与非逐字行的观感不会再出现跳变。
+            dimColor = highlightColor.copy(alpha = highlightColor.alpha * LYRIC_DIM_ALPHA),
             fontSize = lineFontSize,
             fontWeight = FontWeight.Bold,
             lineHeight = lineHeight,
@@ -1428,7 +1456,29 @@ Column(
             text = line.text,
             fontSize = lineFontSize,
             fontWeight = FontWeight.Bold,
-            color = baseColor.copy(alpha = if (isActive) 1f else 0.45f),
+            // ⭐ v1.20.1：**不要再用 `copy(alpha=...)` 覆盖颜色自带的 alpha**。
+            //
+            // 改前是：
+            //
+            // ```kotlin
+            // color = baseColor.copy(alpha = if (isActive) 1f else 0.45f)
+            // ```
+            //
+            // `baseColor` 已经按 `isActive` 选好了（见上面的赋值）：
+            // - 当前行 = `highlightColor`，它自带"按背景对比度二分求出的 alpha"
+            // - 未唱行 = `dimColor`，它在构造时已经乘过 0.45
+            //
+            // 所以这行 `copy` 做的是**覆盖**，而且覆盖两次都是错的：
+            //
+            // 1. 当前行把算法求出的 alpha（浅色主题约 0.61）强行改成 1.0
+            //    ⇒ 字变成不透明硬色，丢掉"透出流光"的观感（v1.19.41 的
+            //    全部设计意图就是这一点）。用户实测："当前行像纯黑"。
+            // 2. 未唱行把 dimColor 的 0.45×alpha 又改成 0.45
+            //    ⇒ 深色主题下未唱行**变亮**了（0.45 > 0.45×0.51），
+            //    已唱/未唱的反差反而被削弱。
+            //
+            // 现在直接传 `baseColor`，两边各自的 alpha 都保留。
+            color = baseColor,
             lineHeight = lineHeight,
             textAlign = textAlign,
             modifier = Modifier.fillMaxWidth(),

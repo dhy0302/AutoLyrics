@@ -9,6 +9,7 @@
 package org.eu.dinghongyu.autolyrics.ui.theme
 
 import org.eu.dinghongyu.autolyrics.data.PlayerTheme
+import org.eu.dinghongyu.autolyrics.util.AlbumTextColor
 import org.eu.dinghongyu.autolyrics.util.ContrastColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -349,5 +350,120 @@ class LyricThemeTest {
                 isDarkTheme(theme),
             )
         }
+    }
+
+    // ==================== v1.20.1：色轮"确认初值"判据 ====================
+
+    /**
+     * ⭐⭐⭐ **点开色轮、不动、点确定，必须被识别为"没做选择"**。
+     *
+     * ## 这个 bug 的实际症状
+     *
+     * 用户报告「每首歌歌词颜色都一样」，设置里写着「已固定为 #605F5D」，
+     * 但坚称从未手动改过颜色 —— **确实没改**，只是点开色轮看了一眼、
+     * 点了确定。因为色轮的初值就是 `autoColor`，`onConfirm` 回传的
+     * 就是它，旧实现当成"用户自选色"永久存下。
+     *
+     * `#605F5D` 正是浅色主题（背景 `#F2EFEA`）的 autoColor —— 与
+     * 用户截图里的 RGB 96,95,93 完全吻合。
+     */
+    @Test
+    fun `confirming the initial color is not a choice`() {
+        // 浅色主题的代表背景 → autoColor
+        val autoLight = AlbumTextColor.textColorFor(0xFFF2EFEA.toInt())
+        // 深色主题
+        val autoDark = AlbumTextColor.textColorFor(0xFF141210.toInt())
+
+        for ((label, auto) in listOf("浅色" to autoLight, "深色" to autoDark)) {
+            assertTrue(
+                "$label 主题：回传 autoColor 本身时必须判为「恢复自动」",
+                AlbumTextColor.isSameAsAutoColor(picked = auto, autoColor = auto),
+            )
+        }
+    }
+
+    /**
+     * ⭐⭐ **透明度不该参与这个判断**。
+     *
+     * 色轮面板自带透明度滑条（默认 255，可拖到任意值）。
+     * 用户没动颜色、只把透明度拖了一下再确定，语义上仍然是"没选颜色"。
+     * 若比较时把 alpha 也算进去，那次确定又会被当成自选色钉死。
+     */
+    @Test
+    fun `alpha does not affect the comparison`() {
+        val auto = AlbumTextColor.textColorFor(0xFFF2EFEA.toInt())
+        val rgb = auto and 0x00FFFFFF
+
+        for (a in listOf(0x00, 0x40, 0x80, 0xFF)) {
+            val picked = (a shl 24) or rgb
+            assertTrue(
+                "alpha=0x${a.toString(16)}：RGB 相同就该判为同一颜色",
+                AlbumTextColor.isSameAsAutoColor(picked, auto),
+            )
+        }
+    }
+
+    /**
+     * ⭐⭐ **真正的自选色不能被误判成自动色**。
+     *
+     * 这条防的是"判据写成恒真"（例如漏掉 `and 0x00FFFFFF` 之外的比较，
+     * 或者误用 `==` 比整个 Int）。一个明显不同的颜色必须判 false，
+     * 否则用户每次选色都会失效。
+     */
+    @Test
+    fun `a genuinely different color is not mistaken for auto`() {
+        val auto = AlbumTextColor.textColorFor(0xFFF2EFEA.toInt())
+        // 换成明显不同的颜色（纯红 / 纯蓝 / 白 / 黑）
+        for (picked in listOf(
+            0xFFFF0000.toInt(),
+            0xFF0000FF.toInt(),
+            0xFFFFFFFF.toInt(),
+            0xFF000000.toInt(),
+        )) {
+            assertEquals(
+                "picked=#${picked.toUInt().toString(16)} 与 auto 不同，不该判为自动",
+                false,
+                AlbumTextColor.isSameAsAutoColor(picked, auto),
+            )
+        }
+    }
+
+    /**
+     * ⭐ **自动色自身在不同背景下确实不同** —— 这条保证上面几条不是
+     * 在测一个恒定值。
+     *
+     * 如果 `textColorFor` 对所有背景返回同一个色，那么
+     * "确认初值 = 恢复自动" 这条规则会把**任何**选择都判成自动，
+     * 那些用例就会变成假绿。
+     */
+    @Test
+    fun `auto color differs across backgrounds`() {
+        val light = AlbumTextColor.textColorFor(0xFFF2EFEA.toInt())
+        val dark = AlbumTextColor.textColorFor(0xFF141210.toInt())
+        assertNotEquals(
+            "亮底与暗底的 autoColor 必须不同（否则判据失去意义）",
+            light,
+            dark,
+        )
+        // ⚠️ `textColorFor` 返回的是**把基准色合成到背景之后**的不透明色，
+        // 不是纯黑/纯白的基准色本身。亮底上得到的是深灰（如 #605F5D）、
+        // 暗底上是浅灰（如 #8C8B8A）—— 这一点我第一版断言写错了
+        // （以为 R 分量会是 0 或 255），被这条比较当场纠正。
+        //
+        // 所以判据只能用"亮底的字比暗底的字更深"，不能用分量等于某个值。
+        fun luminance(c: Int): Double {
+            fun lin(v: Int): Double {
+                val x = v / 255.0
+                return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * lin((c shr 16) and 0xFF) +
+                0.7152 * lin((c shr 8) and 0xFF) +
+                0.0722 * lin(c and 0xFF)
+        }
+        assertTrue(
+            "亮底上的字必须比暗底上的字更深" +
+                "（亮=#${light.toUInt().toString(16)}, 暗=#${dark.toUInt().toString(16)}）",
+            luminance(light) < luminance(dark),
+        )
     }
 }

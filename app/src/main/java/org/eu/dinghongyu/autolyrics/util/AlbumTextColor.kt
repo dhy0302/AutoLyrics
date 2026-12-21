@@ -170,4 +170,31 @@ object AlbumTextColor {
     /** 把基准色（RGB 有效）与 alpha 打包成 ARGB。 */
     private fun pack(base: Int, alpha: Int): Int =
         (alpha shl 24) or (base and 0x00FFFFFF)
+
+    /**
+     * 用户从色轮「确定」回来的颜色，是否其实**就是自动取色算出的那个色**。
+     *
+     * ## 为什么需要这个判据（v1.20.1）
+     *
+     * 设置页的色轮初值给的是 `autoColor`（[textColorFor] 在主题代表背景上的结果）。
+     * 于是用户「点开色轮看一眼、没动任何东西、点确定」时，
+     * `onConfirm` 收到的是 `autoColor` 本身，却被当成"用户自选色"存进
+     * `inAppTextColor` —— 从此字色被**永久固定**，不再随封面变化。
+     *
+     * 实测症状（用户报告）：每首歌歌词颜色都一样，设置里还多出
+     * 「已固定为 #605F5D」，而 `#605F5D` 恰好就是浅色主题的 `autoColor`。
+     * 用户坚持"没有手动改过颜色"—— 确实没有，只是点了一次确定。
+     *
+     * ## 为什么只比 RGB
+     *
+     * 色轮面板自带透明度滑条，`onConfirm` 回来的值可能带任意 alpha
+     * （默认还是 255）。而「是不是同一个颜色」在用户语义里只关乎色相与明度，
+     * 透明度由本模块的对比度算法统一决定，不该参与这个判断。
+     *
+     * @param picked 色轮回传的 ARGB（alpha 任意）
+     * @param autoColor 自动取色算出的 ARGB（不透明）
+     * @return true 表示"这不是一次有意义的选择，应当恢复自动取色"
+     */
+    fun isSameAsAutoColor(picked: Int, autoColor: Int): Boolean =
+        (picked and 0x00FFFFFF) == (autoColor and 0x00FFFFFF)
 }

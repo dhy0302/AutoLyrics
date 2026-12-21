@@ -153,13 +153,36 @@ fun LyricPageSettings() {
                         // 自动取色时它随背景变化，不再是主题的固定基准色 ——
                         // 用固定色当初值会让色轮显示的颜色与实际不符。
                         initial = if (s.inAppTextColor != 0) s.inAppTextColor else autoColor,
-                        onConfirm = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
+                        // ⭐ v1.20.1：**确认初值 ≠ 选择颜色**。
+                        //
+                        // 色轮面板打开时显示的是 `initial`（自动模式下就是
+                        // `autoColor`）。用户点开看一眼、不动、点「确定」，
+                        // 回来的就是 `autoColor` 本身 —— 旧实现把它当作用户
+                        // 自选色存进 `inAppTextColor`，从此字色被永久固定。
+                        //
+                        // 用户实测症状：每首歌歌词颜色一样，设置里写着
+                        // 「已固定为 #605F5D」，而 #605F5D 恰好是浅色主题的
+                        // autoColor；用户坚称没改过颜色 —— 确实没改，只是点了确定。
+                        //
+                        // 现在把"确定了一个与自动取色相同的颜色"解释为
+                        // **恢复自动取色**（写 0）。真想固定成那个色也做得到：
+                        // 稍微动一下色轮再调回去即可（那时是明确表达）。
+                        onConfirm = { argb ->
+                            val target = if (AlbumTextColor.isSameAsAutoColor(argb, autoColor)) {
+                                0
+                            } else {
+                                argb
+                            }
+                            SettingsStore.updateNow { st -> st.copy(inAppTextColor = target) }
+                        },
                         onCancel = {},
                         size = 150.dp,
                     )
                     Spacer(Modifier.width(16.dp))
                     QuickColorRow(
                         current = if (s.inAppTextColor != 0) s.inAppTextColor else autoColor,
+                        // 快速色是明确点某个色块，语义清楚 —— 不做"等于自动色就清空"
+                        // 的处理，否则用户点白色想固定白色会失效。
                         onPick = { argb -> SettingsStore.updateNow { st -> st.copy(inAppTextColor = argb) } },
                     )
                 }

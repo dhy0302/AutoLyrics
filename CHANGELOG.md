@@ -29,6 +29,109 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.1 · build292
+
+### Lyrics colour was stuck on one value, and the dimmed lines were nearly as bright as the sung one / 歌词颜色被钉死，未唱行几乎和已唱一样亮
+
+**English**
+
+Two defects, both in the colour path. Your screenshots pinned them down exactly.
+
+**1. "Confirming the initial colour" was treated as a choice.**
+
+The colour wheel opens showing `autoColor` — the colour the contrast algorithm
+derives for the current theme. If you open it, look, change nothing, and press
+confirm, `onConfirm` returned that same value, and it was saved as a *user-chosen*
+colour. From then on the lyrics never followed the artwork again.
+
+The setting page then showed "fixed to `#605F5D`", and `#605F5D` is precisely the
+auto colour for a light theme — which is why your screenshot showed RGB 96, 95, 93
+and why you were sure you had never picked a colour. You hadn't. You confirmed one.
+
+Fixed: a confirmed colour identical to `autoColor` (compared on RGB only — the
+wheel has an opacity slider, so alpha must not take part) now means "restore
+auto", and writes 0. Genuinely picking a different colour still works, and the
+quick-swatch row keeps its old meaning since tapping a swatch is unambiguous.
+
+**2. The sung and unsung lines were barely distinguishable.**
+
+```kotlin
+val lyricDim = lyricColor.copy(alpha = LYRIC_DIM_ALPHA)   // overwrite, not multiply
+```
+
+`lyricColor` already carries alpha — the minimum that just satisfies the 5.5
+contrast ratio, about 0.51 on a dark theme. Overwriting it with 0.45 leaves a gap
+of only **6 %**:
+
+| Theme | sung α | unsung α (old) | gap |
+| --- | --- | --- | --- |
+| dark | 0.51 | 0.45 | **0.06** |
+| light | 0.60 | 0.45 | 0.15 |
+
+Now multiplied: `0.51 × 0.45 = 0.23`, a constant 55 % gap regardless of theme.
+For a user-chosen colour (alpha 1.0) the result is still 0.45 — no change there.
+The shorthand `copy(alpha = 0.45f)` in the word-by-word path had the same bug and
+was fixed the same way.
+
+**3. Also fixed: the non-word-by-word path forced alpha to 1.**
+
+```kotlin
+color = baseColor.copy(alpha = if (isActive) 1f else 0.45f)
+```
+
+For the active line this overwrote the algorithm's alpha (≈0.61 on light, ≈0.51 on
+dark) with 1.0 — a fully opaque hard colour, which throws away the entire point of
+v1.19.41 (translucent text that picks up the artwork beneath it). Now `baseColor`
+is passed through unchanged; each branch already carries the right alpha.
+
+**中文**
+
+两个缺陷，都在取色链路上。你给的两张截图把它们钉得很准。
+
+**1.「确认初值」被当成了「选择颜色」。**
+
+色轮打开时显示的是 `autoColor` —— 也就是对比度算法按当前主题算出的那个色。
+点开看一眼、什么都不改、点「确定」，`onConfirm` 回传的就是同一个值，
+却被当成**用户自选色**存了下来。从此歌词颜色再也不跟封面走了。
+
+设置页于是显示「已固定为 `#605F5D`」，而 `#605F5D` 正是浅色主题的自动色 ——
+这就是你截图里 RGB 96,95,93 的来历，也解释了你为什么坚信自己没改过颜色。
+你确实没改，你只是确认了一次。
+
+修法：确认的颜色若与 `autoColor` 相同（**只比 RGB** —— 色轮带透明度滑条，
+alpha 不该参与），就解释为「恢复自动取色」，写 0。真选了别的颜色照常生效；
+快速色块那一行保持原语义，因为点某个色块是明确的表达。
+
+**2. 已唱行与未唱行几乎分不出来。**
+
+```kotlin
+val lyricDim = lyricColor.copy(alpha = LYRIC_DIM_ALPHA)   // 覆盖，不是相乘
+```
+
+`lyricColor` 本身就带 alpha —— 那是"刚好满足 5.5 对比度"的最小值，
+深色主题约 0.51。用 0.45 覆盖它，落差只剩 **6%**：
+
+| 主题 | 已唱 α | 未唱 α（旧） | 落差 |
+| --- | --- | --- | --- |
+| 深色 | 0.51 | 0.45 | **0.06** |
+| 浅色 | 0.60 | 0.45 | 0.15 |
+
+改成相乘：`0.51 × 0.45 = 0.23`，与主题无关地恒为 55% 落差。
+自定义色（alpha 1.0）相乘后仍是 0.45，这批用户完全不受影响。
+逐字路径里的 `copy(alpha = 0.45f)` 有同一个问题，一并修了。
+
+**3. 顺带修：非逐字路径把 alpha 强制成 1。**
+
+```kotlin
+color = baseColor.copy(alpha = if (isActive) 1f else 0.45f)
+```
+
+当前行这一分支把算法算出的 alpha（浅色约 0.61、深色约 0.51）覆盖成 1.0 ——
+变成完全不透明的硬色，把 v1.19.41 的全部设计意图（半透明字色透出下方封面）
+丢掉了。现在直接传 `baseColor`，两边各自的 alpha 都保留。
+
+---
+
 ## v1.20.0 · build291
 
 ### Version bump to 1.20.0 / 版本号升到 1.20.0
