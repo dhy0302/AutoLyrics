@@ -29,6 +29,84 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.2 · build293
+
+### Unsung lines were dimmed twice / 未唱行被压暗了两次
+
+**English**
+
+My own regression from v1.20.1, caught by your screenshot.
+
+There are **two** alpha layers in the lyric list, and they do different jobs:
+
+| Layer | Where | Controls |
+| --- | --- | --- |
+| ① whole row | `graphicsLayer { alpha }` | active row vs the rest |
+| ② text colour | `highlightColor` / `dimColor` | sung vs unsung **within one line** (word-by-word) |
+
+In v1.20.1 I changed ② from "overwrite with 0.45" to "original alpha × 0.45" to
+fix the sung/unsung gap — but I never noticed ① had **already applied 0.45**. So
+inactive rows got hit twice:
+
+```
+bright yellow: 0.627 × 0.45 (colour) × 0.45 (row) = 0.127
+```
+
+Before v1.20.1 it was `0.45 × 0.45 = 0.203`. That is why the unsung lines in your
+screenshot are nearly invisible.
+
+Fixed by raising ① from 0.45 to 0.70 while keeping ② at × 0.45:
+
+```
+0.627 × 0.45 × 0.70 = 0.197   (v1.20.0 was 0.203)
+```
+
+Why not drop ② entirely: the word-by-word path needs to distinguish sung from
+unsung **inside a single line**, and ① is uniform across the row so it cannot do
+that. Why not push ① to 1.0: inactive rows would then sit at 0.28 against the
+active row's 0.62 — "which line is playing" would get blurry.
+
+Also removed two now-dead parameters: `AppleLyricList.dim` and
+`AppleLyricLine.dimColor` were declared but never read (the word-by-word path
+builds its own colour from `highlightColor`). Leaving them would invite someone to
+"fix" a value that has no effect.
+
+**中文**
+
+这是我自己在 v1.20.1 造成的回归，你的截图把它暴露出来了。
+
+歌词列表里有**两层** alpha，管的是两件不同的事：
+
+| 层 | 位置 | 管什么 |
+| --- | --- | --- |
+| ① 整行 | `graphicsLayer { alpha }` | 当前行 vs 其余行 |
+| ② 字色 | `highlightColor` / `dimColor` | **行内**已唱 vs 未唱（逐字） |
+
+v1.20.1 里我把 ② 从“覆盖成 0.45”改成“原 alpha × 0.45”，本意是修落差，
+却没注意到 ① 已经应用过一次 0.45。于是非当前行被压了两次：
+
+```
+亮黄主题：0.627 × 0.45（字色） × 0.45（整行） = 0.127
+```
+
+而 v1.20.1 之前是 `0.45 × 0.45 = 0.203`。这就是你截图里未唱行几乎看不见的原因。
+
+修法：① 从 0.45 提到 0.70，② 保持 × 0.45：
+
+```
+0.627 × 0.45 × 0.70 = 0.197   （v1.20.0 是 0.203）
+```
+
+为什么不干脆去掉 ②：逐字路径必须在**同一行内**区分已唱/未唱，而 ① 是整行统一的，
+做不到行内区分。为什么不把 ① 拉到 1.0：那样非当前行只剩 0.28，与当前行的 0.62
+差距变小，“正在唱哪一行”会变模糊。
+
+顺带删掉两个已失效的参数：`AppleLyricList.dim` 与 `AppleLyricLine.dimColor`
+只声明、从未读取（逐字路径是用 `highlightColor` 自己构造颜色的）。
+留着会让人以为改它能生效。
+
+---
+
 ## v1.20.1 · build292
 
 ### Lyrics colour was stuck on one value, and the dimmed lines were nearly as bright as the sung one / 歌词颜色被钉死，未唱行几乎和已唱一样亮

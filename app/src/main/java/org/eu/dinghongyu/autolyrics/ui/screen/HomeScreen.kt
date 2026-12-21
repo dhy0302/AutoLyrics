@@ -326,26 +326,6 @@ fun HomeScreen(
             label = "lyricColorFromArtwork",
         ).value
     }
-    // ⭐ v1.20.1：未唱色用**相乘**，不是覆盖。
-    //
-    // 改前是 `lyricColor.copy(alpha = LYRIC_DIM_ALPHA)` —— 直接覆盖成 0.45。
-    // 问题在于 `lyricColor` 本身就带 alpha（自动取色算出的"刚好够 5.5
-    // 对比度"的最小值，深色主题约 0.51、浅色约 0.60）。覆盖式写法于是变成：
-    //
-    // | 主题 | 已唱 alpha | 未唱 alpha（覆盖） | 差距 |
-    // | --- | --- | --- | --- |
-    // | 深色 | 0.51 | 0.45 | **0.06 ← 几乎分不出** |
-    // | 浅色 | 0.60 | 0.45 | 0.15 |
-    //
-    // 深色主题下已唱/未唱只差 6%，用户实测"当前行和其他行差不多"。
-    //
-    // 改成相乘后：深色 0.51×0.45 = 0.23、浅色 0.60×0.45 = 0.27，
-    // 相对落差恒为 55%，与主题无关。这也才是"未唱部分自动降低亮度"
-    // 这句设置说明的字面含义。
-    //
-    // 自定义色（`inAppTextColor != 0`）时 alpha 是 1.0，相乘结果 0.45，
-    // 与旧行为完全一致 —— 所以这条修改不影响固定色用户。
-    val lyricDim = lyricColor.copy(alpha = lyricColor.alpha * LYRIC_DIM_ALPHA)
 
     // v1.19.32：歌词页上的玻璃片底色（按钮、权限卡片等半透明块）。
     // 跟随主题：深色主题压黑、浅色主题提白，否则浅底上会留下突兀黑斑。
@@ -666,7 +646,6 @@ fun HomeScreen(
                     showTranslation = settings.showTranslation,
                     centered = settings.lyricCentered,
                     highlight = lyricColor,
-                    dim = lyricDim,
                     // 渐隐遮罩挖的是**背景实际颜色**（v1.19.34）：浅色主题遇到深封面时，
                     // 挖白会露出一条白带；按背景实际明暗决定挖黑还是挖白才对。
                     fadeColor = if (backdropColor != 0) {
@@ -892,8 +871,7 @@ showTranslation: Boolean,
     centered: Boolean,
     /** 已唱/当前行的高亮色（用户可自定义） */
     highlight: Color,
-    /** 未唱部分的颜色，由高亮色派生 */
-    dim: Color,
+
     /**
      * v1.19.32：两端渐隐用的遮罩色。
      *
@@ -1274,7 +1252,7 @@ BoxWithConstraints(
                 wordByWord = wordByWord,
                 showTranslation = showTranslation,
                 highlightColor = highlight,
-                dimColor = dim,
+
                 fontSize = fontSize,
                 // v1.19.53：歌词居中开关（设置 → 外观 → 歌词居中显示）
                 textAlign = lyricTextAlign,
@@ -1328,7 +1306,6 @@ private fun AppleLyricLine(
     wordByWord: Boolean,
     showTranslation: Boolean,
     highlightColor: Color,
-    dimColor: Color,
     fontSize: TextUnit,
     /**
      * v1.19.53：歌词行对齐。默认居左（`TextAlign.Start`，Salt 与 Apple Music
@@ -1354,17 +1331,60 @@ private fun AppleLyricLine(
 val isLarge = isActive
 val lineFontSize = if (isLarge) fontSize * 1.18f else fontSize
 
-var alpha by remember { mutableFloatStateOf(if (isActive) 1f else 0.45f) }
+// ---- 两层 alpha 的分工（v1.20.2 梳理清楚）----
+//
+// 界面上有**两层**透明度在起作用，它们管的是两件不同的事：
+//
+// | 层 | 位置 | 管什么 |
+// | --- | --- | --- |
+// | ① 整行 alpha | 本变量 + 下面的 `graphicsLayer` | **当前行 vs 非当前行** |
+// | ② 字色 alpha | `highlightColor` / `dimColor` | **行内已唱 vs 未唱**（逐字） |
+//
+// ## v1.20.1 造成的回归
+//
+// 那一版把字色的未唱值从"覆盖成 0.45"改成"原 alpha × 0.45"（本意是修
+// 落差），但**没意识到整行 alpha 已经把 0.45 应用过一次**。于是非当前行
+// 的未唱字被压了两次：
+//
+// ```
+// 亮黄主题：0.627（algorithm） × 0.45（字色） × 0.45（整行） = 0.127
+// ```
+//
+// 而 v1.20.0 之前是 `0.45 × 0.45 = 0.203`。用户实测「未唱行几乎看不见」。
+//
+// ## 现在
+//
+// 两个乘数各自保留，但把整行这个**调高**，避免叠乘过猛：
+// `0.627 × 0.45 × 0.70 = 0.197`，与 v1.20.0 的 0.203 基本一致。
+//
+// 之所以不干脆去掉字色那层 ×0.45：逐字路径**行内**必须区分已唱/未唱，
+// 而整行 alpha 是统一的、做不到行内区分。所以字色那层不能删。
+//
+// 之所以不调到 1.0：那样非当前行只靠字色 0.282，与当前行的 0.627
+// 区分不够，"正在唱哪一行"会变模糊。
+private const val INACTIVE_ROW_ALPHA = 0.70f
+
+var alpha by remember {
+    mutableFloatStateOf(if (isActive) 1f else INACTIVE_ROW_ALPHA)
+}
 
 LaunchedEffect(isActive) {
     animate(
         initialValue = alpha,
-        targetValue = if (isActive) 1f else 0.45f,
+        targetValue = if (isActive) 1f else INACTIVE_ROW_ALPHA,
         animationSpec = tween(durationMillis = 500),
     ) { v, _ -> alpha = v }
 }
 
-val baseColor = if (isActive) highlightColor else dimColor
+// v1.20.2：**未唱行不再用 `dimColor`**。
+//
+// 上面那层整行 alpha 已经负责"非当前行更淡"，字色再取 `dimColor`
+// 就是第三次衰减。文字统一用 `highlightColor`（已唱色），
+// 要让整行变淡由 ① 负责。
+//
+// 逐字路径是例外：它内部**行内**要用两种色区分已唱/未唱，
+// 那里的 `dimColor` 是 [LyricText] 自己的参数，与这里的 `baseColor` 无关。
+val baseColor = highlightColor
 val lineHeight = (lineFontSize.value * 1.30f).sp
 val karaoke = wordByWord && isActive && line.words.isNotEmpty()
 
@@ -1436,7 +1456,7 @@ Column(
             positionMs = smoothPosition,
             wordByWord = true,
             highlightColor = highlightColor,
-            // v1.20.1：与上面的 `lyricDim` 同一条规则 —— **相乘，不是覆盖**。
+            // v1.20.1：**相乘，不是覆盖**。
             //
             // 改前是 `highlightColor.copy(alpha = 0.45f)`，把自动取色算出的
             // alpha（深色约 0.51）直接压成 0.45，逐字未唱部分几乎不淡。
