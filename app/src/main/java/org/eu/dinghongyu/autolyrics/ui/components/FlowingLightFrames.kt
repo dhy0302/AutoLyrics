@@ -55,8 +55,8 @@ internal class FlowingLightFrames(
     private val bh: Int,
     /** 正方形边长：封面被缩到这个高度（Salt 的 side）。 */
     private val side: Int,
-    private val texture: Bitmap,
-    private val baseColor: Int,
+    initialTexture: Bitmap,
+    initialBaseColor: Int,
     /** 主题：决定蒙层方向，也用于求「叠加蒙层后」的平均色。 */
     private val theme: PlayerTheme,
     /**
@@ -65,17 +65,101 @@ internal class FlowingLightFrames(
      * Salt 在「三层合成之后、模糊之前」做一次全局扭曲（`drawBitmapMesh`），
      * 扭曲结果直接进入最终输出。顶点是静态预设，换封面时才换。
      */
-    private val meshVerts: FloatArray,
+    initialMeshVerts: FloatArray,
 ) {
     private val synthesizer = FlowingLightSynthesizer(bw, bh)
 
-    /** 三层的源纹理：缩到 side 高（与 Salt 的 scale = side/coverHeight 一致）。 */
-    private val scaled: Bitmap = Bitmap.createScaledBitmap(texture, side, side, true)
+    // ⭐⭐⭐ v1.19.210（方案 A）：三样「封面相关素材」改为可变。
+    //
+    // ## 为什么必须可变
+    //
+    // 改前它们是构造参数 `val`，而 `AlbumBackdrop` 用
+    // `remember(<b 含 current>, ...) { FlowingLightFrames(...) }` 创建 ——
+    // **每个新封面都造一个新对象**。于是这个对象里的所有状态都被重置：
+    //
+    // | 状态 | 重置后果 |
+    // | --- | --- |
+    // | `coverChangeSeen` | 永远是 false ⇒ `onCoverChanged()` 一律 early return ⇒ **交叉淡化从未生效** |
+    // | `elapsedMs`（`loop` 内） | 归零 ⇒ 三层流光角度瞬间跳回起点 ⇒ 切歌"跳一下" |
+    // | `lastFrame` | 为 null ⇒ 即使绕过上面那条也没有旧画面可淡出 |
+    // | buffer / synthesizer | 重新分配（浪费，但不算缺陷） |
+    //
+    // 改成「一个长期存在的对象 + 换素材」之后，上述状态全部连续。
+    //
+    // ## 为什么用 `var` 而不是 `val` + 重新构造
+    //
+    // `FlowingLightSynthesizer` 内部本来就有纹理缓存
+    //（`cachedTexture` 比对对象身份决定是否重建），所以换纹理的代价是
+    // 一次缩放 + 一次缓存重建，比丢弃整个对象（含 buffer 分配）便宜得多。
+    @Volatile
+    private var texture: Bitmap = initialTexture
+
+    @Volatile
+    private var baseColor: Int = initialBaseColor
+
+    /**
+     * ⚠️ 换封面时必须**整体替换引用**，不能原地改元素。
+     *
+     * `render()` 在 `Dispatchers.Default` 上读它，而换封面发生在主线程。
+     * 引用赋值是原子的（配合 `@Volatile` 保证可见性），
+     * 原地 `meshVerts[i] = x` 则可能被读到"改了一半"的网格 ——
+     * 那种画面会短暂出现撕裂的三角形。
+     */
+    @Volatile
+    private var meshVerts: FloatArray = initialMeshVerts
+
+    /**
+     * 三层的源纹理：缩到 side 高（与 Salt 的 scale = side/coverHeight 一致）。
+     *
+     * v1.19.210：改可变 —— 换封面要重新缩放。
+     */
+    @Volatile
+    private var scaled: Bitmap = Bitmap.createScaledBitmap(initialTexture, side, side, true)
 
     private var buffer: Bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
 
     /** mesh 扭曲的中间图（与 buffer 同尺寸）。 */
     private var warped: Bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+
+    /**
+     * 换素材（v1.19.210，方案 A 的关键一步）。
+     *
+     * 由 [org.eu.dinghongyu.autolyrics.ui.components.FluidBackdrop] 在封面变化时调用，
+     * **不再重新构造本对象**，因此淡化状态与角度进度得以延续。
+     *
+     * ## 顺序要求
+     *
+     * 必须**先**记下旧画面（`previous = lastFrame`）再换 [scaled]，
+     * 否则旧画面会被新素材覆盖，淡出时看不到上一张封面。
+     * 调用方 [onCoverChanged] 已按此顺序处理，这里只管换。
+     *
+     * @param newTexture 新封面位图（未缩放）
+     * @param newBaseColor 新封面的基准平均色
+     * @param newMeshVerts 新封面的 mesh 顶点（整体替换引用）
+     */
+    fun updateSource(newTexture: Bitmap, newBaseColor: Int, newMeshVerts: FloatArray) {
+        // 先缩放（较慢），再一起换引用 —— 避免出现"纹理已换、基色还是旧"的中间帧。
+        val newScaled = Bitmap.createScaledBitmap(newTexture, side, side, true)
+        texture = newTexture
+        baseColor = newBaseColor
+        scaled = newScaled
+        meshVerts = newMeshVerts
+    }
+
+    /**
+     * 素材是否与当前不同（v1.19.210）。
+     *
+     * 为什么要这个判据：`LaunchedEffect(current)` 在**首次组合**时也会执行，
+     * 而那时 frame 刚用同一个封面构造，素材本来就一致。
+     * 没有这个判据的话，首次组合会走一次 `updateSource` —— 多一次无谓的
+     * `createScaledBitmap`（一张封面的缩放，几十毫秒）。
+     *
+     * 用对象身份比较纹理（`===`）而不是内容比较：
+     * 封面位图由上层缓存，同一首歌曲不会重复解码，所以身份相同即同一张图。
+     * 内容比较要逐像素扫，代价高得多且没有额外收益。
+     */
+    fun needsSourceUpdate(texture: Bitmap, baseColor: Int): Boolean =
+        this.texture !== texture || this.baseColor != baseColor
 
     /**
      * 对外暴露的当前帧。
@@ -109,7 +193,7 @@ internal class FlowingLightFrames(
      * Salt 在 `c10.setArtwork` 里用 5×5 网格、按 alpha 加权求平均色
      * （反编译实证）。这里对合成后的 buffer 求平均，语义等价。
      */
-    var backgroundColor: Int by mutableStateOf(baseColor)
+    var backgroundColor: Int by mutableStateOf(initialBaseColor)
         private set
 
     /**
@@ -150,9 +234,6 @@ internal class FlowingLightFrames(
         var elapsed = 0L
         render(elapsed)
         var last = android.os.SystemClock.elapsedRealtime()
-        // 交叉淡化的计时（v1.19.34）
-        var fadeStart = 0L
-        var fading = false
         while (true) {
             if (!runningProvider()) {
                 // 冻结：把基准时间往后挪，恢复时角度从冻结处继续
@@ -165,22 +246,17 @@ internal class FlowingLightFrames(
             elapsed += now - last
             last = now
             render(elapsed)
-            // 交叉淡化推进：500ms 内从 0 走到 1（Salt 的 AlphaAnimation 时长）
-            if (fadeRequested) {
-                fadeRequested = false
-                fadeStart = now
-                fading = true
+            // 交叉淡化推进：500ms 内从 0 走到 1（Salt 的 AlphaAnimation 时长）。
+            //
+            // v1.19.210：判据委托给 [CrossFadeState]（纯类，有单测）。
+            // 枚举顺序不能反 —— advance 内部先消费 pending 再判断进度，
+            // 这一帧刚被 request 时应当立刻产出 progress=0（旧画面全显），
+            // 而不是跳过一帧。
+            if (fade.advance(now, FADE_DURATION_MS)) {
+                // 本帧结束：释放旧画面（Salt 也是动画结束才 setPreviousShader(0)）
+                previous = null
             }
-            if (fading) {
-                val t = (now - fadeStart).toFloat() / FADE_DURATION_MS
-                if (t >= 1f) {
-                    crossFade = 1f
-                    previous = null
-                    fading = false
-                } else {
-                    crossFade = t
-                }
-            }
+            crossFade = fade.progress
         }
     }
 
@@ -190,28 +266,50 @@ internal class FlowingLightFrames(
      * Salt 的行为（反编译 `c10.setArtwork`）：新封面到来时，若上一张的
      * 淡入动画还在跑，就把新封面**排队**（this.ׯ），等动画结束再切；
      * 否则立即开始淡化（旧画面 → previousShader，新画面淡入）。
+     *
+     * ## ⭐⭐ v1.19.210：守卫判据从「见过换封面」改成「有旧帧」
+     *
+     * 改前是：
+     *
+     * ```kotlin
+     * if (!coverChangeSeen) { coverChangeSeen = true; return }
+     * ```
+     *
+     * 那个写法隐含一个前提：「同一个对象会经历多次换封面」。
+     * 但方案 A 之前每次换封面都重建对象，`coverChangeSeen` 永远从 false 起步
+     * ⇒ **一次都进不来**，淡化从未生效（用户实测「切歌很突兀地就变了」）。
+     *
+     * 现在改用 `lastFrame` 判空 —— 它才是这里**真正需要的东西**：
+     *
+     * | 场景 | lastFrame | 结论 |
+     * | --- | --- | --- |
+     * | 首次组合（loop 还没产出第一帧） | null | 没有旧画面可淡出，跳过 ✓ |
+     * | 任何一次换封面 | 非 null（render 每帧都备份） | 淡化 ✓ |
+     *
+     * 这个判据不依赖"被调用了几次"，只依赖"手上有没有旧帧"，
+     * 因此不会因为调用时机的变化而失效 —— 上一版正是死在这一点上。
      */
     fun onCoverChanged() {
-        if (!coverChangeSeen) {
-            // 首次：直接显示，不做淡化（Salt 首次 setArtwork 也没有旧图可淡出）
-            coverChangeSeen = true
-            return
-        }
-        // lastFrame 是**换封面之前**那一帧（render 每次都先备份），
-        // 不能用 current —— 它已经是新封面的第一帧了。
-        previous = lastFrame
+        // 没有旧帧 ⇒ 首次显示，无画面可淡出（Salt 首次 setArtwork 同理）。
+        val old = lastFrame ?: return
+        // 不能用 `current` —— 它随时可能被新素材的第一帧覆盖。
+        // `lastFrame` 是 render() 在写 `current` **之前**备份的，
+        // 所以它一定是换封面之前的画面。
+        previous = old
         crossFade = 0f
-        fadeRequested = true
+        fade.request()
     }
 
     /** 上一帧的备份（换封面时作为淡出的旧画面）。 */
     private var lastFrame: ImageBitmap? = null
 
-    /** 是否已经经历过一次「换封面」事件（用于区分首帧与真正的换封面）。 */
-    private var coverChangeSeen = false
-
-    /** 内部：循环每帧检查这个标志并启动计时。 */
-    private var fadeRequested = false
+    /**
+     * 淡化状态机（v1.19.210）。
+     *
+     * 判据全部委托给它 —— 这样"什么时候该淡、淡到几成"可被纯 JVM 测试覆盖，
+     * 而本类只负责把结果搬到 Compose 状态与绘制上。
+     */
+    private val fade = CrossFadeState()
 
     /** v1.19.36：上一次上报背景色的时刻（限流用）。 */
     private var lastBackgroundReportAt = 0L
@@ -234,14 +332,29 @@ internal class FlowingLightFrames(
         val a1 = (t * 360f / 100f) % 360f
         val a2 = (-t * 360f / 70f) % 360f
         val a3 = (-t * 360f / 40f) % 360f
-        var avg = baseColor
+        // ⭐ v1.19.210：**一帧内的一致性快照**。
+        //
+        // 三样素材都是 `@Volatile var`，而 `updateSource()` 在主线程连续写它们，
+        // 本函数在 `Dispatchers.Default` 上读。虽然每个字段的读写各自原子，
+        // 但**四次读之间**可能插入一次 `updateSource()` —— 结果是一帧里
+        // 「纹理用旧的、网格用新的」或者「纹理新、基色旧」，画面会出现
+        // 一帧明显的错配（切歌瞬间可能可见）。
+        //
+        // 这里先各读一次到局部变量，之后整帧只用局部值：
+        // 代码上仍然可能读到"半新半旧"的组合，但**至少同一帧内自洽** ——
+        // 不会出现"这一次合成用 A 纹理、计算平均色用 B 基色"。
+        // 彻底消除需要加锁，但一帧的错配代价远小于每帧加锁。
+        val scaledNow = scaled
+        val meshNow = meshVerts
+        val baseNow = baseColor
+        var avg = baseNow
         val out = withContext(Dispatchers.Default) {
-            synthesizer.compose(scaled, floatArrayOf(a1, a2, a3), buffer, baseColor)
+            synthesizer.compose(scaledNow, floatArrayOf(a1, a2, a3), buffer, baseNow)
             // v1.19.34：mesh 扭曲（对齐 Salt 的 drawBitmapMesh 步骤）。
             // 顺序与 Salt 一致：三层合成 → mesh 扭曲 → 模糊。
             // 扭曲用独立的一张图，再画回 buffer（Salt 是 drawBitmap 到主 canvas）。
-            if (meshVerts.isNotEmpty()) {
-                MeshWarp.warp(buffer, warped, meshVerts, FlowingMeshPresets.GRID)
+            if (meshNow.isNotEmpty()) {
+                MeshWarp.warp(buffer, warped, meshNow, FlowingMeshPresets.GRID)
                 // 画回 buffer（覆盖），未覆盖处保留平均色底 —— 与 Salt 的
                 // eraseColor(平均色) + drawBitmapMesh 语义一致。
                 val w = buffer.width

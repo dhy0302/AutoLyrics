@@ -29,6 +29,104 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.210 · build288
+
+### The 500 ms cross-fade never ran — now it does / 500ms 交叉淡化从未生效，现已修好
+
+**English**
+
+You said switching tracks changed the background abruptly instead of fading.
+Correct — and the fade had **never worked**, since v1.19.34 when it was written.
+
+**Root cause.** The fade state (`previous`, `crossFade`, `fadeRequested`,
+`coverChangeSeen`) lives on the `FlowingLightFrames` instance, but
+`AlbumBackdrop` created that instance with:
+
+```kotlin
+val frame = remember(current, bw, bh, side, theme, meshSeed) { FlowingLightFrames(...) }
+```
+
+`current` is the cover, so **every cover change built a brand-new object**, and
+every fade field reset to its initial value. `onCoverChanged()` began with:
+
+```kotlin
+if (!coverChangeSeen) { coverChangeSeen = true; return }
+```
+
+On a fresh object that is always true, so it *always* returned early. The fade
+branch below it was unreachable — dead code that looked correct.
+
+A second consequence: `elapsed` (the animation clock inside `loop()`) also reset,
+so the three flowing-light layers jumped back to 0° on every track change. That
+is why the change felt abrupt in *two* ways at once.
+
+**Fix (option A).**
+
+- `FlowingLightFrames` is now created **once** per `(bw, bh, side, theme)` — not
+  per cover. Cover changes go through a new `updateSource()` that swaps texture,
+  base colour, mesh vertices and the scaled bitmap in place.
+- The guard in `onCoverChanged()` changed from "have I seen a cover change
+  before" to **"do I have a previous frame"** (`lastFrame != null`). That is the
+  condition actually needed, and unlike the old one it does not depend on how
+  many times the method has been called.
+- Fade timing moved into a new pure class `CrossFadeState`
+  (`request()` / `advance()` / `finish()`), so the state machine is testable on
+  the JVM. `FlowingLightFrames` now only moves the result into Compose state.
+
+**Two concurrency details** that came with making the fields mutable: cover
+swaps must replace the `meshVerts` **reference** (never mutate elements in
+place, or the render thread can see a half-written grid), and `render()` takes a
+one-frame snapshot of the three source fields so a single frame cannot mix
+"old texture, new base colour".
+
+**Result:** 500 ms linear cross-fade between old and new cover, and the flowing
+light keeps its phase across track changes.
+
+**中文**
+
+你说切歌时背景是突兀地变、没有淡化。确实如此 —— 而这个淡化**从未生效过**，
+从 v1.19.34 写它的那天起就没有。
+
+**根因。** 淡化状态（`previous` / `crossFade` / `fadeRequested` /
+`coverChangeSeen`）挂在 `FlowingLightFrames` 实例上，而 `AlbumBackdrop` 用
+
+```kotlin
+val frame = remember(current, bw, bh, side, theme, meshSeed) { FlowingLightFrames(...) }
+```
+
+创建它。`current` 是封面，所以**每换一张封面就造一个全新对象**，淡化相关的
+字段全部回到初始值。而 `onCoverChanged()` 开头是
+
+```kotlin
+if (!coverChangeSeen) { coverChangeSeen = true; return }
+```
+
+在新对象上恒为真，于是**每次都 early return**，下面的淡化分支永远到不了 ——
+一段看起来完全正确的死代码。
+
+还有第二个后果：`loop()` 里的 `elapsed`（动画时钟）也归零，
+三层流光角度每切一次歌就跳回 0°。所以那种"突兀"其实是两个原因叠加。
+
+**修法（方案 A）。**
+
+- `FlowingLightFrames` 现在按 `(bw, bh, side, theme)` **只创建一次**，
+  不再随封面重建。换封面走新的 `updateSource()`，就地替换纹理、基色、
+  mesh 顶点与缩放图。
+- `onCoverChanged()` 的守卫从「见过换封面吗」改成
+  **「手上有上一帧吗」**（`lastFrame != null`）。这才是这里真正需要的条件，
+  而且它不像旧判据那样依赖"方法被调用了几次"。
+- 淡化计时抽到新的纯类 `CrossFadeState`（`request()` / `advance()` /
+  `finish()`），状态机可在纯 JVM 上测试。`FlowingLightFrames` 只负责把结果
+  搬到 Compose 状态里。
+
+**随之而来的两个并发细节**：`meshVerts` 换封面时必须**整体替换引用**
+（不能原地改元素，否则渲染线程可能读到写了一半的网格）；
+`render()` 取一次三字段快照，保证同一帧不会「纹理旧、基色新」。
+
+**结果**：新旧封面之间 500ms 线性交叉淡化，且流光相位跨切歌保持连续。
+
+---
+
 ## v1.19.209 · build287
 
 ### Build fix: `AnimatedVisibility` resolved to the `ColumnScope` extension / 构建修复：`AnimatedVisibility` 被解析成 `ColumnScope` 扩展

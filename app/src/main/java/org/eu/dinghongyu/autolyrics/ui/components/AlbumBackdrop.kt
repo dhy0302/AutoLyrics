@@ -697,14 +697,39 @@ fun FluidBackdrop(
                     // 每帧合成：角度变化 → 后台线程算 → 回主线程贴图
                     // mesh 预设按封面哈希挑选（Salt 也是换封面时换一个预设，
                     // 同一首歌保持稳定）。换封面 → 预设变 → 流光形状变。
-                    val meshSeed = remember(current) { current.texture.hashCode() }
-                    val frame = remember(current, bw, bh, side, theme, meshSeed) {
+
+                    // ⭐⭐⭐ v1.19.210（方案 A）：**key 里不能再有 `current` / `meshSeed`**。
+                    //
+                    // ## 修复前（这个 bug 让 500ms 交叉淡化从未生效）
+                    //
+                    // ```kotlin
+                    // val frame = remember(current, bw, bh, side, theme, meshSeed) { ... }
+                    // ```
+                    //
+                    // 换封面 ⇒ key 变 ⇒ **造一个全新的 FlowingLightFrames** ⇒ 于是：
+                    //
+                    // 1. `coverChangeSeen` 永远是 false，`onCoverChanged()` 一律
+                    //    early return，`previous` / `crossFade` / `fadeRequested`
+                    //    从未被写过 —— UI 侧那段淡出代码是纯死代码；
+                    // 2. `loop()` 里的 `elapsed` 归零，三层流光角度瞬间跳回 0°
+                    //    ⇒ 就算淡化成真，画面相位也会"跳一下"；
+                    // 3. `lastFrame` 为 null，即使绕过第 1 条也没有旧图可淡出。
+                    //
+                    // ## 现在
+                    //
+                    // 对象**只建一次**（`bw`/`bh`/`side`/`theme` 变了才重建，
+                    // 那是屏幕尺寸或主题变化，属于确实需要重来的情况）。
+                    // 封面通过 [FlowingLightFrames.updateSource] 换素材，
+                    // 上述三个状态全部延续。
+                    val frame = remember(bw, bh, side, theme) {
                         FlowingLightFrames(
                             bw = bw, bh = bh, side = side,
-                            texture = current.texture,
-                            baseColor = current.averageColor,
+                            initialTexture = current.texture,
+                            initialBaseColor = current.averageColor,
                             theme = theme,
-                            meshVerts = FlowingMeshPresets.pick(meshSeed),
+                            initialMeshVerts = FlowingMeshPresets.pick(
+                                FlowingMeshPresets.seedOf(current.texture),
+                            ),
                         )
                     }
                     // 上报背景色，供歌词按背景取色。
@@ -721,10 +746,34 @@ fun FluidBackdrop(
                     LaunchedEffect(frame) {
                         frame.loop { runningState.value }
                     }
-                    // 换封面 → 触发 500ms 交叉淡化（Salt 的 AlphaAnimation）。
-                    // 检测方式：帧对象变了（remember 的 key 含 texture）就是换封面了。
-                    LaunchedEffect(frame) {
-                        frame.onCoverChanged()
+                    // ⭐ 换封面 → 换素材 + 触发 500ms 交叉淡化（Salt 的 AlphaAnimation）。
+                    //
+                    // 这里用 `current` 当 key：**只在封面真的变了时**才做有意义的工作。
+                    // `LaunchedEffect` 首次组合时也会跑一次，但那时
+                    // `needsSourceUpdate` 返回 false（对象刚用同一封面构造），
+                    // 所以什么都不会发生 —— 不需要额外的守卫。
+                    //
+                    // 执行顺序（很重要）：
+                    //   1. `onCoverChanged()` 先把 `lastFrame`（当前封面的最后一帧）
+                    //      存进 `previous`，并置 `crossFade = 0f`；
+                    //   2. `updateSource()` 再换素材。
+                    //
+                    // 反过来会让"淡出的旧画面"变成新封面 —— 淡化就看不出来了。
+                    LaunchedEffect(current) {
+                        if (frame.needsSourceUpdate(
+                                texture = current.texture,
+                                baseColor = current.averageColor,
+                            )
+                        ) {
+                            frame.onCoverChanged()
+                            frame.updateSource(
+                                newTexture = current.texture,
+                                newBaseColor = current.averageColor,
+                                newMeshVerts = FlowingMeshPresets.pick(
+                                    FlowingMeshPresets.seedOf(current.texture),
+                                ),
+                            )
+                        }
                     }
                     // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）
                     Box(Modifier.fillMaxSize()) {

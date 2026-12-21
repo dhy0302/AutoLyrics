@@ -112,4 +112,19 @@ object FlowingMeshPresets {
         val idx = ((seed % PRESETS.size) + PRESETS.size) % PRESETS.size
         return PRESETS[idx]
     }
+
+    /**
+     * 由封面位图算出种子（v1.19.210）。
+     *
+     * ## 为什么单独抽出来
+     *
+     * 改前调用方写的是 `remember(current) { current.texture.hashCode() }` ——
+     * 这在"每次换封面重建 FlowingLightFrames"时能用，但方案 A 之后
+     * 对象长期存在，换素材时要**在 LaunchedEffect 里**重新算种子。
+     * 若两边各写一遍 `hashCode()`，将来有人改了其中一处（比如换成
+     * 按标题哈希），另一处就成了不一致的隐性 bug。
+     *
+     * 所以种子算法只留这一份，构造与换素材都调它。
+     */
+    fun seedOf(texture: android.graphics.Bitmap): Int = texture.hashCode()
 }
