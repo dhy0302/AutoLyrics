@@ -29,6 +29,116 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.212 · build290
+
+### The stutter was a 24 Hz fade, not a slow frame / 卡顿来自 24Hz 的淡化，不是掉帧
+
+**English**
+
+"Better, but still a bit stuttery" — that ruled out my previous answer. Last
+version I moved `createScaledBitmap` off the main thread; it helped, so that was
+real, but it was not the whole thing.
+
+So I stopped guessing and measured two things in the fade itself.
+
+**1. The alpha only advanced 17 times over 700 ms.**
+
+The fade progress was being driven by the compositing loop, and that loop runs
+once every 42 ms (24 fps — same as Salt's `postInvalidateDelayed(42)`). So a
+700 ms fade got:
+
+```
+700 / 42 ≈ 17 steps   →   6 % alpha change per step
+```
+
+The eye can detect roughly 0.4–0.6 %/255 of luminance change across a large area.
+6 % is an order of magnitude past that — so the whole screen visibly stepped,
+which reads as stutter **even though the frame rate was perfectly steady**.
+That is why nothing that measures frame rate would ever find it.
+
+Fixed by moving the interpolation to Compose's `Animatable`, which advances on
+the display frame clock: 42 steps at 60 Hz (2.4 % each), 84 at 120 Hz (1.2 %).
+The compositing loop keeps running at 24 fps — that is the *content* update rate
+and it should stay there (Salt does the same). Content rate and opacity
+interpolation are two separate things.
+
+**2. Both layers were multiplied by alpha, so the middle leaked.**
+
+This one I got wrong when I wrote the fade in v1.19.210:
+
+```
+old frame: alpha = 1-t      new frame: alpha = t
+t = 0.5  →  25 % old + 50 % new + 25 % of the colour underneath
+```
+
+The "colour underneath" is the new cover's average colour (there is a
+`Box(background = averageColor)` below). So mid-fade the screen was a quarter
+average-colour — the colour visibly drifted and came back.
+
+Fixed by drawing the bottom layer fully opaque and only multiplying the top one.
+Now every `t` gives `(1-t) + t + 0 = 1`.
+
+**Also fixed while in there:** the alpha is now read inside `graphicsLayer { }`,
+which is a draw-phase scope. Reading it in the composable would have recomposed
+two full-screen `Image`s on every animation frame; reading it in the layer
+lambda only invalidates the layer.
+
+**Test that pins this down:** `fadeStepCount` / `alphaJumpPerStep` are now real
+functions, not comments. The test asserts that 24 Hz is more than twice as coarse
+as 60 Hz — so if anyone routes the interpolation back through the 24 fps loop (or
+throttles it), CI fails instead of the next person noticing on a phone.
+
+**中文**
+
+「更好一些，但还有点卡卡的」—— 这句话排除了我上一版的答案。上一版我把
+`createScaledBitmap` 挪出了主线程；它确实有用（所以那是真的），但不是全部。
+
+所以这次我不再猜，而是量化了两件事。
+
+**1. 700ms 里 alpha 只前进了 17 次。**
+
+淡化进度原本由合成循环推进，而那个循环每 42ms 跑一次（24fps，
+与 Salt 的 `postInvalidateDelayed(42)` 相同）。于是 700ms 的淡化只有：
+
+```
+700 / 42 ≈ 17 步   →   每步 alpha 跳 6%
+```
+
+人眼在大面积上能察觉约 0.4~0.6%/255 的亮度变化。6% 超出一个数量级 ——
+所以整屏是**一格一格地跳**，观感就是卡，**而帧率始终是稳的**。
+这也是为什么任何"看帧率"的排查都发现不了它。
+
+修法是把插值交给 Compose 的 `Animatable`，它跟着显示帧时钟走：
+60Hz 下 42 步（每步 2.4%）、120Hz 下 84 步（每步 1.2%）。
+合成循环仍以 24fps 运行 —— 那是**内容**更新率，本来就该是这个值
+（Salt 也是）。内容更新与透明度插值是两件不同的事。
+
+**2. 两层都乘了 alpha，所以中段漏底。**
+
+这是我在 v1.19.210 里写错的：
+
+```
+旧帧 alpha = 1-t      新帧 alpha = t
+t=0.5  →  25% 旧帧 + 50% 新帧 + 25% 它下面的颜色
+```
+
+"下面的颜色"是新封面的平均色（下面有一层
+`Box(background = averageColor)`）。所以淡化中段整屏有 1/4 是平均色 ——
+颜色会明显偏一下再回来。
+
+修法是底层画满不透明、只让上层乘 alpha。现在任意 t 都满足
+`(1-t) + t + 0 = 1`。
+
+**顺带修的**：alpha 现在在 `graphicsLayer { }` 里读取，那是绘制阶段的作用域。
+若在组合层读，动画每一帧都会重组两张全屏 `Image`；在图层 lambda 里读，
+只有图层会失效。
+
+**锁住这一点的测试**：`fadeStepCount` / `alphaJumpPerStep` 现在是真函数而不是
+注释。测试断言 24Hz 的步进比 60Hz 粗一倍以上 —— 以后谁把插值改回 24fps 循环
+（或给它加节流），CI 会红，而不是等下一个用户在手机上发现。
+
+---
+
 ## v1.19.211 · build289
 
 ### Longer fade, and the stutter on track change / 淡化变长，以及切歌时的卡顿

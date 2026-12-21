@@ -265,7 +265,17 @@ internal class FlowingLightFrames(
      * 本类只负责产出两帧；淡入淡出的插值在 Compose 侧做。
      */
     var previous: ImageBitmap? by mutableStateOf(null)
-        private set
+        /**
+         * 对外可见，因为**释放由 UI 层负责**（v1.19.212）。
+         *
+         * 淡化进度现在由 Compose 的 `Animatable` 驱动，只有它知道动画何时结束；
+         * 合成循环（24fps）不知道，也不该知道。所以生命周期跟着动画走：
+         * 动画结束 → UI 把这里置 null。
+         *
+         * ⚠️ 只允许置 null（释放），不要从外部塞别的帧进来 ——
+         * 那会绕过 [onCoverChanged] 里"取 lastFrame 而不是 current"的约束。
+         */
+        internal set
 
     /**
      * v1.19.34：当前帧的**平均色**（不透明 ARGB）。
@@ -280,13 +290,30 @@ internal class FlowingLightFrames(
         private set
 
     /**
-     * v1.19.34：交叉淡化进度（0f = 全是旧画面，1f = 全是新画面）。
+     * 淡化代号：每换一次封面 +1（v1.19.212）。
      *
-     * 新封面到来时归零，用 [FADE_DURATION_MS] 毫秒线性推进到 1f。
-     * Salt 用的是 `AlphaAnimation(1.0f → 0.0f)` + `PathInterpolator(0,0,2.2,1.0)`，
-     * 这里用同样的时长（500ms）与缓动。
+     * ## ⭐⭐⭐ 为什么进度不再由本类推进
+     *
+     * v1.19.210~211 里淡化进度是在**合成循环**里推进的，而那个循环
+     * 每 42ms 才跑一次（24fps，Salt 同款）。于是 700ms 的淡化只有
+     *
+     * ```
+     * 700 / 42 ≈ 17 步   →   每步 alpha 跳 6%
+     * ```
+     *
+     * 整屏图像一次性跳 6% 亮度。人眼在大面积上能察觉 0.4~0.6%/255 的阶跃
+     * —— 这就是用户说的「还有点卡卡的」。**它不是掉帧，是量化太粗**：
+     * 画面每秒只变 17 次，而屏幕在 60/120Hz 刷新。
+     *
+     * 现在本类只发出「换封面了」这个事件（代号 +1），进度交给 Compose 的
+     * `Animatable` —— 它跟**显示刷新率**推进（60Hz ⇒ 42 步、120Hz ⇒ 84 步），
+     * 与 24fps 的合成循环彻底解耦。
+     *
+     * 合成循环仍以 24fps 产出画面（流光本就该是 24fps，Salt 也是
+     * `postInvalidateDelayed(42)`），但**淡入淡出的插值**不再受它限制。
+     * 这两件事本来就是独立的：一个是内容更新率，一个是透明度插值。
      */
-    var crossFade: Float by mutableStateOf(1f)
+    var fadeGeneration: Int by mutableStateOf(0)
         private set
 
     /**
@@ -329,22 +356,13 @@ internal class FlowingLightFrames(
             elapsed += now - last
             last = now
             render(elapsed)
-            // 交叉淡化推进：500ms 内从 0 走到 1（Salt 的 AlphaAnimation 时长）。
-            //
-            // v1.19.210：判据委托给 [CrossFadeState]（纯类，有单测）。
-            // 枚举顺序不能反 —— advance 内部先消费 pending 再判断进度，
-            // 这一帧刚被 request 时应当立刻产出 progress=0（旧画面全显），
-            // 而不是跳过一帧。
-            if (fade.advance(now, FADE_DURATION_MS)) {
-                // 本帧结束：释放旧画面（Salt 也是动画结束才 setPreviousShader(0)）
-                previous = null
-            }
-            crossFade = fade.progress
         }
     }
 
     /**
-     * 换封面时调用：保留旧画面并启动 500ms 交叉淡化。
+     * 换封面时调用：保留旧画面并请求一次交叉淡化。
+     *
+     * 时长见 [FADE_DURATION_MS]。
      *
      * Salt 的行为（反编译 `c10.setArtwork`）：新封面到来时，若上一张的
      * 淡入动画还在跑，就把新封面**排队**（this.ׯ），等动画结束再切；
@@ -379,20 +397,13 @@ internal class FlowingLightFrames(
         // `lastFrame` 是 render() 在写 `current` **之前**备份的，
         // 所以它一定是换封面之前的画面。
         previous = old
-        crossFade = 0f
-        fade.request()
+        // 通知 UI 层重新开始一次淡化（v1.19.212：进度由 Compose 的
+        // Animatable 驱动，跟着显示刷新率走，不再由 24fps 合成循环推进）。
+        fadeGeneration++
     }
 
     /** 上一帧的备份（换封面时作为淡出的旧画面）。 */
     private var lastFrame: ImageBitmap? = null
-
-    /**
-     * 淡化状态机（v1.19.210）。
-     *
-     * 判据全部委托给它 —— 这样"什么时候该淡、淡到几成"可被纯 JVM 测试覆盖，
-     * 而本类只负责把结果搬到 Compose 状态与绘制上。
-     */
-    private val fade = CrossFadeState()
 
     /** v1.19.36：上一次上报背景色的时刻（限流用）。 */
     private var lastBackgroundReportAt = 0L
@@ -417,10 +428,67 @@ internal class FlowingLightFrames(
          * 时长翻倍等于把这段高开销状态延长一倍，可能让"卡"更明显。
          *
          * 700ms 是在"看得出在过渡"与"不过久地维持双层绘制"之间的取舍。
-         * 若仍觉偏快，这里单独调即可 —— 它是唯一需要改的地方
-         *（`CrossFadeState` 只收 duration 参数，不内建常量）。
+         * 若仍觉偏快，这里单独调即可 —— 它是唯一需要改的地方。
+         *
+         * v1.19.212：插值改由 Compose 的 `Animatable` 驱动（跟着显示刷新率），
+         * 这个常量只作为动画时长传给它。此前由 24fps 合成循环推进，
+         * 700ms 只有 17 步、每步 6%，整屏跳变可见 —— 那才是"卡"的来源。
          */
         const val FADE_DURATION_MS = 700f
+
+        /**
+         * 在给定刷新率下，淡化全程会分成多少步（v1.19.212）。
+         *
+         * ## 这个数字为什么重要
+         *
+         * 用户最初反馈「切歌很突兀」，修好后又反馈「还有点卡卡的」。
+         * 两次都不是掉帧，是**量化太粗**：
+         *
+         * 淡化进度原本在 24fps 的合成循环里推进（`delay(42)`），
+         * 700ms 只分成 `700/42 ≈ 17` 步 —— **每步 alpha 跳 6%**。
+         * 人眼在大面积上能察觉 0.4~0.6%/255 的阶跃，6% 远超阈值，
+         * 于是看到的是「一格一格地跳」，而不是"流畅地淡"。
+         *
+         * 现在进度由 Compose 的 `Animatable` 驱动，跟着**显示刷新率**走。
+         * 本函数把这个关系写成可断言的数字：
+         *
+         * | 刷新率 | 步数 | 每步跳变 |
+         * | --- | --- | --- |
+         * | 24Hz（旧：合成循环） | 17 | 6.00% |
+         * | 60Hz | 42 | 2.38% |
+         * | 120Hz | 84 | 1.19% |
+         *
+         * ## 为什么是"判据"而不只是注释
+         *
+         * 有人可能为了省电把 `Animatable` 换成 `withInfiniteAnimationFrameNanos`
+         * 加固态节流，或把时长改成 200ms 配 24fps。那种改动**能编译、能跑、
+         * 只在肉眼上看出来** —— 与 v1.19.34 那个活了 176 个版本没人发现的
+         * 缺陷同类。把它算成函数，测试就能穷举守住。
+         *
+         * @param refreshHz 显示刷新率（60 / 90 / 120 / 144…）
+         * @param durationMs 淡化时长
+         * @return 全程步数（可能非整数 —— 最后一帧只走一部分）
+         */
+        fun fadeStepCount(refreshHz: Float, durationMs: Float = FADE_DURATION_MS): Float {
+            if (refreshHz <= 0f || durationMs <= 0f) return 0f
+            return durationMs / (1000f / refreshHz)
+        }
+
+        /**
+         * 每步的 alpha 跳变量（0~1）。
+         *
+         * 这是判断"会不会被看成卡顿"的直接指标：
+         * 人眼在大面积平滑渐变上能察觉约 **0.004~0.006**（即 1~1.5/255），
+         * 超过这个量级就会看出台阶。
+         *
+         * 24Hz 下是 0.06（60 倍阈值），60Hz 下是 0.024（4 倍），
+         * 120Hz 下是 0.012（2 倍）—— 这就是"同一段动画，24fps 推进
+         * 明显更生硬"的量化解释。
+         */
+        fun alphaJumpPerStep(refreshHz: Float, durationMs: Float = FADE_DURATION_MS): Float {
+            val steps = fadeStepCount(refreshHz, durationMs)
+            return if (steps <= 0f) 1f else 1f / steps
+        }
 
         /**
          * v1.19.36：背景色上报的最小间隔（毫秒）。

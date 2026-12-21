@@ -17,6 +17,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -338,7 +340,7 @@ fun rememberAlbumCover(
     //
     // 归属不匹配（说明还在等新歌的封面）时若直接返回 null，背景会瞬间变空
     // 再变回 —— 用户体验是「切歌时背景闪一下」。这里把上一首歌的封面留住，
-    // 等新封面到了再换；配合 FluidBackdrop 的 500ms 交叉淡化，
+    // 等新封面到了再换；配合 FluidBackdrop 的交叉淡化，
     // 观感是「平滑过渡到新封面」。
     var retained: Bitmap? by remember { mutableStateOf<Bitmap?>(null) }
     // ⚠️ 不能在组合期直接写状态（会触发「state write during composition」）。
@@ -746,7 +748,57 @@ fun FluidBackdrop(
                     LaunchedEffect(frame) {
                         frame.loop { runningState.value }
                     }
-                    // ⭐ 换封面 → 换素材 + 触发 500ms 交叉淡化（Salt 的 AlphaAnimation）。
+
+                    // ⭐⭐⭐ v1.19.212：淡化进度由 `Animatable` 驱动。
+                    //
+                    // ## 为什么不能用合成循环推进
+                    //
+                    // 合成是 24fps（`delay(42)`，Salt 同款）。700ms 的淡化
+                    // 分摊下来只有 700/42 ≈ 17 步，**每步 alpha 跳 6%**。
+                    // 整屏图像一次性跳 6% 亮度，人眼在大面积上能察觉
+                    // 0.4~0.6%/255 的阶跃 —— 用户说的「还有点卡」正是这个，
+                    // 不是掉帧，是**量化太粗**：画面每秒只变 17 次，
+                    // 而屏幕在 60/120Hz 刷新。
+                    //
+                    // `Animatable` 由 Compose 的帧时钟（`withFrameNanos`）推进，
+                    // 跟着**显示刷新率**走：60Hz ⇒ 42 步（每步 2.4%）、
+                    // 120Hz ⇒ 84 步（每步 1.2%）。合成循环继续以 24fps 换内容，
+                    // 两者本就是独立的 —— 一个是内容更新率，一个是透明度插值。
+                    //
+                    // ## 为什么用 LinearEasing
+                    //
+                    // Salt 用的其实是 `PathInterpolator(0,0,2.2,1.0)`
+                    //（先慢后快再收）。但那个曲线在末尾有跳变风险，
+                    // 而当前实现此前是纯线性推进，观感已被用户接受
+                    //（反馈是"有点快"而不是"节奏不对"）。
+                    // 这里只改推进频率、不改曲线，避免同时动两个变量。
+                    // `remember(frame)` 而不是 `remember {}`：frame 重建意味着换了屏幕尺寸
+                    // 或主题，此时旧的动画进度没有意义（previous 也是 null）。
+                    // 绑定后两者生命周期一致，不会出现"动画停在半途但 previous 已空"。
+                    val fadeAnim = remember(frame) { Animatable(1f) }
+                    LaunchedEffect(frame.fadeGeneration) {
+                        // 首次组合时 fadeGeneration == 0，不该播动画。
+                        if (frame.fadeGeneration == 0) return@LaunchedEffect
+                        fadeAnim.snapTo(0f)
+                        fadeAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = FlowingLightFrames.FADE_DURATION_MS.toInt(),
+                                easing = LinearEasing,
+                            ),
+                        )
+                        // 动画结束 → 释放旧帧（v1.19.212）。
+                        //
+                        // 这一步必须放在 `animateTo` **之后**：它在挂起返回后才执行，
+                        // 此时上层（新帧）的 alpha 已经到 1，画面完全由新帧构成，
+                        // 底层换成新帧不会有任何视觉变化。
+                        //
+                        // 不释放的后果：旧帧（一张全屏 ImageBitmap）一直占着内存，
+                        // 而且下次换封面时 `previous` 会被重新赋值 —— 那张更旧的图
+                        // 就成了孤儿，只能等 GC。
+                        frame.previous = null
+                    }
+                    // ⭐ 换封面 → 换素材 + 触发交叉淡化（时长见 FADE_DURATION_MS）。
                     //
                     // 这里用 `current` 当 key：**只在封面真的变了时**才做有意义的工作。
                     // `LaunchedEffect` 首次组合时也会跑一次，但那时
@@ -755,7 +807,7 @@ fun FluidBackdrop(
                     //
                     // 执行顺序（很重要）：
                     //   1. `onCoverChanged()` 先把 `lastFrame`（当前封面的最后一帧）
-                    //      存进 `previous`，并置 `crossFade = 0f`；
+                    //      存进 `previous`，并把 `fadeGeneration` +1（UI 侧据此重播淡化）；
                     //   2. `commitSource()` 再换素材。
                     //
                     // 反过来会让"淡出的旧画面"变成新封面 —— 淡化就看不出来了。
@@ -790,28 +842,74 @@ fun FluidBackdrop(
                         }
                     }
                     // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）
-                    Box(Modifier.fillMaxSize()) {
-                        // 旧画面（淡出）。同上：这两个属性已是解包后的值，直接读。
-                        val prev = frame.previous
-                        val fade = frame.crossFade
-                        if (prev != null && fade < 1f) {
-                            Image(
-                                bitmap = prev,
-                                contentDescription = null,
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = 1f - fade },
-                            )
-                        }
-                        // 新画面（淡入）
+                    //
+                    // ## ⭐⭐⭐ v1.19.212：合成顺序改了（这不是审美问题）
+                    //
+                    // 改前两层都乘 alpha：旧帧 `alpha = 1-fade`、新帧 `alpha = fade`。
+                    // 两层都是半透明时，中段会漏出**底下的东西**：
+                    //
+                    // ```
+                    // t=0.5：25% 旧帧 + 50% 新帧 + 25% 平均色底
+                    // ```
+                    //
+                    // 也就是说中段不是 50/50 的交叉，而是被"新封面平均色"
+                    // 掺了 25% —— 观感是「淡到一半颜色忽然偏一下，再回正」。
+                    //
+                    // 正确做法：**底层画满不透明**，只有上层乘 alpha。
+                    // 这样任意 t 都满足 `(1-t) + t = 1`，严格交叉、不露底。
+                    //
+                    // 底层用哪帧：淡化过半后新帧才占优，所以底层固定放**旧帧**
+                    // 更稳（前半段几乎全是它，后半段被新帧盖住）。
+                    // 淡化结束后 `previous` 被释放，那时底层自然是新帧。
+                    // ⚠️ 这里**不在组合作用域里读 `fadeAnim.value`**（v1.19.212）。
+                    //
+                    // `Animatable.value` 背后是 `mutableStateOf`。如果在这一层读它，
+                    // 动画期间每一帧都会让整个 `Box` **重组** —— 而它里面是两张
+                    // 全屏 `Image`，重组意味着每帧重新比较 Bitmap、重建绘制指令。
+                    //
+                    // 把读取放进 `graphicsLayer { }` 的 lambda：那是**延迟作用域**
+                    //（绘制阶段才执行），只有图层的 alpha 会失效，跳过重组与布局。
+                    // 这也是 Compose 官方推荐的"动画只改绘制属性"的做法。
+                    //
+                    // 代价：是否画第二层的判断必须能在组合期决定，而它依赖 fade。
+                    // 折中 —— 用 `frame.previous != null` 作为"需要两层"的判据：
+                    // 它是 State 驱动的、只在换封面与动画结束时变，
+                    // 整个淡化期间保持为真。真正的 alpha 值仍然在绘制期读。
+                    //
+                    // 于是淡化端点会多画一层（那时 topAlpha 是 0 或 1，
+                    // 视觉上无害），换来的是动画期间**零重组**。
+                    val prev = frame.previous
+                    if (prev != null) {
+                        // 有旧帧 ⇒ 淡化进行中：底层旧帧（不透明）
+                        // + 上层新帧（alpha 在绘制期读，不触发重组）
+                        Image(
+                            bitmap = prev,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                         Image(
                             bitmap = frame.current,
                             contentDescription = null,
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = fade },
+                                .graphicsLayer {
+                                    // 在绘制阶段读 —— 每帧只失效图层，不重组。
+                                    //
+                                    // `coerceIn`：Animatable 的插值器或时钟抖动
+                                    // 可能让值略微越界。直接传给 graphicsLayer 也会被
+                                    // 静默 clamp，但那样就掩盖了调用方的问题。
+                                    alpha = fadeAnim.value.coerceIn(0f, 1f)
+                                },
+                        )
+                    } else {
+                        // 无淡化：只有新帧
+                        Image(
+                            bitmap = frame.current,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
