@@ -29,6 +29,57 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.0 · build291
+
+### Version bump to 1.20.0 / 版本号升到 1.20.0
+
+**English**
+
+Version number only — `1.19.212` → `1.20.0`. No code changes in this release.
+
+Since the previous minor version the background went through four rounds of work,
+so this marks the point where it settled:
+
+- **v1.19.210** — the 500 ms cross-fade had **never run**, since it was written in
+  v1.19.34. The frame object was recreated on every cover change
+  (`remember(current, ...)`), so its fade state reset each time and the guard at
+  the top of `onCoverChanged()` always returned early. Fixed by creating the
+  object once and swapping material in place.
+- **v1.19.211** — `createScaledBitmap` moved off the main thread (700 ms → split
+  into `prepareSource` / `commitSource`), and the duration went 500 → 700 ms.
+- **v1.19.212** — the remaining stutter was **not** frame drops: the alpha only
+  advanced 17 times over 700 ms (the 24 fps compositing loop drove it), so each
+  step jumped 6 % across the whole screen. Moved to Compose's `Animatable`
+  (display refresh rate). Also fixed both layers being multiplied by alpha, which
+  leaked 25 % of the underlying colour at the midpoint.
+- **Not changed on purpose** — the player can briefly hand us its own dark
+  placeholder cover before the real one arrives, which produces an extra
+  short fade. Recognising placeholders by image features was **tried and
+  rejected** earlier: this project's own logo scores 0.048 mean saturation and
+  would be misclassified, and vinyl-style real covers get killed by the same
+  test. Left as is.
+
+**中文**
+
+只改版本号 —— `1.19.212` → `1.20.0`。本次发版**没有任何代码改动**。
+
+从上一个次版本号到现在，背景这块走了四轮，这个版本算是一个收束点：
+
+- **v1.19.210** —— 500ms 交叉淡化**从未运行过**，从 v1.19.34 写下那天起就是死代码。
+  帧对象每次换封面都被 `remember(current, ...)` 重建，淡化状态全部归零，
+  `onCoverChanged()` 开头的守卫因此永远 early return。改为对象只建一次、就地换素材。
+- **v1.19.211** —— `createScaledBitmap` 移出主线程（700ms → 拆成
+  `prepareSource` / `commitSource`），时长 500 → 700ms。
+- **v1.19.212** —— 剩下的卡顿**不是掉帧**：700ms 里 alpha 只前进 17 次
+  （由 24fps 合成循环推进），每步整屏跳 6%。改由 Compose 的 `Animatable`
+  跟着显示刷新率推进。同时修掉"两层都乘 alpha"导致中段漏 25% 底色。
+- **刻意不改** —— 播放器可能在真封面到达前先给一张自己的深色占位图，
+  于是多出一次短淡化。用图像特征识别占位图这条路线**早已试过并否决**：
+  本项目自己的 logo 平均饱和度只有 0.048，会被误判；黑胶类真封面同样会被杀掉。
+  维持现状。
+
+---
+
 ## v1.19.212 · build290
 
 ### The stutter was a 24 Hz fade, not a slow frame / 卡顿来自 24Hz 的淡化，不是掉帧
