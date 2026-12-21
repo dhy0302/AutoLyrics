@@ -29,7 +29,16 @@ import org.junit.Test
  */
 class CrossFadeStateTest {
 
-    /** Salt 的 AlphaAnimation duration=500。 */
+    /**
+     * 测试自己的时长常量。
+     *
+     * 刻意**不复用** `FlowingLightFrames.FADE_DURATION_MS`：
+     * 这样状态机的正确性不随产品调时长而变 —— 500 改 700 时，
+     * 这些断言仍然验证"中点=一半""到点=结束"这些**语义**，
+     * 而不是某个具体毫秒数。
+     *
+     * 产品值另有它的断言（见最后一条）。
+     */
     private val DUR = 500f
 
     /**
@@ -175,5 +184,22 @@ class CrossFadeStateTest {
         }
         assertEquals("无请求时进度应恒为 1", 1f, s.progress, 0.001f)
         assertFalse(s.isFading)
+    }
+
+    /**
+     * 产品时长的合理性。
+     *
+     * 这条**不**验证某个精确值（那是产品决策，会随观感调整），
+     * 只拦住两端明显错误：
+     * - 太小（< 200ms）：整屏背景过渡会像硬切，用户看不出在淡
+     * - 太大（> 1200ms）：淡化期间要同时绘制两张全屏图，过长会拖累帧率
+     *
+     * 500 → 700 就是因为用户反馈"有点快"（v1.19.211）。
+     */
+    @Test
+    fun `production duration is in a sane range`() {
+        val d = FlowingLightFrames.FADE_DURATION_MS
+        assertTrue("整屏背景过渡不应短于 200ms（实际 $d）", d >= 200f)
+        assertTrue("不应长于 1200ms（淡化期间双层全屏绘制，过久拖帧率）", d <= 1200f)
     }
 }

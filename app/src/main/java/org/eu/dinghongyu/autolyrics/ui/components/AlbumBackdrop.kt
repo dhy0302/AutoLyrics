@@ -719,7 +719,7 @@ fun FluidBackdrop(
                     //
                     // 对象**只建一次**（`bw`/`bh`/`side`/`theme` 变了才重建，
                     // 那是屏幕尺寸或主题变化，属于确实需要重来的情况）。
-                    // 封面通过 [FlowingLightFrames.updateSource] 换素材，
+                    // 封面通过 [FlowingLightFrames.commitSource] 换素材，
                     // 上述三个状态全部延续。
                     val frame = remember(bw, bh, side, theme) {
                         FlowingLightFrames(
@@ -756,7 +756,7 @@ fun FluidBackdrop(
                     // 执行顺序（很重要）：
                     //   1. `onCoverChanged()` 先把 `lastFrame`（当前封面的最后一帧）
                     //      存进 `previous`，并置 `crossFade = 0f`；
-                    //   2. `updateSource()` 再换素材。
+                    //   2. `commitSource()` 再换素材。
                     //
                     // 反过来会让"淡出的旧画面"变成新封面 —— 淡化就看不出来了。
                     LaunchedEffect(current) {
@@ -765,14 +765,28 @@ fun FluidBackdrop(
                                 baseColor = current.averageColor,
                             )
                         ) {
-                            frame.onCoverChanged()
-                            frame.updateSource(
+                            // ⭐⭐ v1.19.211（方案乙）：缩放先离开主线程。
+                            //
+                            // 顺序不能改：
+                            //   ① prepareSource  —— 挂起，后台缩放，**不碰状态**
+                            //   ② onCoverChanged  —— 记旧画面、启动淡化（同步）
+                            //   ③ commitSource    —— 换素材（同步）
+                            //
+                            // ② 与 ③ 之间没有挂起点，所以"淡化起点"与
+                            // "素材切换"必然落在同一帧 —— 不会出现
+                            // "旧封面在淡、淡到一半材质突变"。
+                            //
+                            // 反过来说：① 挂起的那几毫秒里画面仍是旧封面，
+                            // 但那期间淡化还没启动，用户看不出差别。
+                            val prepared = frame.prepareSource(
                                 newTexture = current.texture,
                                 newBaseColor = current.averageColor,
                                 newMeshVerts = FlowingMeshPresets.pick(
                                     FlowingMeshPresets.seedOf(current.texture),
                                 ),
                             )
+                            frame.onCoverChanged()
+                            frame.commitSource(prepared)
                         }
                     }
                     // 贴图：buffer 放大铺满屏幕（相当于 Salt 的 BitmapShader）

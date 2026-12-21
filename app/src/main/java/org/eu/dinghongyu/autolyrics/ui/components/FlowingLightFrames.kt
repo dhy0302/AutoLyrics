@@ -137,21 +137,104 @@ internal class FlowingLightFrames(
      * @param newBaseColor 新封面的基准平均色
      * @param newMeshVerts 新封面的 mesh 顶点（整体替换引用）
      */
-    fun updateSource(newTexture: Bitmap, newBaseColor: Int, newMeshVerts: FloatArray) {
-        // 先缩放（较慢），再一起换引用 —— 避免出现"纹理已换、基色还是旧"的中间帧。
-        val newScaled = Bitmap.createScaledBitmap(newTexture, side, side, true)
-        texture = newTexture
-        baseColor = newBaseColor
-        scaled = newScaled
-        meshVerts = newMeshVerts
+    // ⭐⭐⭐ v1.19.211（方案乙）：换素材拆成「后台准备」+「同步提交」两步。
+    //
+    // ## 为什么要拆
+    //
+    // 改前换素材只有一步，里面第一行就是
+    // `Bitmap.createScaledBitmap(newTexture, side, side, true)` ——
+    // 那是**图像重采样**，却被放在主线程（`LaunchedEffect` 默认上下文）。
+    //
+    // `side` 通常是 173（div=32 时），即 3 万像素 × 双线性插值。
+    // 它和 Compose 的重组、布局、绘制挤在**同一帧**里，
+    // 而那一帧恰好还要启动交叉淡化 —— 用户感觉到的"切歌时卡一下"
+    // 有它一份。
+    //
+    // ## 为什么必须拆成两步而不是直接加 withContext
+    //
+    // 淡化起点与素材切换必须落在**同一帧**。若写成：
+    //
+    // ```kotlin
+    // withContext(Dispatchers.Default) { 缩放 }   // ← 挂起点
+    // 换四个字段
+    // 启动淡化
+    // ```
+    //
+    // 那挂起期间 `scaled`/`meshVerts` 仍是旧封面的，而淡化已经可能
+    // 在先前的调用里启动 —— 用户会看到"旧封面在淡、淡到一半材质突变"。
+    //
+    // 拆开之后：
+    // - [prepareSource] 只做计算，**不碰任何状态**，可以在后台慢慢跑；
+    // - [commitSource] 只做赋值，**没有挂起点**，
+    //   调用方把「onCoverChanged() + commitSource()」写在一起，
+    //   两者必然同帧完成。
+    //
+    // ## 调用方约定
+    //
+    // ```kotlin
+    // val prepared = frame.prepareSource(...)   // 挂起，后台缩放
+    // frame.onCoverChanged()                    // 记旧画面（同步）
+    // frame.commitSource(prepared)              // 换素材（同步）
+    // ```
+    //
+    // 三段顺序不能改：先准备（不碰状态）→ 记旧画面 → 换素材。
+
+    /**
+     * 准备新素材：只做缩放，**不改任何字段**。
+     *
+     * 缩放放到 `Dispatchers.Default`，把主线程那一帧让给重组与绘制。
+     *
+     * @return 可交给 [commitSource] 的成品
+     */
+    suspend fun prepareSource(
+        newTexture: Bitmap,
+        newBaseColor: Int,
+        newMeshVerts: FloatArray,
+    ): PreparedSource {
+        // 缩放是纯计算，不触碰本类任何字段，因此可以安全地离开主线程。
+        //
+        // ⚠️ `newTexture` 由上层（封面缓存）持有，生命周期长于本次调用，
+        // 后台读取它是安全的。若将来改成"临时解码的位图"，
+        // 这里的跨线程读取就要重新评估。
+        val newScaled = withContext(Dispatchers.Default) {
+            Bitmap.createScaledBitmap(newTexture, side, side, true)
+        }
+        return PreparedSource(newTexture, newBaseColor, newScaled, newMeshVerts)
     }
+
+    /**
+     * 提交已准备好的素材：**同步赋值，无挂起点**。
+     *
+     * 四个字段在这里一起换，保证合成线程不会看到"纹理已换、基色还是旧"。
+     * （`render()` 另有一次性快照，见那里的说明。）
+     */
+    fun commitSource(prepared: PreparedSource) {
+        texture = prepared.texture
+        baseColor = prepared.baseColor
+        scaled = prepared.scaled
+        meshVerts = prepared.meshVerts
+    }
+
+    /**
+     * [prepareSource] 的产物（v1.19.211）。
+     *
+     * 单独定义一个类型而不是传四个参数，是为了让"准备"与"提交"
+     * 之间的契约**在类型上就成立** —— 拿到它才能提交，
+     * 不会漏掉或错配其中某一项。
+     */
+    class PreparedSource internal constructor(
+        internal val texture: Bitmap,
+        internal val baseColor: Int,
+        internal val scaled: Bitmap,
+        internal val meshVerts: FloatArray,
+    )
 
     /**
      * 素材是否与当前不同（v1.19.210）。
      *
      * 为什么要这个判据：`LaunchedEffect(current)` 在**首次组合**时也会执行，
      * 而那时 frame 刚用同一个封面构造，素材本来就一致。
-     * 没有这个判据的话，首次组合会走一次 `updateSource` —— 多一次无谓的
+     * 没有这个判据的话，首次组合会走一次换素材 —— 多一次无谓的
      * `createScaledBitmap`（一张封面的缩放，几十毫秒）。
      *
      * 用对象身份比较纹理（`===`）而不是内容比较：
@@ -315,8 +398,29 @@ internal class FlowingLightFrames(
     private var lastBackgroundReportAt = 0L
 
     companion object {
-        /** 交叉淡化时长（毫秒）—— Salt 的 AlphaAnimation duration=500。 */
-        const val FADE_DURATION_MS = 500f
+        /**
+         * 交叉淡化时长（毫秒）。
+         *
+         * ## 为什么从 500 改成 700（v1.19.211）
+         *
+         * Salt 的 `AlphaAnimation` 用的是 500ms，这里原本照抄。
+         * 但用户实测反馈「每次变化有点快」—— 那是**整屏背景**在过渡，
+         * 不是小控件。
+         *
+         * 参照：Material Design 的小元素淡入淡出典型 150~300ms，
+         * 而整屏背景这类大面积过渡通常落在 400~800ms。500 在偏快的一端。
+         *
+         * ## 为什么不设更长（如 1000ms）
+         *
+         * 淡化期间要同时绘制 `previous` 与 `current` 两张全屏图
+         *（`graphicsLayer { alpha }` 会触发离屏合成），这是**比平时更重**的状态。
+         * 时长翻倍等于把这段高开销状态延长一倍，可能让"卡"更明显。
+         *
+         * 700ms 是在"看得出在过渡"与"不过久地维持双层绘制"之间的取舍。
+         * 若仍觉偏快，这里单独调即可 —— 它是唯一需要改的地方
+         *（`CrossFadeState` 只收 duration 参数，不内建常量）。
+         */
+        const val FADE_DURATION_MS = 700f
 
         /**
          * v1.19.36：背景色上报的最小间隔（毫秒）。
@@ -334,9 +438,9 @@ internal class FlowingLightFrames(
         val a3 = (-t * 360f / 40f) % 360f
         // ⭐ v1.19.210：**一帧内的一致性快照**。
         //
-        // 三样素材都是 `@Volatile var`，而 `updateSource()` 在主线程连续写它们，
+        // 三样素材都是 `@Volatile var`，而 `commitSource()` 在主线程连续写它们，
         // 本函数在 `Dispatchers.Default` 上读。虽然每个字段的读写各自原子，
-        // 但**四次读之间**可能插入一次 `updateSource()` —— 结果是一帧里
+        // 但**四次读之间**可能插入一次 `commitSource()` —— 结果是一帧里
         // 「纹理用旧的、网格用新的」或者「纹理新、基色旧」，画面会出现
         // 一帧明显的错配（切歌瞬间可能可见）。
         //

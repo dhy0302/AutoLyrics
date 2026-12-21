@@ -29,6 +29,89 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.19.211 · build289
+
+### Longer fade, and the stutter on track change / 淡化变长，以及切歌时的卡顿
+
+**English**
+
+Two separate things, and only one of them was about the duration.
+
+**1. 500 ms → 700 ms.** A full-screen background transition is not a small
+element; 400–800 ms is the usual range. 500 sat at the fast end, which is why it
+read as "almost a cut". I did not go to 1000 ms: during a fade both the old and
+the new frame are drawn at once, so a longer fade keeps that doubled cost around
+for longer. 700 is clearly a transition without dragging it out.
+
+**2. The stutter is not caused by the duration.** `Bitmap.createScaledBitmap`
+was being called on the **main thread**. It lives in the code path that runs when
+the cover changes:
+
+```kotlin
+frame.onCoverChanged()
+frame.updateSource(...)   // first line: createScaledBitmap(...)  ← main thread
+```
+
+That is image resampling (173×173 here, so ~30k pixels through bilinear
+interpolation), and it was competing with recomposition, layout and draw inside
+the very frame that also starts the fade. Lengthening the fade only makes a
+stutter last longer.
+
+Fixed by splitting the swap into two steps:
+
+- `prepareSource()` — `suspend`, resamples on `Dispatchers.Default`, **touches no
+  state**, so it can leave the main thread safely.
+- `commitSource()` — plain synchronous assignment, **no suspension point**.
+
+The caller does `prepare` → `onCoverChanged` → `commit` in that order. Because
+there is no suspension point between the last two, the fade start and the
+material swap land in the same frame. Written the naive way (`withContext { scale }`
+then assign), the fade would already be running while the old texture was still
+in place — you would see the old cover fading, then the material changing
+mid-fade.
+
+One thing this explicitly does **not** change: which mesh preset each track gets.
+That is `FlowingMeshPresets.pick(seedOf(current.texture))`, passed in as an
+argument. Resampling and vertex selection are unrelated.
+
+**中文**
+
+这是两件不同的事，只有一件和时长有关。
+
+**1. 500ms → 700ms。** 整屏背景过渡不是小元素，常见区间是 400~800ms。
+500 在偏快的一端，所以看起来接近硬切。没有直接上 1000ms：淡化期间旧帧和
+新帧**同时在绘制**，时长翻倍意味着这份双倍开销也持续两倍时间。
+700 已经明确是"过渡"而不是"拖长"。
+
+**2. 卡顿不是时长造成的。** 真正的原因是
+`Bitmap.createScaledBitmap` 在**主线程**执行。它在换封面的那条路径上：
+
+```kotlin
+frame.onCoverChanged()
+frame.updateSource(...)   // 第一行就是 createScaledBitmap(...)  ← 主线程
+```
+
+那是图像重采样（这里 173×173，约 3 万像素走双线性插值），而它和重组、
+布局、绘制挤在**同一帧**里，那一帧恰好还要启动淡化。把淡化调长只会让
+卡的过程持续更久。
+
+修法是把换素材拆成两步：
+
+- `prepareSource()` —— `suspend`，在 `Dispatchers.Default` 上做缩放，
+  **不碰任何状态**，因此可以安全离开主线程。
+- `commitSource()` —— 纯同步赋值，**没有挂起点**。
+
+调用方按 `prepare` → `onCoverChanged` → `commit` 的顺序执行。
+后两步之间没有挂起点，所以淡化起点与素材切换必然落在同一帧。
+如果图省事写成「`withContext { 缩放 }` 然后赋值」，淡化会在旧纹理还在时
+就开跑 —— 用户看到的是旧封面在淡、淡到一半材质突然变。
+
+有一点明确没有动：**每首歌用哪组 mesh 顶点**。
+那是 `FlowingMeshPresets.pick(seedOf(current.texture))` 作为参数传进去的，
+和缩放、和线程都无关。
+
+---
+
 ## v1.19.210 · build288
 
 ### The 500 ms cross-fade never ran — now it does / 500ms 交叉淡化从未生效，现已修好
