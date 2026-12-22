@@ -631,7 +631,9 @@ object LyricRepository {
         }
         val candidates = outcome.candidates
         val cand = if (candidateId != null) candidates.firstOrNull { it.id == candidateId }
-        else candidates.maxByOrNull { scoreMerged(track, it) }
+        else candidates.maxByOrNull {
+            scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)])
+        }
         if (cand == null) {
             attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
             return LyricResult(null, null, attempts)
@@ -752,8 +754,9 @@ object LyricRepository {
         val source = allSources.firstOrNull { it.id == sourceId } ?: return emptyList()
         return withContext(Dispatchers.IO) {
             try {
-                source.searchMerged(track).candidates
-                    .map { it to scoreMerged(track, it) }
+                val outcome = source.searchMerged(track)
+                outcome.candidates
+                    .map { it to scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)]) }
                     .sortedByDescending { it.second }
             } catch (e: CancellationException) {
                 throw e
@@ -787,21 +790,41 @@ object LyricRepository {
         // 单变体（歌名本就是简体 / 纯英文）时不必付coroutineScope 的开销，
         // 直接走原路径，行为与并发版完全一致。
         if (variants.size == 1) {
-            val o = search(variants[0])
-            return SearchOutcome(o.candidates, o.failed)
+            val only = variants[0]
+            val o = search(only.track)
+            return SearchOutcome(o.candidates, o.failed, aliasMapOf(o.candidates, only.alias))
         }
         val outcomes = coroutineScope {
-            variants.map { v -> async { search(v) } }.awaitAll()
+            variants.map { v -> async { search(v.track) } }.awaitAll()
         }
         val acc = ArrayList<Candidate>()
         var anyFailed = false
-        for (o in outcomes) {
+        // v1.20.4：记下「哪些候选是哪个别名变体召回的」—— 受限别名打分（方案 B）的输入。
+        //
+        // 同一候选可能同时被原名/简体/别名多路召回，去重后只留一条；
+        // 只要**某一路是别名**就记上（putIfAbsent），因为护栏还会核对候选歌手≈别名，
+        // 不会仅凭「来自别名路」就放行。
+        val aliasByCandidate = HashMap<String, String>()
+        for (i in outcomes.indices) {
+            val o = outcomes[i]
             anyFailed = anyFailed || o.failed
             acc += o.candidates
+            val alias = variants[i].alias ?: continue
+            for (c in o.candidates) {
+                val key = candidateKey(c)
+                if (key !in aliasByCandidate) aliasByCandidate[key] = alias
+            }
         }
-        val merged = acc.distinctBy { it.sourceId + ":" + it.id }
-        return SearchOutcome(merged, anyFailed)
+        val merged = acc.distinctBy { candidateKey(it) }
+        return SearchOutcome(merged, anyFailed, aliasByCandidate)
     }
+
+    /** 候选去重键：同一源内按曲目 id（与原先 `sourceId + ":" + id` 同口径）。 */
+    private fun candidateKey(c: Candidate): String = c.sourceId + ":" + c.id
+
+    /** 单变体路径的别名归属表；`alias == null` 时不产生任何条目。 */
+    private fun aliasMapOf(candidates: List<Candidate>, alias: String?): Map<String, String> =
+        if (alias == null) emptyMap() else candidates.associate { candidateKey(it) to alias }
 
     /**
      * 综合匹配度：标题权重最高，歌手次之，时长做校验。
@@ -861,8 +884,13 @@ object LyricRepository {
      * 会造出「這個世界|Eric周興哲」这种永远不发的组合 —— 白占位。
      * 这个 bug 是验证脚本的断言打回来的，读代码时看不出来。
      */
-    private fun searchVariants(track: TrackInfo, source: LyricSource): List<TrackInfo> {
-        val out = LinkedHashSet<TrackInfo>()
+    private fun searchVariants(track: TrackInfo, source: LyricSource): List<SearchVariant> {
+        // v1.20.4：每个变体带上「来源别名」。原词/简体变体 alias = null。
+        //
+        // 为什么需要：合并候选后，候选来自原名那路还是别名那路已经看不出来；
+        // 而受限别名打分（方案 B）必须知道「它是否由某个别名变体召回」。
+        val out = ArrayList<SearchVariant>()
+        val seenBases = LinkedHashSet<TrackInfo>()
 
         // 1) 原词 + 简体变体。国内源只发简体。
         val simp = ChineseConverter.simplify(track)
@@ -874,18 +902,28 @@ object LyricRepository {
         // 「這個世界|Eric周興哲」这种国内源永远不发的组合 ——
         // 白占位（还可能被误算进请求数），纯浪费。
         val bases = if (domestic) listOf(simp) else listOf(track, simp)
-        for (b in bases) out += b
+        for (b in bases) if (seenBases.add(b)) out += SearchVariant(b)
 
         // 2) 歌手别名变体
         for (base in bases) {
             for (alias in ArtistAliases.aliasesFor(base.artist)) {
                 val v = ArtistAliases.variantOf(base, alias)
                 // 按 key 去重：不同别名可能指向同一首歌（SongKey 含歌名+歌手）
-                if (out.none { it.key() == v.key() }) out += v
+                if (out.none { it.track.key() == v.key() }) out += SearchVariant(v, alias)
             }
         }
-        return out.toList()
+        return out
     }
+
+    /**
+     * v1.20.4：一个检索变体，以及它来自哪个歌手别名（普通变体为 null）。
+     *
+     * 仅供 [searchMerged] 与 [searchVariants] 内部使用。
+     */
+    private data class SearchVariant(
+        val track: TrackInfo,
+        val alias: String? = null,
+    )
 
     /**
      * v1.18.0：曲库为简体的国内源，检索时**只发简体变体**。
@@ -911,9 +949,13 @@ object LyricRepository {
      *
      * 拿错歌词远比取不到歌词糟糕，所以别名只负责「多搜几遍」，
      * 认定始终交给这里的原名比对。
+     *
+     * v1.20.4：新增 `viaAlias` 参数，只在 [CandidateMatcher.aliasGuardMatches]
+     * 三条护栏全过时才允许把候选歌手的分数抬高（方案 B）；`track` 本身
+     * 仍然是播报原名，没变。
      */
-    private fun scoreMerged(track: TrackInfo, c: Candidate): Double =
-        CandidateMatcher.scoreMerged(track, c)
+    private fun scoreMerged(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double =
+        CandidateMatcher.scoreMerged(track, c, viaAlias)
 
 
     /**
@@ -1081,8 +1123,9 @@ object LyricRepository {
             }
 
             // 打分、降序、截断 —— 全部在检索阶段做完，八轮里不再重算。
-            val ranked = candidates.map { it to scoreMerged(track, it) }
-                .sortedByDescending { it.second }
+            val ranked = candidates.map { c ->
+                c to scoreMerged(track, c, outcome.aliasByCandidate[candidateKey(c)])
+            }.sortedByDescending { it.second }
                 .take(MAX_CANDIDATES_PER_SOURCE)
             // 低于门槛的候选连池都不进：它在八轮里一次都不会被命中。
             val usable = ranked.filter { it.second >= MIN_ACCEPT_SCORE }

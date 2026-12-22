@@ -250,8 +250,26 @@ internal class FlowingLightFrames(
      * 存 [ImageBitmap] 而不是 [Bitmap]：Compose 的 Image 直接吃 ImageBitmap，
      * 若在重组时现调 asImageBitmap() 会每次新建包装对象，纹理上传行为不可控。
      * 这里在合成线程里就转好，Compose 侧只读取。
+     *
+     * ## ⭐ v1.20.4：初值**绝不能**再包 `buffer`
+     *
+     * 改前是 `mutableStateOf(buffer.asImageBitmap())` —— `asImageBitmap()`
+     * **不复制像素**，初值直接包住了可变草稿 `buffer`。冷启动首帧时：
+     *
+     * ```
+     * loop() → render(0) → withContext(Default) 里原地 compose / warp 写 buffer
+     * 主线程同时按 120Hz 绘制 Image(bitmap = current) → 读到的正是未模糊的
+     * 92×133 buffer（或写到一半的撕裂帧）→ 屏幕出现 12px 台阶的粗块，
+     * 直到首帧 blur 完成、current 换成 blurred 图才恢复平滑
+     * ```
+     *
+     * 另外 UI 读 / 后台写同一 Bitmap 还是数据竞争；首帧写前它甚至是全透明。
+     *
+     * 现在初值换成本就已经模糊、提过饱和的 `initialTexture`（FlowingArt.texture）：
+     * 首帧等待期直接显示同色系的柔和封面模糊图；`buffer` 永远只是内部草稿，
+     * 没有任何 UI 出口。
      */
-    var current: ImageBitmap by mutableStateOf(buffer.asImageBitmap())
+    var current: ImageBitmap by mutableStateOf(initialTexture.asImageBitmap())
         private set
 
     /**
@@ -404,6 +422,15 @@ internal class FlowingLightFrames(
 
     /** 上一帧的备份（换封面时作为淡出的旧画面）。 */
     private var lastFrame: ImageBitmap? = null
+
+    /**
+     * v1.20.4：首帧是否已经发布过（用于从构造时的占位图淡入一次）。
+     *
+     * 构造时 `current` 是 `initialTexture`（已模糊的同封面图），不是合成结果；
+     * 首帧到达时把它当 `previous` 淡出，复用换封面的 700ms 淡化，
+     * 避免占位图 → 首帧的一次整屏硬切。
+     */
+    private var firstFramePublished = false
 
     /** v1.19.36：上一次上报背景色的时刻（限流用）。 */
     private var lastBackgroundReportAt = 0L
@@ -560,6 +587,13 @@ internal class FlowingLightFrames(
         // 备份上一帧，供换封面时做交叉淡化的「旧画面」。
         lastFrame = current
         current = out.asImageBitmap()
+        // v1.20.4：首帧从占位图淡入一次（见 [firstFramePublished]）。
+        // 只在首帧做：之后的换帧由 [onCoverChanged] 触发淡化。
+        if (!firstFramePublished) {
+            firstFramePublished = true
+            previous = lastFrame
+            fadeGeneration++
+        }
 
         // v1.19.36：背景色**降频**上报。
         //

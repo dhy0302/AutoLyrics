@@ -1,10 +1,10 @@
 # docs/ 索引 —— 这些报告的用途与有效性
 
-> **最后更新：v1.20.3-build294**
+> **最后更新：v1.20.4-build295**
 >
 > ## 为什么需要这个文件
 >
-> `docs/` 下积累 **46 份**审计与整改报告，跨越 20 多个版本、三个多月。
+> `docs/` 下积累 **52 份**审计与整改报告，跨越 20 多个版本、三个多月。
 > 文件名相近（`QUALITY_AUDIT` / `QUALITY_REPORT` / `REFACTOR_PLAN` 各有
 > PHASE2、PHASE3 版本；`ROUND6_AUDIT` 与 `ROUND6_REPORT` 并存），
 > **读者无法判断哪份是最终结论、哪份已被后续版本推翻**。
@@ -121,6 +121,12 @@
 | `FINAL_DELIVERY_REPORT.md` | v1.19.199 | `ACTIVE` | 本轮整改的最终交付报告（A–H 八章）：基线、逐项复审、实际修复、架构变化、测试结果、未完成事项、回归风险、交付结论。**这是本轮的总结论，先读这份** |
 | `DEVICE_ACCEPTANCE_CHECKLIST.md` | v1.19.199 | `NEEDS_DEVICE_TEST` | 真机验收清单。P0 三条（转场双指 / 字体冷启动 / 触感开关）+ P1/P2 分组，每项给了操作与可观察判据。**尚未执行 —— 清单不是通过报告** |
 | `性能审查报告.md` | v1.12.0 | `HISTORICAL` | 早期性能审查。基线太旧（代码量约为现在的 1/3），结论基本不适用 |
+| `amll-motion-audit-2026-12-21.md` | — | `ACTIVE` | AMLL 全量通读：六层动效机制、辉光触发判据、跳转判定、许可证结论 |
+| `p0-p1-p2-implementation-plan.md` | — | `ACTIVE` | P0/P1/P2 动效移植规划（尚未实施） |
+| `qrc-krc-tag-field-plan.md` | — | `ACTIVE` | QRC/KRC 时间标签第三字段调研与五层方案（尚未实施） |
+| `project-refactor-master-plan.md` | — | `ACTIVE` | 全项目改造总方案（六阶段 / 31~36 天，尚未实施） |
+| `feature-and-fix-master-plan.md` | — | `ACTIVE` | 功能与修复整合方案（24 项 / 五批次，尚未实施） |
+| `audit-alias-and-coldstart-backdrop-2026-12-22.md` | — | `ACTIVE` | 歌手别名机制审计 + 冷启动背景根因与修法（对应 v1.20.4） |
 
 ---
 
@@ -165,14 +171,14 @@
 
 | 状态 | 数量 |
 | --- | --- |
-| `ACTIVE` | 10 |
+| `ACTIVE` | 16 |
 | `PARTIALLY_FIXED` | 6 |
 | `FIXED` | 1 |
 | `SUPERSEDED` | 9 |
 | `HISTORICAL` | 16 |
 | `NEEDS_DEVICE_TEST` | 1 |
 | `NEEDS_REVIEW` | 3 |
-| **合计** | **46** |
+| **合计** | **52** |
 
 > 上面的数字由 `docs/README.md` 里的表格行直接数出来（不是估的）。
 > 改表格后若忘了同步这一节，`check_docs_index.py` 会报出来 ——

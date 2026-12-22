@@ -30,12 +30,28 @@ import org.eu.dinghongyu.autolyrics.util.TextMatch
  * 歌名 0.55 / 歌手 0.25 / 时长 0.20。歌名占大头是因为歌手别名与 featuring
  * 写法各平台差异很大，而时长只是校验项（0 时长视为不参与）。
  *
- * ## ⚠️ 别名只能用于「多搜几遍」
+ * ## ⚠️ 别名不能无条件参与认定（v1.20.4：受限的例外，方案 B）
  *
- * [score] 与 [scoreMerged] 收的 track.artist **永远是播报原名**。
- * searchVariants 为别名生成的变体只用于发搜索请求，绝不能进打分——
- * 一旦用别名认定「是同一个人」，错误映射就会把别的歌手的候选判为匹配。
+ * [score] 与 [scoreMerged] 默认收的 track.artist **永远是播报原名**。
+ * searchVariants 为别名生成的变体只用于发搜索请求，绝不能直接把别名
+ * 当成「同一个人」：一旦错映射，别的歌手的候选会被判为匹配，
  * 拿错歌词远比取不到歌词糟糕。
+ *
+ * 但普通规则也把「与原名毫无字面重合的真艺名」挡在候选池外：
+ * `周杰伦 → Jay Chou` 的歌手项相似度是 0，时长未知时总分仅 0.688，
+ * 低于入池线 0.70 —— 别名等于白填。
+ *
+ * v1.20.4 起加一条**受限通道**：只有同时满足下面三条，才把该候选的
+ * 歌手项抬到 [ALIAS_ARTIST_FLOOR]（0.95）：
+ *
+ * 1. `viaAlias` 非空（该候选确实是由这个别名变体召回的）；
+ * 2. 候选歌手的归一化名与别名的归一化名相等或互为包含（见 [aliasGuardMatches]）；
+ * 3. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99），且时长两边都有并差 ≤ [ALIAS_DURATION_TOLERANCE_MS]
+ *    或两边都没有时长。
+ *
+ * 任一条不满足就按原名照旧打分。别名填错时要误认，必须同时碰巧
+ * 有「同名 + 同时长 + 源返回候选的歌手名与错别名吻合」的歌，概率极低；
+ * 而这三条正是为了把这个概率压到最低。
  *
  * ## 八轮递降
  *
@@ -58,16 +74,65 @@ object CandidateMatcher {
     private const val W_ARTIST = 0.25
     private const val W_DURATION = 0.20
 
-    /** 综合匹配度：标题权重最高，歌手次之，时长做校验。 */
-    fun score(track: TrackInfo, c: Candidate): Double {
+    /** v1.20.4：受限别名通道（方案 B）的常量，语义见类 KDoc。 */
+    private const val ALIAS_ARTIST_FLOOR = 0.95
+    private const val ALIAS_TITLE_MIN = 0.99
+    private const val ALIAS_DURATION_TOLERANCE_MS = 2_000L
+
+    /**
+     * v1.20.4：别名候选的受限认定护栏 —— **三条同时满足**才返回 true。
+     *
+     * 1. 候选歌手（归一化）与别名（归一化）**相等或互为包含**：
+     *    证明这个候选确实与用户填的那个别名对得上，而不是碰巧搜到；
+     * 2. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99）：基本要求一字不差；
+     * 3. 时长：两边都已知时差 ≤ [ALIAS_DURATION_TOLERANCE_MS]（2 秒），
+     *    或两边都未知。只有一边未知 → 不放行（没有可核对的信息）。
+     *
+     * 单独暴露成 internal 纯函数，是为了让测试直接锁住每一条护栏的边界
+     * （尤其是「任一条不满足必须拒」——只用总分断言会漏掉互相抵消）。
+     */
+    internal fun aliasGuardMatches(track: TrackInfo, c: Candidate, alias: String): Boolean {
+        if (alias.isBlank()) return false
+        val aliasN = TextMatch.normalize(alias, isArtist = true)
+        val candN = TextMatch.normalize(c.artist, isArtist = true)
+        if (aliasN.isBlank() || candN.isBlank()) return false
+        val singerOk = aliasN == candN || aliasN in candN || candN in aliasN
+        if (!singerOk) return false
+        val titleSim = TextMatch.similarity(
+            TextMatch.normalize(track.title),
+            TextMatch.normalize(c.title),
+        )
+        if (titleSim < ALIAS_TITLE_MIN) return false
+        val bothKnown = track.durationMs > 0 && c.durationMs > 0
+        val bothUnknown = track.durationMs <= 0 && c.durationMs <= 0
+        return when {
+            bothKnown -> kotlin.math.abs(track.durationMs - c.durationMs) <= ALIAS_DURATION_TOLERANCE_MS
+            bothUnknown -> true
+            else -> false
+        }
+    }
+
+    /**
+     * 综合匹配度：标题权重最高，歌手次之，时长做校验。
+     *
+     * @param viaAlias v1.20.4：该候选由哪个别名变体召回（`null` / 默认 = 普通路径）。
+     *   只有 [aliasGuardMatches] 三条全过才把歌手项抬到 [ALIAS_ARTIST_FLOOR]；
+     *   其余情况行为与改前完全一致。
+     */
+    fun score(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double {
         val title = TextMatch.similarity(
             TextMatch.normalize(track.title),
             TextMatch.normalize(c.title),
         )
-        val artist = TextMatch.similarity(
+        val directArtist = TextMatch.similarity(
             TextMatch.normalize(track.artist, isArtist = true),
             TextMatch.normalize(c.artist, isArtist = true),
         )
+        val artist = if (viaAlias != null && aliasGuardMatches(track, c, viaAlias)) {
+            maxOf(directArtist, ALIAS_ARTIST_FLOOR)
+        } else {
+            directArtist
+        }
         val duration = TextMatch.durationScore(track.durationMs, c.durationMs)
         // ⭐ v1.19.72（第四阶段·时长缺失修复）：时长未知时**重新归一化权重**。
         //
@@ -106,8 +171,13 @@ object CandidateMatcher {
      * 源返回繁体候选」。简体转换在 map 为空时会静默返回原串，所以即使
      * 歌名本来就是简体也不会出问题。
      *
-     * ⚠️ 这里只做繁简变换，绝不做别名替换（见类 KDoc）。
+     * ⚠️ 默认只做繁简变换，不做别名替换（见类 KDoc）。
+     * v1.20.4：传入 [viaAlias] 时额外计算一次受限别名通道，
+     * 但它同样只在 [aliasGuardMatches] 三条全过时才抬高歌手项。
      */
-    fun scoreMerged(track: TrackInfo, c: Candidate): Double =
-        maxOf(score(track, c), score(ChineseConverter.simplify(track), c))
+    fun scoreMerged(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double {
+        val base = maxOf(score(track, c), score(ChineseConverter.simplify(track), c))
+        if (viaAlias == null) return base
+        return maxOf(base, score(track, c, viaAlias))
+    }
 }

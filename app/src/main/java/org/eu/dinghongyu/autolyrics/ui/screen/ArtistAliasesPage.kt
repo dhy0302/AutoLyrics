@@ -48,12 +48,16 @@ import org.eu.dinghongyu.autolyrics.util.TextMatch
  *
  * ## 一条重要的边界：别名只用于「搜候选」
  *
- * 别名**不参与打分**—— [LyricRepository.score] 永远拿播报原名与
- * 候选歌手名比对。所以：
+ * 别名默认不改变打分—— [LyricRepository.score] 拿播报原名与候选歌手名比对。
+ * 所以：
  *  - 别名填对了：多几种写法去搜，命中率提升；
- *  - 别名填错了：只是白发几次请求，不会导致选错歌。
+ *  - 别名填错了：大概率只是白发几次请求。
  *
- * 这也是为什么这一页不提供「别名的别名」或优先级排序——
+ * v1.20.4（方案 B）：对**由别名变体召回**的候选有一条受限通道 ——
+ * 候选歌手≈别名、歌名 ≥0.99、时长差 ≤2 秒（或两边都未知）三条全满足时，
+ * 才把歌手项抬到 0.95（详见 `CandidateMatcher.aliasGuardMatches`），
+ * 用于让「周杰伦 → Jay Chou」这类与原名无字面重合的艺名也能生效。
+ * 这也是为什么这一页不提供「别名的别名」或优先级排序 ——
  * 机制简单才不会出难以排查的错歌问题。
  */
 @Composable
@@ -270,7 +274,12 @@ private fun AliasEditorDialog(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                HintText(tr("别名只用于「多搜几遍」，不会影响选歌判断，所以填错不会导致选错歌。", "Aliases only widen the search — they never affect which candidate is chosen, so a mistake cannot pick the wrong song.", "別名僅用於「多搜尋幾次」，不影響選歌判斷，因此填錯也不會導致選錯歌。"))
+                HintText(tr(
+                    "多个别名用逗号（，或 ,）或顿号分隔，不要用空格或换行。例：Eric周兴哲，福兴哲",
+                    "Separate multiple aliases with commas ( , or ，) or 、 — not spaces or line breaks. E.g. Eric周兴哲, 福兴哲",
+                    "多個別名用逗號（，或 ,）或頓號分隔，不要用空格或換行。例：Eric周兴哲，福興哲",
+                ))
+                HintText(tr("别名只用于「多搜几遍」；只有候选歌手与别名吻合、歌名和时长也对得上时才会采用，填错基本不会选错歌。", "Aliases only widen the search — a candidate is accepted via an alias only when its artist matches the alias and title/duration also agree, so a typo is very unlikely to pick the wrong song.", "別名僅用於「多搜尋幾次」；只有候選歌手與別名吻合、歌名與時長也對得上時才會採用，填錯基本不會選錯歌。"))
             }
         },
         confirmButton = {

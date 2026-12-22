@@ -122,6 +122,19 @@ data class SearchOutcome(
     val candidates: List<Candidate>,
     /** 本次检索是否因网络/接口异常而未能完成。 */
     val failed: Boolean = false,
+    /**
+     * v1.20.4：**别名变体**召回的候选 → 召回它用的别名。
+     *
+     * key 为 `sourceId + ":" + id`（与合并去重同一口径）。
+     * 只有由别名变体（`searchVariants` 里 `alias != null` 那一路）返回的候选
+     * 才会记在这里；原名/简体变体召回的不记（值为 null）。
+     *
+     * 用途：打分时对别名召回的候选做受限认定（方案 B）——
+     * 只有知道「它是靠哪个别名搜出来的」，才能核对候选歌手是否确实
+     * 与那个别名吻合（详见 [CandidateMatcher.aliasGuardMatches]）。
+     * 其它源各自的 [LyricSource.search] 不填这个字段（默认空）。
+     */
+    val aliasByCandidate: Map<String, String> = emptyMap(),
 ) {
     companion object {
         /** 正常完成，确实没有候选。 */

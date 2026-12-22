@@ -29,6 +29,91 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.4 · build295
+
+### Fixes: lyric dim colour, cold-start backdrop, artist aliases / 修复：未唱行颜色、冷启动背景、歌手别名
+
+**English**
+
+**1. Sung and unsung lines look the same colour again.**
+
+v1.20.2 had removed `dimColor` from non-active lines so only the 0.70 row alpha
+separated them; the effective opacity ratio dropped from 4.94× to 1.43× and you
+reported that sung and unsung lines looked like one colour. Non-active lines now
+use `highlightColor` with `alpha × LYRIC_DIM_ALPHA (0.45)` again, still multiplied
+by the 0.70 row alpha → **3.17×** (between v1.20.1's 4.94× and v1.20.3's 1.43×).
+Word-by-word rows are unchanged.
+
+**2. Cold-start backdrop showed a blocky mosaic for a fraction of a second.**
+
+`FlowingLightFrames.current` was initialised with `buffer.asImageBitmap()`. That
+wraps the same mutable Bitmap (no copy), so while the first `render(0)` was filling
+`buffer` on a background thread (unblurred 92×133), Compose kept drawing it scaled
+to the full screen — visible stair-stepped blocks until the first blurred frame
+arrived (about 0.3 s on a cold start; hot starts and song switches were unaffected).
+The initial frame is now the already-blurred `initialTexture` placeholder and the
+first real frame fades in from it using the existing 700 ms cross-fade; `buffer` is
+never exposed to the UI again (also removes the UI-read / background-write data race).
+
+**3. Artist aliases actually take effect now.**
+
+- **Cache bypass on alias edits.** Changing aliases triggered a reload, but the
+  automatic path hit the positive (30-day) or negative (3-day) cache first, so a
+  newly added alias did nothing until a manual reload or cache clear. When the
+  alias map changes, the current track is now flagged for one forced refresh.
+- **Aliases with no literal overlap (e.g. `周杰伦 → Jay Chou`).** The candidate is
+  still scored against the broadcast artist, so the score was 0.75 and 0.688 with
+  an unknown duration (below the 0.70 pool line). A restricted alias channel now
+  accepts a candidate with an artist score floor of 0.95 **only if all three hold**:
+  (a) it was returned by that alias variant's search, (b) its normalized artist
+  matches the alias (equal or one contains the other), (c) title similarity ≥ 0.99
+  and duration both known within 2 s — or both unknown.
+- The alias input dialog now explains that multiple aliases are separated by
+  commas (`，` / `,`) or `、`, and **not** by spaces or line breaks.
+
+Also adds `ArtistAliasGuardTest` (12 JVM tests) covering the guard boundaries,
+the score lift (0.75 → 0.9875; unknown durations 0.6875 → 0.984375) and the
+alias-change detection; `docs/README.md` now indexes the six previously unlisted
+reports (52 total).
+
+**中文**
+
+**1. 已唱行与未唱行又分不开颜色了（修复）。**
+
+v1.20.2 把非当前行的 `dimColor` 去掉了，只剩整行 alpha 0.70 区分；
+有效不透明度落差从 4.94× 掉到 1.43×，你反馈「唱的和没唱的一个颜色」。
+现在非当前行恢复 `highlightColor` 的 `alpha × LYRIC_DIM_ALPHA(0.45)`，
+仍与整行 0.70 相乘 → **3.17×**（介于 v1.20.1 的 4.94× 与 v1.20.3 的 1.43× 之间）。
+逐字行逻辑不变。
+
+**2. 冷启动打开时背景短暂出现马赛克色块（修复）。**
+
+`FlowingLightFrames.current` 初值是 `buffer.asImageBitmap()` —— 它不复制像素，
+直接包住可变的 `buffer`。首帧 `render(0)` 在后台线程原地写 92×133 的未模糊 buffer 时，
+Compose 仍在把它放大铺屏 → 出现约 0.3 秒的台阶状粗块，直到首帧模糊完成才恢复
+（热启动和切歌不触发）。现在初值改为已模糊的 `initialTexture` 占位图，
+首帧到达时复用现有 700ms 淡化从占位淡入；`buffer` 不再交给 UI，
+顺带消除 UI 读 / 后台写同一 Bitmap 的数据竞争。
+
+**3. 歌手别名机制真正生效（修复）。**
+
+- **改别名绕过缓存**：改别名虽会触发重新加载，但自动链路先命中正缓存（30 天）/
+  负缓存（3 天），新加的别名当场不生效，必须手动重取或清缓存。现在别名表变化时
+  为当前曲目登记一次强制刷新，自动绕过缓存重搜。
+- **与原名无字面重合的艺名（如 周杰伦 → Jay Chou）**：候选仍按播报原名打分，
+  总分只有 0.75，时长未知时 0.688（低于 0.70 入池线）。现在新增受限别名通道：
+  仅当**三条同时满足**才把歌手项抬到 0.95 —— (a) 候选由该别名变体召回、
+  (b) 候选歌手归一化后与别名相等或互为包含、(c) 歌名相似度 ≥0.99 且
+  时长两边已知差 ≤2 秒（或两边都未知）。
+- 别名输入框下新增说明：多个别名用逗号（`，` / `,`）或顿号分隔，
+  **不要用空格或换行**。
+
+另新增 `ArtistAliasGuardTest`（12 条 JVM 单测）：护栏各边界、抬分
+（0.75 → 0.9875；时长未知 0.6875 → 0.984375）与别名变化判据；
+`docs/README.md` 补登记了 6 份此前未索引的报告（共 52 份）。
+
+---
+
 ## v1.20.3 · build294
 
 ### Build fix: local `const val` / 构建修复：局部 const

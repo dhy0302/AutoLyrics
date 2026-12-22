@@ -169,6 +169,27 @@ object LyricEngine {
             .distinctUntilChanged()
 
         scope.launch {
+            // ⭐ v1.20.4：改别名后必须绕过缓存 —— 否则加完别名等于没加。
+            //
+            // ## 改前的问题
+            //
+            // 改别名会改变 configFlow → 这里确实会调 load()。但 load/fetch
+            // 默认 forceRefresh=false，`LyricRepository.load` 先查内存/磁盘缓存
+            // （key 只有 `歌名|歌手`，不含别名）：
+            //  · 之前搜不到的歌已写负缓存（3 天）→ 直接返回「无歌词」；
+            //  · 已有旧结果的歌命中正缓存（30 天）→ 返回旧结果。
+            // 用户刚加的别名**当场完全不生效**，必须手动点重取或清缓存。
+            //
+            // ## 现在：别名表变化 → 给当前曲目登记一次强制意图
+            //
+            // 复用 [requestForcedReloadFor] → [forcedIntentActive] 这条已有通道
+            // （与调试页「用此源」同一个机制）：随后的 [load] 看到意图成立，
+            // 把这次自动加载升级为 `forceRefresh = true`，绕过正/负缓存重搜。
+            //
+            // 用 `lastArtistAliases` 判「变化」而不是每次配置变化都强制：
+            // 改源顺序/启用源等其它设置照旧走缓存；只有别名改动的这一趟
+            // 才付一次重新联网。首次观察（null → 初始配置）不算变化。
+            var lastArtistAliases: Map<String, List<String>>? = null
             combine(PlaybackMonitor.track, configFlow) { track, config -> track to config }
                 .distinctUntilChanged { a, b ->
                     // ⚠️ 这个 `distinctUntilChanged` **只决定要不要重新取词**，
@@ -180,6 +201,11 @@ object LyricEngine {
                     a.first?.key() == b.first?.key() && a.second == b.second
                 }
                 .collect { (track, config) ->
+                    val aliasesChanged = aliasConfigChanged(lastArtistAliases, config.artistAliases)
+                    lastArtistAliases = config.artistAliases
+                    if (aliasesChanged && track != null) {
+                        requestForcedReloadFor(track.key())
+                    }
                     load(track, config.enabled, config.order, config.override)
                 }
         }
@@ -1136,6 +1162,25 @@ object LyricEngine {
     }
 
     internal fun shouldForceOnNotificationTap(hasLyric: Boolean): Boolean = !hasLyric
+
+    /**
+     * v1.20.4：歌手别名表发生变化时，本次自动加载是否要绕过缓存重搜。
+     *
+     * 只有一条规则：**上一份别名表存在，且与这次不同**。
+     *
+     * - `previous == null`（管线启动后的首次观察）→ false：
+     *   启动时的初始配置不该把当前曲目的缓存全部作废；
+     * - 其它配置（源顺序、启用源）变化不会改变别名表 → false，照旧走缓存；
+     * - 用户新增/编辑/删除别名 → true，调用方为当前曲目登记强制意图，
+     *   随后 [load] 会把这次加载升级为 `forceRefresh = true`。
+     *
+     * 抽成纯函数是为了让测试直接锁住「首次不触发 / 相同不触发 / 变更必触发」
+     * 三个边界，而不必拉起整条 Flow 管线。
+     */
+    internal fun aliasConfigChanged(
+        previous: Map<String, List<String>>?,
+        current: Map<String, List<String>>,
+    ): Boolean = previous != null && previous != current
 
     /**
      * 取词开始时，是否要**保留**当前已有的歌词（不清成空 LOADING）。

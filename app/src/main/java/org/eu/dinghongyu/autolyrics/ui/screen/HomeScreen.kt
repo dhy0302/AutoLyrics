@@ -1396,15 +1396,27 @@ LaunchedEffect(isActive) {
     ) { v, _ -> alpha = v }
 }
 
-// v1.20.2：**未唱行不再用 `dimColor`**。
+// v1.20.4：**未唱行重新用 `dimColor`，且与整行 alpha 相乘**。
 //
-// 上面那层整行 alpha 已经负责"非当前行更淡"，字色再取 `dimColor`
-// 就是第三次衰减。文字统一用 `highlightColor`（已唱色），
-// 要让整行变淡由 ① 负责。
+// ## 为什么撤回 v1.20.2 的「非当前行不再用 dimColor」
 //
-// 逐字路径是例外：它内部**行内**要用两种色区分已唱/未唱，
-// 那里的 `dimColor` 是 [LyricText] 自己的参数，与这里的 `baseColor` 无关。
-val baseColor = highlightColor
+// v1.20.2/1.20.3 把非当前行字色统一成 `highlightColor`，只靠整行
+// alpha（0.70）区分，有效不透明度落差从 4.94× 掉到 1.43× ——
+// 用户反馈「唱的和没唱的看上去一个颜色」。恢复 dimColor 后是 3.17×：
+//
+// ```
+// 当前行   = auto
+// 非当前行 = auto × LYRIC_DIM_ALPHA(0.45) × INACTIVE_ROW_ALPHA(0.70)
+// ```
+//
+// 字色用 `copy(alpha = 原alpha × LYRIC_DIM_ALPHA)` **相乘不覆盖**：
+// auto 的 alpha 是算法按背景对比度求出的（深色约 0.51 / 浅色约 0.60），
+// 直接设 0.45 会丢掉它，已/未唱的落差被抹掉。
+//
+// 逐字路径不经过这里：它自己在 [LyricText] 里用 `highlightColor` 与
+// `dimColor` 区分行内已唱/未唱（见下方 karaoke 分支）。
+val baseColor = if (isActive) highlightColor
+    else highlightColor.copy(alpha = highlightColor.alpha * LYRIC_DIM_ALPHA)
 val lineHeight = (lineFontSize.value * 1.30f).sp
 val karaoke = wordByWord && isActive && line.words.isNotEmpty()
 
