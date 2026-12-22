@@ -29,6 +29,31 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.7 · build298
+
+### Debug page cleanup: hide score breakdown and alias source, shorten button / 调试页精简：移除分数拆解与别名来源展示，「用此候选」改为「选用」
+
+**English**
+
+- Removed the two extra lines added in v1.20.6 from each candidate card — the score
+  breakdown (`Breakdown: title ... × 0.55 ...`) and the alias provenance line
+  (`Via alias: ... · guard passed`). Cards show title/artist, duration & id, score
+  and the action button again. Selection logic is untouched (alias guard and the
+  scoring formula are unchanged); `DebugSearchHit` is reduced back to candidate +
+  score, and `debugSearch` no longer computes per-part values for display.
+- Renamed the candidate action button from `Use this candidate` / 用此候选 to
+  `Use` / 选用.
+
+**中文**
+
+- 移除 v1.20.6 在每个候选卡片上新增的两行：分数拆解（`拆解：歌名 ...×0.55...`）
+  与别名来源（`别名召回：... · 护栏通过`）。卡片恢复显示歌名/歌手、时长与 id、得分
+  和操作按钮。选词逻辑不变（别名护栏与评分公式均未改动）；`DebugSearchHit`
+  精简回「候选 + 得分」，`debugSearch` 不再为展示计算各项分值。
+- 候选操作按钮文案由「用此候选」改为「选用」/ `Use`。
+
+---
+
 ## v1.20.6 · build297
 
 ### One-sided duration in alias guard, Unicode punctuation, debug score breakdown / 别名护栏单边时长、Unicode 标点、调试页分数拆解

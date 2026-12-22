@@ -755,22 +755,10 @@ object LyricRepository {
         return LyricResult(lyric, source.id, attempts)
     }
 
-    /**
-     * v1.20.5：调试页候选结果 —— 得分之外带评分拆解与别名来源。
-     *
-     * 拆解数值来自 [CandidateMatcher.scoreParts]（与真实 `score` 共用实现），
-     * 因此调试页展示的每一项之和就是得分本身，不会与选词逻辑漂移。
-     */
+    /** 调试页候选：候选本身与它的最终得分。 */
     data class DebugSearchHit(
         val candidate: Candidate,
         val score: Double,
-        val viaAlias: String?,
-        val titleSim: Double,
-        val artistSim: Double,
-        val durationSim: Double,
-        val durationKnown: Boolean,
-        val durationDiffMs: Long?,
-        val aliasAccepted: Boolean,
     )
 
     /** 调试页用：列出某个源的候选与得分（同时用繁体原词与简体变体检索）。 */
@@ -783,22 +771,7 @@ object LyricRepository {
                 val outcome = source.searchMerged(track, userAliases)
                 val hits = outcome.candidates.map { c ->
                     val via = outcome.aliasByCandidate[candidateKey(c)]
-                    val parts = CandidateMatcher.scoreParts(track, c, via)
-                    DebugSearchHit(
-                        candidate = c,
-                        score = scoreMerged(track, c, via),
-                        viaAlias = via,
-                        titleSim = parts.titleSim,
-                        artistSim = parts.artistSim,
-                        durationSim = parts.durationSim,
-                        durationKnown = parts.durationKnown,
-                        durationDiffMs = if (track.durationMs > 0 && c.durationMs > 0) {
-                            kotlin.math.abs(track.durationMs - c.durationMs)
-                        } else {
-                            null
-                        },
-                        aliasAccepted = parts.aliasAccepted,
-                    )
+                    DebugSearchHit(candidate = c, score = scoreMerged(track, c, via))
                 }
                 // 与生产同一排序：得分降序 → |Δ时长| 升序 → 原顺序。
                 val order = CandidateMatcher.rankByScoreAndDuration(

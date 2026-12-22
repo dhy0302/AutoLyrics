@@ -456,43 +456,6 @@ private fun CandidateCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // v1.20.5：评分拆解（与 CandidateMatcher.scoreParts 同源，显示的就是真实总分公式）
-        val breakdown = if (hit.durationKnown) {
-            tr(
-                "拆解：歌名 %.2f×0.55 + 歌手 %.2f×0.25 + 时长 %.2f×0.20（差 %.1fs）",
-                "Breakdown: title %.2f×0.55 + artist %.2f×0.25 + duration %.2f×0.20 (Δ%.1fs)",
-                "拆解：歌名 %.2f×0.55 + 歌手 %.2f×0.25 + 時長 %.2f×0.20（差 %.1fs）",
-            ).format(
-                hit.titleSim,
-                hit.artistSim,
-                hit.durationSim,
-                (hit.durationDiffMs ?: 0L) / 1000.0,
-            )
-        } else {
-            tr(
-                "拆解：歌名 %.2f×0.6875 + 歌手 %.2f×0.3125（时长未知，权重归一）",
-                "Breakdown: title %.2f×0.6875 + artist %.2f×0.3125 (duration unknown, weights renormalized)",
-                "拆解：歌名 %.2f×0.6875 + 歌手 %.2f×0.3125（時長未知，權重歸一）",
-            ).format(hit.titleSim, hit.artistSim)
-        }
-        Text(
-            breakdown,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-        )
-        hit.viaAlias?.let { alias ->
-            val guardState = if (hit.aliasAccepted) {
-                tr("护栏通过", "guard passed", "護欄通過")
-            } else {
-                tr("护栏未过，按原名", "guard failed, scored by original", "護欄未過，按原名")
-            }
-            Text(
-                tr("别名召回：$alias · $guardState", "Via alias: $alias · $guardState", "別名召回：$alias · $guardState"),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (hit.aliasAccepted) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            )
-        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("得分 %.3f", "Score %.3f", "分數 %.3f").format(score),
@@ -527,7 +490,7 @@ private fun CandidateCard(
             // 带 `surfaceContainerHighest` 底的圆角小框 + `primary` 色字。
             // （`subtle = true` 是透明底 + `onSurfaceVariant` 灰字，
             //  那原本是给次要动作用的；现在只剩一个动作，它才是主操作。）
-            MiniAction(tr("用此候选", "Use this candidate", "使用此候選"), onClick = onUseCandidate)
+            MiniAction(tr("选用", "Use", "選用"), onClick = onUseCandidate)
         }
     }
 }
