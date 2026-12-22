@@ -41,13 +41,24 @@ import org.eu.dinghongyu.autolyrics.util.TextMatch
  * `周杰伦 → Jay Chou` 的歌手项相似度是 0，时长未知时总分仅 0.688，
  * 低于入池线 0.70 —— 别名等于白填。
  *
- * v1.20.4 起加一条**受限通道**：只有同时满足下面三条，才把该候选的
- * 歌手项抬到 [ALIAS_ARTIST_FLOOR]（0.95）：
+ * v1.20.4 起加一条**受限通道**：只有同时满足下面三条，才按别名抬歌手项：
  *
  * 1. `viaAlias` 非空（该候选确实是由这个别名变体召回的）；
- * 2. 候选歌手的归一化名与别名的归一化名相等或互为包含（见 [aliasGuardMatches]）；
+ * 2. 候选歌手的归一化名与别名的归一化名相等或互为包含（候选为多艺人时
+ *    任一段匹配也算，见 [aliasGuardMatches]）；
  * 3. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99），且时长两边都有并差 ≤ [ALIAS_DURATION_TOLERANCE_MS]
  *    或两边都没有时长。
+ *
+ * 抬分算法（v1.20.5 修正）：
+ *
+ * ```
+ * artist = max(原名直接相似度, ALIAS_ARTIST_FLOOR, 别名与候选歌手的相似度)
+ * ```
+ *
+ * - 候选歌手**就是别名本身**（归一化相等）→ 别名相似度 1.0 → 歌手项满分。
+ *   对齐「别名 = 用户声明的同一歌手」：`F.I.R.飞儿乐团` 不再只有 0.95，
+ *   总分为 1.000，与原名精确匹配同分（同分后按源顺序决定优先级）。
+ * - 只是包含关系（别名相似度 < 0.95）→ 仍由 [ALIAS_ARTIST_FLOOR] 兜底。
  *
  * 任一条不满足就按原名照旧打分。别名填错时要误认，必须同时碰巧
  * 有「同名 + 同时长 + 源返回候选的歌手名与错别名吻合」的歌，概率极低；
@@ -96,7 +107,13 @@ object CandidateMatcher {
         val aliasN = TextMatch.normalize(alias, isArtist = true)
         val candN = TextMatch.normalize(c.artist, isArtist = true)
         if (aliasN.isBlank() || candN.isBlank()) return false
-        val singerOk = aliasN == candN || aliasN in candN || candN in aliasN
+        // 候选可以是多艺人串：任一段（按 / 、 , & feat. 拆）与别名相等或互为包含也算。
+        // 例：播报「周兴哲/张三」的别名「Eric周兴哲」，候选「Eric周兴哲 / 张三」。
+        val singerOk = aliasN == candN || aliasN in candN || candN in aliasN ||
+            ArtistAliases.artistSegments(c.artist).any { seg ->
+                val segN = TextMatch.normalize(seg, isArtist = true)
+                segN.isNotBlank() && (segN == aliasN || segN in aliasN || aliasN in segN)
+            }
         if (!singerOk) return false
         val titleSim = TextMatch.similarity(
             TextMatch.normalize(track.title),
@@ -113,10 +130,24 @@ object CandidateMatcher {
     }
 
     /**
+     * v1.20.5：别名与候选歌手的归一化相似度。
+     *
+     * 归一化相等（别名原样就是该候选的歌手名）→ 1.0，与播报原名精确匹配同权；
+     * 仅互为包含（如别名「Eric周兴哲」vs 候选「周兴哲」）不会超过
+     * [ALIAS_ARTIST_FLOOR] 的兜底。
+     */
+    private fun aliasArtistSimilarity(alias: String, c: Candidate): Double =
+        TextMatch.similarity(
+            TextMatch.normalize(alias, isArtist = true),
+            TextMatch.normalize(c.artist, isArtist = true),
+        )
+
+    /**
      * 综合匹配度：标题权重最高，歌手次之，时长做校验。
      *
      * @param viaAlias v1.20.4：该候选由哪个别名变体召回（`null` / 默认 = 普通路径）。
-     *   只有 [aliasGuardMatches] 三条全过才把歌手项抬到 [ALIAS_ARTIST_FLOOR]；
+     *   只有 [aliasGuardMatches] 三条全过才按别名抬歌手项
+     *   （`max(直接相似度, 0.95, 别名与候选歌手相似度)`；归一化相等时为 1.0）；
      *   其余情况行为与改前完全一致。
      */
     fun score(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double {
@@ -129,7 +160,8 @@ object CandidateMatcher {
             TextMatch.normalize(c.artist, isArtist = true),
         )
         val artist = if (viaAlias != null && aliasGuardMatches(track, c, viaAlias)) {
-            maxOf(directArtist, ALIAS_ARTIST_FLOOR)
+            // v1.20.5：候选歌手 == 别名（归一化相等）给满分 1.0；包含关系仍由 0.95 兜底。
+            maxOf(directArtist, ALIAS_ARTIST_FLOOR, aliasArtistSimilarity(viaAlias, c))
         } else {
             directArtist
         }
@@ -180,4 +212,32 @@ object CandidateMatcher {
         if (viaAlias == null) return base
         return maxOf(base, score(track, c, viaAlias))
     }
+
+    /**
+     * v1.20.5：候选排序 —— 分数降序；**同分时**优先时长更接近播报时长的候选，
+     * 未知时长的排在后面；仍相同则保持传入顺序（稳定排序）。
+     *
+     * ## 为什么只做同分 tie-break
+     *
+     * 时长容差规定 ±2 秒都拿满 0.20（`TextMatch.durationScore`），所以 287s 与
+     * 289s 的候选得分完全相同。旧实现只按分数排，同分先后纯看源返回顺序，
+     * 可能把 289s 排在 287s 前。这里不改任何分数/阈值，只把「同分时谁先」
+     * 定为更接近精确时长者先；跨源同分仍由源顺序决定（见 `LyricResultSelector`）。
+     */
+    internal fun rankByScoreAndDuration(
+        track: TrackInfo,
+        scored: List<Pair<Candidate, Double>>,
+    ): List<Pair<Candidate, Double>> {
+        fun distance(c: Candidate): Long =
+            if (track.durationMs > 0 && c.durationMs > 0) {
+                kotlin.math.abs(track.durationMs - c.durationMs)
+            } else {
+                Long.MAX_VALUE
+            }
+        return scored.sortedWith(
+            compareByDescending<Pair<Candidate, Double>> { it.second }
+                .thenBy { distance(it.first) },
+        )
+    }
+
 }

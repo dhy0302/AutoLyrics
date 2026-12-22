@@ -29,6 +29,90 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.5 · build296
+
+### Alias candidates reach full marks, duration tie-break, multi-artist aliases / 别名候选可拿满分、时长同分排序、多艺人别名
+
+**English**
+
+**1. An alias-matched candidate can now score 1.000 when its artist *is* the alias.**
+
+Scoring is `title 0.55 + artist 0.25 + duration 0.20`. For the same 287 s recording:
+`我们的爱 — 飞儿乐团` got **1.000** (artist exact match to the broadcast name), while
+`我们的爱 — F.I.R.飞儿乐团` got **0.988** — the alias guard accepted it but capped
+the artist term at 0.95 (`0.55 + 0.25×0.95 + 0.20 = 0.9875`, displayed as 0.988).
+Because the ladder checks threshold 1.00 across sources in order, a later source
+holding the plain spelling pre-empted the earlier source's alias candidate
+(e.g. Lrclib beating QQ's word-by-word result).
+
+Now a guard-passed candidate's artist term is
+`max(direct similarity, 0.95 floor, similarity(alias, candidate artist))`:
+when the candidate artist normalizes to the alias itself it gets **1.0**, so the
+QQ candidate also scores 1.000 and equal scores fall back to source order as
+designed. Containment-only aliases (similarity below 0.95) keep the 0.95 floor.
+
+**2. Equal scores are tie-broken by closer duration.**
+
+`durationScore` gives the full 0.20 within ±2 s, so 287 s and 289 s candidates tie
+(0.9875 each) and the old code let the source's return order pick between them.
+Ranking now sorts by score descending, then by `|Δduration|` ascending (unknown
+duration last), preserving input order on full ties. Applies to per-source pooling,
+forced single-source selection and the debug candidate list. Cross-source ties
+still follow source order.
+
+**3. Multi-artist / feat. spellings now hit the alias table.**
+
+The alias key used to be the normalized full artist string, so broadcasts like
+`A/B`, `A、B`, `A & B` or `A feat. B` never matched an entry for `A`. The lookup
+now also splits on `/ 、 , ， &` and `feat.` / `feat` / `featuring` (case-insensitive)
+and replaces only the matched segment (`周兴哲/张三` → `Eric周兴哲/张三`), preserving
+the other artists and separators. Duplicate segments are processed once; alias
+search variants per source are capped at 6. The scoring guard accepts a candidate
+when any of its artist segments matches the alias.
+
+Tests: `ArtistAliasGuardTest` updated for full-mark aliases and extended with
+containment-floor, multi-artist guard and ranking tie-break cases; new
+`ArtistAliasVariantsTest` covers segment replacement, separators, feat., ordering
+and duplicate handling.
+
+**中文**
+
+**1. 别名匹配的候选现在可以拿到 1.000。**
+
+评分公式是 `歌名 0.55 + 歌手 0.25 + 时长 0.20`。同一首 287 秒的录音：
+`我们的爱 — 飞儿乐团` 拿 **1.000**（歌手与播报名精确一致），而
+`我们的爱 — F.I.R.飞儿乐团` 只有 **0.988** —— 别名护栏放行了，但歌手项被
+封顶在 0.95（`0.55 + 0.25×0.95 + 0.20 = 0.9875`，显示为 0.988）。
+八轮阈值的第一轮（1.00）按源顺序扫描：QQ 的 0.9875 不够格被跳过，
+排在后面的源只要有一条普通拼写的 1.000 就直接命中（例如 Lrclib 抢在
+QQ 逐字结果之前）。
+
+现在护栏通过的候选，歌手项按
+`max(直接相似度, 0.95 兜底, 别名与候选歌手相似度)` 计算：候选歌手归一化后
+**就是别名**时拿到 1.0，QQ 那条同样 1.000，同分后按源顺序决定优先级。
+仅包含关系的别名（相似度低于 0.95）仍由 0.95 兜底。
+
+**2. 同分时按时长更接近精确值排序。**
+
+`durationScore` 在 ±2 秒内给满 0.20，所以 287 秒与 289 秒候选同分
+（都是 0.9875），旧实现同分先后纯看源返回顺序。现在排序改为：分数降序 →
+`|Δ时长|` 升序（未知时长排最后）→ 保持输入顺序。用于源内候选池、强制来源
+单选与调试页候选列表；跨源同分仍按源顺序。
+
+**3. 多艺人 / feat. 写法现在能命中别名表。**
+
+原来别名 key 用整串归一化歌手名，播报「A/B」「A、B」「A & B」「A feat. B」
+时查不到针对 A 的别名。现在按 `/ 、 , ， &` 与 `feat.` / `feat` / `featuring`
+（大小写不敏感）拆段逐段查表，命中时只替换该段
+（「周兴哲/张三」→「Eric周兴哲/张三」），保留其它歌手与分隔符；重复段只处理
+一次；每个源的检索变体上限为 6。打分护栏也允许候选歌手的任一段与别名吻合。
+
+测试：`ArtistAliasGuardTest` 更新满分别名的期望并补充包含式兜底、多艺人护栏、
+同分排序用例；新增 `ArtistAliasVariantsTest` 覆盖逐段替换、分隔符、feat.、
+顺序与重复段。
+
+---
+
 ## v1.20.4 · build295
 
 ### Fixes: lyric dim colour, cold-start backdrop, artist aliases / 修复：未唱行颜色、冷启动背景、歌手别名

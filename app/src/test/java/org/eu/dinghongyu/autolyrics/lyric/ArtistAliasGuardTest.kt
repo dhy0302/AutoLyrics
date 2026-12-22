@@ -24,7 +24,7 @@ import org.junit.Test
  * 2. **viaAlias 不能变成后门**：候选歌手与别名不吻合时，传了 `viaAlias`
  *    也不能抬高分数（与不传完全相同）。
  * 3. **别名确实救得回无字面重合的艺名**：`周杰伦 → Jay Chou` 从 0.75
- *    抬到 0.9875，能过第二轮阈值 0.97。
+ *    归一化相等时给 1.0（满分）；仅包含关系仍由 0.95 兜底（总分 0.9875）。
  * 4. **改别名必须绕过缓存**：[LyricEngine.aliasConfigChanged] 首次观察不触发，
  *    相同配置不触发，内容变化必触发。
  *
@@ -171,7 +171,7 @@ class ArtistAliasGuardTest {
     // ---------------- score：viaAlias 的真实效果与边界 ----------------
 
     @Test
-    fun `stage name alias raises score from below threshold to passing the 97 round`() {
+    fun `stage name alias matching the candidate artist exactly reaches full score`() {
         val t = track(artist = "周杰伦")
         val c = cand(artist = "Jay Chou")
 
@@ -179,11 +179,42 @@ class ArtistAliasGuardTest {
         val withAlias = CandidateMatcher.score(t, c, viaAlias = "Jay Chou")
 
         assertEquals(0.75, withoutAlias, 1e-9)
-        assertEquals(0.55 + 0.25 * 0.95 + 0.20, withAlias, 1e-9)
-        assertTrue(
-            "带别名得分应进入第二轮（0.97）",
-            withAlias >= CandidateMatcher.SCORE_LADDER[1],
+        // v1.20.5：候选歌手归一化后与别名相等 → 歌手项 1.0（不再封顶 0.95）。
+        assertEquals(1.0, withAlias, 1e-9)
+    }
+
+    /**
+     * v1.20.5：候选歌手原样就是别名（`F.I.R.飞儿乐团`）→ 1.000，
+     * 与普通精确匹配同分；同分后由源顺序决定，不再被 0.9875 压到第二轮。
+     */
+    @Test
+    fun `alias spelling candidate scores full marks like exact artist`() {
+        val t = track(title = "我们的爱", artist = "飞儿乐团", durationMs = 287_000L)
+        val c = cand(
+            title = "我们的爱",
+            artist = "F.I.R.飞儿乐团",
+            durationMs = 287_000L,
         )
+        // 不经护栏时歌手项只有包含关系 0.91 → 0.9775
+        assertEquals(0.55 + 0.25 * 0.91 + 0.20, CandidateMatcher.score(t, c), 1e-9)
+        // 过护栏且候选歌手==别名 → 1.000
+        assertEquals(
+            1.0,
+            CandidateMatcher.score(t, c, viaAlias = "F.I.R.飞儿乐团"),
+            1e-9,
+        )
+    }
+
+    /**
+     * v1.20.5：只是包含关系的别名（别名相似度 < 0.95）仍由 0.95 兜底，
+     * 不能因为过了护栏就一律给满分。
+     */
+    @Test
+    fun `containment-only alias keeps the 095 floor`() {
+        val t = track(artist = "周杰伦")
+        val c = cand(artist = "Jay Chou Fan Club", durationMs = 269_000L)
+        // guard：别名 "Jay" 是候选歌手子串；别名相似度 0.85+0.15*(3/17) ≈ 0.876 < 0.95
+        assertEquals(0.55 + 0.25 * 0.95 + 0.20, CandidateMatcher.score(t, c, viaAlias = "Jay"), 1e-9)
     }
 
     @Test
@@ -220,8 +251,8 @@ class ArtistAliasGuardTest {
 
         // 改前：时长未知时歌手项为 0 → 仅 0.55/0.80 = 0.6875（低于 0.70 入池线）。
         assertEquals(0.55 / 0.80, withoutAlias, 1e-9)
-        // 改后：歌手项 0.95 → 0.6875 + 0.3125×0.95 = 0.984375（过 0.97 轮）。
-        assertEquals(0.6875 + 0.3125 * 0.95, withAlias, 1e-9)
+        // v1.20.5：候选歌手 == 别名 → 歌手项 1.0 → 0.6875 + 0.3125 = 1.0。
+        assertEquals(0.6875 + 0.3125 * 1.0, withAlias, 1e-9)
         assertTrue(withAlias >= CandidateMatcher.SCORE_LADDER[1])
         assertTrue(withoutAlias < CandidateMatcher.MIN_ACCEPT_SCORE)
     }
@@ -282,4 +313,82 @@ class ArtistAliasGuardTest {
         )
         assertTrue(LyricEngine.aliasConfigChanged(prev, emptyMap()))
     }
+    // ---------------- 多艺人：护栏允许任一段匹配别名 ----------------
+
+    @Test
+    fun `guard accepts multi artist candidate whose segment matches alias`() {
+        assertTrue(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(title = "你，好不好", artist = "周兴哲/张三", durationMs = 300_000L),
+                c = cand(title = "你，好不好", artist = "Eric周兴哲 / 张三", durationMs = 300_000L),
+                alias = "Eric周兴哲",
+            ),
+        )
+        assertTrue(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(title = "你，好不好", artist = "周兴哲/张三", durationMs = 300_000L),
+                c = cand(title = "你，好不好", artist = "张三 / Eric周兴哲", durationMs = 300_000L),
+                alias = "Eric周兴哲",
+            ),
+        )
+        assertFalse(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(title = "你，好不好", artist = "周兴哲/张三", durationMs = 300_000L),
+                c = cand(title = "你，好不好", artist = "张三 / 李四", durationMs = 300_000L),
+                alias = "Eric周兴哲",
+            ),
+        )
+    }
+
+    // ---------------- v1.20.5：同分 tie-break 用 |Δ时长| ----------------
+
+    @Test
+    fun `rank prefers closer duration when scores tie`() {
+        val t = track(durationMs = 287_000L)
+        val exact = cand(id = "exact", durationMs = 287_000L)
+        val plusTwo = cand(id = "plus2", durationMs = 289_000L)
+        val ranked = CandidateMatcher.rankByScoreAndDuration(
+            t,
+            listOf(plusTwo to 0.9875, exact to 0.9875),
+        )
+        assertEquals(listOf("exact", "plus2"), ranked.map { it.first.id })
+    }
+
+    @Test
+    fun `rank keeps score priority over duration closeness`() {
+        val t = track(durationMs = 287_000L)
+        val worseScoreExact = cand(id = "exact", durationMs = 287_000L)
+        val betterScoreFar = cand(id = "far", durationMs = 289_000L)
+        val ranked = CandidateMatcher.rankByScoreAndDuration(
+            t,
+            listOf(worseScoreExact to 0.990, betterScoreFar to 1.000),
+        )
+        assertEquals(listOf("far", "exact"), ranked.map { it.first.id })
+    }
+
+    @Test
+    fun `rank puts unknown duration after known on equal score`() {
+        val t = track(durationMs = 287_000L)
+        val unknown = cand(id = "unknown", durationMs = 0L)
+        val offTwo = cand(id = "off2", durationMs = 289_000L)
+        val ranked = CandidateMatcher.rankByScoreAndDuration(
+            t,
+            listOf(unknown to 0.9, offTwo to 0.9),
+        )
+        assertEquals(listOf("off2", "unknown"), ranked.map { it.first.id })
+    }
+
+    @Test
+    fun `rank is stable when score and duration both tie`() {
+        val t = track(durationMs = 287_000L)
+        val first = cand(id = "first", durationMs = 289_000L)
+        val second = cand(id = "second", durationMs = 285_000L)
+        val ranked = CandidateMatcher.rankByScoreAndDuration(
+            t,
+            listOf(first to 0.9, second to 0.9),
+        )
+        // 两者 |Δ|=2s 相同 → 保持传入顺序
+        assertEquals(listOf("first", "second"), ranked.map { it.first.id })
+    }
+
 }

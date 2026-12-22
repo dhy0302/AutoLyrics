@@ -631,9 +631,10 @@ object LyricRepository {
         }
         val candidates = outcome.candidates
         val cand = if (candidateId != null) candidates.firstOrNull { it.id == candidateId }
-        else candidates.maxByOrNull {
-            scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)])
-        }
+        else CandidateMatcher.rankByScoreAndDuration(
+            track,
+            candidates.map { it to scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)]) },
+        ).firstOrNull()?.first
         if (cand == null) {
             attempts += failed(source, tr("无搜索结果", "No search results", "無搜尋結果"))
             return LyricResult(null, null, attempts)
@@ -755,9 +756,12 @@ object LyricRepository {
         return withContext(Dispatchers.IO) {
             try {
                 val outcome = source.searchMerged(track)
-                outcome.candidates
-                    .map { it to scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)]) }
-                    .sortedByDescending { it.second }
+                CandidateMatcher.rankByScoreAndDuration(
+                    track,
+                    outcome.candidates.map {
+                        it to scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)])
+                    },
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -904,12 +908,20 @@ object LyricRepository {
         val bases = if (domestic) listOf(simp) else listOf(track, simp)
         for (b in bases) if (seenBases.add(b)) out += SearchVariant(b)
 
-        // 2) 歌手别名变体
+        // 2) 歌手别名变体（v1.20.5：支持多艺人逐段拼写；总数设上限）
+        //
+        // `hit.alias` 是用于打分护栏的别名（如「Eric周兴哲」），
+        // `hit.artist` 是替换后的检索歌手串：整串命中=别名；多艺人逐段命中时
+        // 只替换命中段、保留其余歌手（「周兴哲/张三」→「Eric周兴哲/张三」）。
+        // 两者分开存：护栏用 alias 才可能拿到「候选==别名」的满分（1.0），
+        // 用带其他歌手的 artist 去比会被包含关系压回 0.95。
         for (base in bases) {
-            for (alias in ArtistAliases.aliasesFor(base.artist)) {
-                val v = ArtistAliases.variantOf(base, alias)
+            if (out.size >= MAX_SEARCH_VARIANTS) break
+            for (hit in ArtistAliases.variantsWithAlias(base.artist)) {
+                if (out.size >= MAX_SEARCH_VARIANTS) break
+                val v = ArtistAliases.variantOf(base, hit.artist)
                 // 按 key 去重：不同别名可能指向同一首歌（SongKey 含歌名+歌手）
-                if (out.none { it.track.key() == v.key() }) out += SearchVariant(v, alias)
+                if (out.none { it.track.key() == v.key() }) out += SearchVariant(v, hit.alias)
             }
         }
         return out
@@ -936,6 +948,15 @@ object LyricRepository {
      * netease / kugou / lrclib。
      */
     private val DOMESTIC_SOURCE_IDS = setOf("netease", "kugou")
+
+    /**
+     * v1.20.5：每个源最多发出多少个检索变体（含原词/简体/别名）。
+     *
+     * 多艺人逐段查别名后变体数可能膨胀（2 个 base × 多个段 × 多个别名），
+     * 每个变体都是一次搜索请求；上限 6 与改前「2 别名 + 2 base」的最坏情况持平。
+     * base（原名/简体）先加入，别名变体按命中顺序补到上限为止。
+     */
+    private const val MAX_SEARCH_VARIANTS = 6
 
     /**
      * 同时按繁体原词与简体变体打分取较优者，兼容「源返回简体候选 / 源返回繁体候选」。
@@ -1123,9 +1144,12 @@ object LyricRepository {
             }
 
             // 打分、降序、截断 —— 全部在检索阶段做完，八轮里不再重算。
-            val ranked = candidates.map { c ->
+            val scored = candidates.map { c ->
                 c to scoreMerged(track, c, outcome.aliasByCandidate[candidateKey(c)])
-            }.sortedByDescending { it.second }
+            }
+            // v1.20.5：分数降序，同分时 |Δ时长| 小者在前（未知时长排后）——见
+            // [CandidateMatcher.rankByScoreAndDuration]；跨源同分仍按源顺序。
+            val ranked = CandidateMatcher.rankByScoreAndDuration(track, scored)
                 .take(MAX_CANDIDATES_PER_SOURCE)
             // 低于门槛的候选连池都不进：它在八轮里一次都不会被命中。
             val usable = ranked.filter { it.second >= MIN_ACCEPT_SCORE }

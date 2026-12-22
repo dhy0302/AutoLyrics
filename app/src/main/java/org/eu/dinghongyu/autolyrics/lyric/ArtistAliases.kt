@@ -80,7 +80,123 @@ object ArtistAliases {
     private fun keyOf(artist: String): String = TextMatch.normalize(artist, isArtist = true)
 
     /**
+     * v1.20.5：一个「别名命中」结果。
+     *
+     * @property alias 用于打分护栏核对的别名（用户填的/内置的原始别名，已 trim）。
+     * @property artist 用于检索的**替换后歌手串**：
+     *   - 整串命中：等于 alias（v1.15.0 起的行为）；
+     *   - 多艺人逐段命中：只替换命中的那一段，其余歌手与分隔符保留，
+     *     如「周兴哲/张三」→「Eric周兴哲/张三」。
+     */
+    internal data class AliasVariant(val alias: String, val artist: String)
+
+    /**
+     * v1.20.5：多艺人 / feat. 的分隔符。
+     *
+     * 覆盖 `[、,，/&]` 与 `feat.` / `feat` / `featuring`（大小写不敏感）。
+     * 不把空格当分隔符：英文名（Jay Chou）本身带空格；也不拆单独的 `with`
+     * （乐队名 With Confidence 之类会被误拆）。
+     *
+     * 注意：`\bfeat(?:uring)?\b\.?` 中 \b 必须在 `feat` 后、可选点前判 ——
+     * 若写成 `feat\.?\b`，「.」与后面的空格都是非单词字符，\b 不成立。
+     */
+    private val ARTIST_SEP = Regex(
+        """\s*(?:[/、,，&]|\bfeat(?:uring)?\b\.?)\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** 一个拆分出的歌手段：raw 为去首尾空白后的文本，范围用于原位替换。 */
+    private data class ArtistPart(val raw: String, val start: Int, val endExclusive: Int)
+
+    private fun artistParts(artist: String): List<ArtistPart> {
+        val out = ArrayList<ArtistPart>()
+        var cursor = 0
+        fun addRange(from: Int, to: Int) {
+            var s = from
+            var e = to
+            while (s < e && artist[s].isWhitespace()) s++
+            while (e > s && artist[e - 1].isWhitespace()) e--
+            if (e > s) out += ArtistPart(artist.substring(s, e), s, e)
+        }
+        for (m in ARTIST_SEP.findAll(artist)) {
+            addRange(cursor, m.range.first)
+            cursor = m.range.last + 1
+        }
+        addRange(cursor, artist.length)
+        return out
+    }
+
+    /**
+     * v1.20.5：把多艺人歌手串拆成各段（原样、未归一化）。
+     *
+     * 单艺人返回 1 个元素；全空白返回空列表。供 [CandidateMatcher.aliasGuardMatches]
+     * 判断「候选歌手的任一段与别名吻合」。
+     */
+    internal fun artistSegments(artist: String): List<String> =
+        artistParts(artist).map { it.raw }
+
+    /** 查某张表（整串 key）的全部别名：用户表在前、内置表在后。 */
+    private fun lookupAliases(key: String, userAliases: Map<String, List<String>>): List<String> {
+        if (key.isBlank()) return emptyList()
+        val out = ArrayList<String>()
+        userAliases[key].orEmpty().forEach { out += it }
+        BUILT_IN[key].orEmpty().forEach { out += it }
+        return out
+    }
+
+    /**
+     * v1.20.5：把 [artist] 解析成别名命中列表。
+     *
+     * 1. **整串**查表（v1.15.0 行为不变）：别名替换整个歌手串，`artist == alias`。
+     * 2. 若拆出多段，逐段查表：命中某段只替换该段，其余歌手与分隔符保留；
+     *    `alias` 仍是该段的别名，用于护栏核对。
+     *
+     * 顺序：整串优先，其次按段在原文中的出现顺序；同一段的多个别名保持
+     * 用户在前、内置在后。按 `(alias, artist)` 去重；替换后与原名相同的条目剔除。
+     */
+    internal fun variantsWithAlias(
+        artist: String,
+        userAliases: Map<String, List<String>>,
+    ): List<AliasVariant> {
+        if (artist.isBlank()) return emptyList()
+        val out = LinkedHashSet<AliasVariant>()
+        fun add(aliasRaw: String, replaced: String) {
+            val a = aliasRaw.trim()
+            if (a.isNotEmpty() && replaced != artist) out += AliasVariant(a, replaced)
+        }
+        // 1) 整串命中
+        for (alias in lookupAliases(keyOf(artist), userAliases)) {
+            add(alias, alias.trim())
+        }
+        // 2) 多艺人逐段命中（单段时跳过，避免与整串重复）
+        val parts = artistParts(artist)
+        if (parts.size > 1) {
+            // 同一段名出现多次（「周兴哲/周兴哲」）只按第一次替换，避免同一别名生成
+            // 多条只差位置的重复变体。
+            val seenSegments = HashSet<String>()
+            for (part in parts) {
+                if (!seenSegments.add(part.raw)) continue
+                val key = keyOf(part.raw)
+                for (alias in lookupAliases(key, userAliases)) {
+                    val a = alias.trim()
+                    if (a.isEmpty()) continue
+                    val replaced = artist.substring(0, part.start) + a + artist.substring(part.endExclusive)
+                    add(a, replaced)
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    /** 读全局设置版本的 [variantsWithAlias]。 */
+    internal fun variantsWithAlias(artist: String): List<AliasVariant> =
+        variantsWithAlias(artist, SettingsStore.current().artistAliases)
+
+    /**
      * 取某个播报歌手的全部别名（用户 + 内置，取并集，用户在前）。
+     *
+     * v1.20.5：支持多艺人 / feat. 的逐段查找，返回值是命中的别名串
+     * （不含替换后的歌手串；检索变体请用 [variantsWithAlias]）。
      *
      * ## 为什么不按「用户覆盖内置」处理
      *
@@ -99,19 +215,14 @@ object ArtistAliases {
      *  - 剔除空白项（用户很容易在逗号前后留下空格）
      *  - 整体去重（用户可能把内置的别名又填了一遍）
      */
-    fun aliasesFor(artist: String): List<String> {
-        if (artist.isBlank()) return emptyList()
-        val k = keyOf(artist)
-        if (k.isBlank()) return emptyList()
-        val builtIn = BUILT_IN[k].orEmpty()
-        val user = SettingsStore.current().artistAliases[k].orEmpty()
+    fun aliasesFor(artist: String): List<String> =
+        aliasesFor(artist, SettingsStore.current().artistAliases)
 
-        val merged = LinkedHashSet<String>()
-        user.forEach { it.trim().takeIf { s -> s.isNotBlank() }?.let(merged::add) }
-        builtIn.forEach { it.trim().takeIf { s -> s.isNotBlank() }?.let(merged::add) }
-        merged.remove(artist)
-        return merged.toList()
-    }
+    internal fun aliasesFor(
+        artist: String,
+        userAliases: Map<String, List<String>>,
+    ): List<String> =
+        variantsWithAlias(artist, userAliases).map { it.alias }.distinct()
 
     /**
      * 内置表的只读快照，供设置页展示。
@@ -140,11 +251,14 @@ object ArtistAliases {
      */
 
     /**
-     * 生成用于检索的 TrackInfo 变体：把 [track] 的歌手替换为 [alias]。
+     * 生成用于检索的 TrackInfo 变体：把 [track] 的歌手替换为 [artist]。
+     *
+     * v1.20.5：参数是 [variantsWithAlias] 产出的 `hit.artist` —— 整串命中时
+     * 是别名本身；多艺人逐段命中时是「只替换命中段」后的歌手串。
      *
      * 保留原歌名与时长 —— 别名只解决「歌手名写法不同」，
      * 歌名/时长对不上是另一个问题，不该在这里混进来。
      */
-    fun variantOf(track: TrackInfo, alias: String): TrackInfo =
-        track.copy(artist = alias)
+    fun variantOf(track: TrackInfo, artist: String): TrackInfo =
+        track.copy(artist = artist)
 }
