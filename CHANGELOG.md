@@ -29,6 +29,88 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.6 · build297
+
+### One-sided duration in alias guard, Unicode punctuation, debug score breakdown / 别名护栏单边时长、Unicode 标点、调试页分数拆解
+
+**English**
+
+**1. Alias guard: one-sided unknown duration allowed only for an exact alias match.**
+
+If only one side carries a duration (broadcast has 287 s, candidate has none — common
+in Lrclib/QQ entries), the guard previously rejected every alias candidate, knocking
+a perfect title+alias match back to 0.75 / 0.688 (below the 0.70 pool line). It now
+passes when the candidate artist — or one of its `/`、`,`、`&`、`feat.` separated
+segments — normalizes **exactly** to the alias. Containment-only aliases are still
+rejected when duration is one-sided. Scoring is unchanged: unknown duration still
+renormalizes weights to 0.6875 / 0.3125.
+
+**2. Unicode punctuation is folded during normalization.**
+
+`PUNCT` was `[\p{Punct}\p{Space}]`, which the JVM/Android regex engine treats as
+**ASCII-only** POSIX classes: `·`, `—`, `《》`, `。`, `＋`, `★` were kept, so
+`F·I·R` and `F.I.R` normalized differently and alias keys / similarities drifted.
+It now folds Unicode general categories P (punctuation), S (symbol), Z (separator)
+and whitespace to spaces. Existing user alias keys saved with the old normalization
+still match: user-table lookup falls back to re-normalizing stored keys once, so no
+migration step is required.
+
+**3. Debug page shows the score breakdown and alias provenance.**
+
+Each candidate card now prints the formula that produced its score — title×0.55 +
+artist×0.25 + duration×0.20 with `|Δduration|`, or the renormalized 0.6875 / 0.3125
+weights when duration is unknown — plus, for candidates recalled through an alias
+variant, the alias and whether the scoring guard passed or fell back to the original
+artist. Values come from `CandidateMatcher.scoreParts`, the same implementation
+`score()` uses, so the display cannot drift from selection.
+
+**4. Alias table cleanup.**
+
+The built-in table now has one source (`BUILT_IN_RAW` derived into both the lookup
+map and the settings-page display). Alias lookups now take the per-request
+`SettingsStore` snapshot threaded through lookup/fetch/debug paths instead of reading
+the global store mid-request, matching the v1.19.57 snapshot rule.
+
+Tests: Unicode punctuation cases in `TextMatchTest`; one-sided duration (exact vs
+containment, multi-artist segment) and `scoreParts` checks in `ArtistAliasGuardTest`;
+legacy-key fallback in `ArtistAliasVariantsTest`.
+
+**中文**
+
+**1. 别名护栏：单边时长缺失仅在别名精确匹配时放行。**
+
+只有一边有时长（播报 287 秒、候选没有——Lrclib/QQ 条目常见）时，旧护栏会
+拒绝所有别名候选，把歌名+别名都对的候选打回 0.75 / 0.688（低于 0.70 入池线）。
+现在只要候选歌手——或按 `/`、`、`、`&`、`feat.` 拆出的某一段——归一化后与别名
+**完全相等**即放行；仅包含关系在单边缺失时仍拒绝。评分不变：时长未知仍按
+0.6875 / 0.3125 重新归一权重。
+
+**2. Unicode 标点纳入归一化。**
+
+`PUNCT` 原为 `[\p{Punct}\p{Space}]`，JVM/Android 正则默认是 **ASCII** POSIX 类：
+`·`、`—`、`《》`、`。`、`＋`、`★` 都不会被折掉，导致 `F·I·R` 与 `F.I.R`
+归一化结果不同、别名键与相似度偏移。现在按 Unicode 通用类别 P（标点）/S（符号）/
+Z（分隔）与空白统一折叠为空格。旧版归一化保存的用户别名键仍能命中：用户表查不到时
+会按现行规则重算已存键再比一次，无需迁移。
+
+**3. 调试页展示评分拆解与别名来源。**
+
+候选卡片新增得分公式：歌名×0.55 + 歌手×0.25 + 时长×0.20（带 |Δ时长|），
+时长未知时显示归一权重 0.6875 / 0.3125；由别名变体召回的候选还会显示别名及
+护栏「通过 / 未过按原名」。数值来自 `CandidateMatcher.scoreParts`（与
+`score()` 同一份实现），展示不会与真实选词逻辑漂移。
+
+**4. 别名表清理。**
+
+内置表只保留一份源数据（`BUILT_IN_RAW` 派生查表 map 与设置页展示）；别名查询
+改为使用随请求传递的 `SettingsStore` 快照（取词/强制来源/调试页同一份），
+不再请求中途直读全局设置，对齐 v1.19.57 的快照约定。
+
+测试：`TextMatchTest` 补 Unicode 标点；`ArtistAliasGuardTest` 补单边时长
+（精确/包含、多艺人段）与 `scoreParts`；`ArtistAliasVariantsTest` 补旧键兼容。
+
+---
+
 ## v1.20.5 · build296
 
 ### Alias candidates reach full marks, duration tie-break, multi-artist aliases / 别名候选可拿满分、时长同分排序、多艺人别名

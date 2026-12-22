@@ -25,7 +25,16 @@ object TextMatch {
                 """feat\.?.*|with\s+.*)\s*$"""
     )
 
-    private val PUNCT = Regex("[\\p{Punct}\\p{Space}]+")
+    /**
+     * v1.20.5：Unicode 标点 / 符号 / 分隔符统一折叠为空格。
+     *
+     * 旧写法 `[\p{Punct}\p{Space}]` 在 JVM/Android 默认识别的是 **ASCII** POSIX 类：
+     * 中间点 `·`、破折号 `—`、书名号《》等 Unicode 标点不会被折叠 ——
+     * 「F·I·R」与「F.I.R」归一化结果不同，别名 key 与相似度都会受影响。
+     * 改用 Unicode 一般类别：P（标点）、S（符号）、Z（分隔）+ 空白字符。
+     * 旧的 ASCII 标点与符号（含 + = $ 等属于 S 类的）照旧折叠。
+     */
+    private val PUNCT = Regex("[\\p{P}\\p{S}\\p{Z}\\s]+")
 
     /**
      * 括号补充说明：(Live版) 【现场】 [feat. xxx] (From "xxx")。

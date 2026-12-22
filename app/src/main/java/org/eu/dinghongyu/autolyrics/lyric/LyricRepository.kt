@@ -466,7 +466,7 @@ object LyricRepository {
                 }
             }
 
-            val result = fetchForced(track, ovSource, ovCand)
+            val result = fetchForced(track, ovSource, ovCand, snap.artistAliases)
             // ⭐ v1.19.74（任务书 3.3 / C04）：**强制来源用独立 key 命名空间**。
             //
             // ## 修复前的污染
@@ -579,7 +579,7 @@ object LyricRepository {
         // 且按歌曲 key 粒度 —— 查这首歌不会挡住查别的歌。
         val result = lockFor(key).withLock {
             memoryGet(key)?.takeIf { !forceRefresh }?.let { return@withLock it }
-            val r = fetchFromNetwork(track, order)
+            val r = fetchFromNetwork(track, order, snap.artistAliases)
             // ⭐ v1.19.79（P1-E）：内存写入要"校验 + 写入"原子。
             // 修复前只判一次 epoch，与 memoryPut 之间有窗口：清理恰好落在
             // 中间时，内存缓存会被旧结果重新填充。
@@ -612,11 +612,16 @@ object LyricRepository {
      * 手动锁定来源时的取词：只用 [sourceId]，若给了 [candidateId] 则直接取该候选，
      * 否则在该源按匹配度选最佳候选。失败返回带原因的 LyricResult（不回退其它源）。
      */
-    private suspend fun fetchForced(track: TrackInfo, sourceId: String, candidateId: String?): LyricResult {
+    private suspend fun fetchForced(
+        track: TrackInfo,
+        sourceId: String,
+        candidateId: String?,
+        userAliases: Map<String, List<String>>,
+    ): LyricResult {
         val source = allSources.firstOrNull { it.id == sourceId } ?: return LyricResult(null, null)
         val attempts = ArrayList<SourceAttempt>()
         val outcome = try {
-            source.searchMerged(track)
+            source.searchMerged(track, userAliases)
         } catch (t: Throwable) {
             // v1.12.1：取消放行（见 fetchFromNetwork 里同一注释）
             if (t is CancellationException) throw t
@@ -750,18 +755,58 @@ object LyricRepository {
         return LyricResult(lyric, source.id, attempts)
     }
 
+    /**
+     * v1.20.5：调试页候选结果 —— 得分之外带评分拆解与别名来源。
+     *
+     * 拆解数值来自 [CandidateMatcher.scoreParts]（与真实 `score` 共用实现），
+     * 因此调试页展示的每一项之和就是得分本身，不会与选词逻辑漂移。
+     */
+    data class DebugSearchHit(
+        val candidate: Candidate,
+        val score: Double,
+        val viaAlias: String?,
+        val titleSim: Double,
+        val artistSim: Double,
+        val durationSim: Double,
+        val durationKnown: Boolean,
+        val durationDiffMs: Long?,
+        val aliasAccepted: Boolean,
+    )
+
     /** 调试页用：列出某个源的候选与得分（同时用繁体原词与简体变体检索）。 */
-    suspend fun debugSearch(track: TrackInfo, sourceId: String): List<Pair<Candidate, Double>> {
+    suspend fun debugSearch(track: TrackInfo, sourceId: String): List<DebugSearchHit> {
         val source = allSources.firstOrNull { it.id == sourceId } ?: return emptyList()
+        // v1.20.5：与生产同一份设置快照（别名表不再直读全局 SettingsStore）。
+        val userAliases = requestSettings.snapshot().artistAliases
         return withContext(Dispatchers.IO) {
             try {
-                val outcome = source.searchMerged(track)
-                CandidateMatcher.rankByScoreAndDuration(
+                val outcome = source.searchMerged(track, userAliases)
+                val hits = outcome.candidates.map { c ->
+                    val via = outcome.aliasByCandidate[candidateKey(c)]
+                    val parts = CandidateMatcher.scoreParts(track, c, via)
+                    DebugSearchHit(
+                        candidate = c,
+                        score = scoreMerged(track, c, via),
+                        viaAlias = via,
+                        titleSim = parts.titleSim,
+                        artistSim = parts.artistSim,
+                        durationSim = parts.durationSim,
+                        durationKnown = parts.durationKnown,
+                        durationDiffMs = if (track.durationMs > 0 && c.durationMs > 0) {
+                            kotlin.math.abs(track.durationMs - c.durationMs)
+                        } else {
+                            null
+                        },
+                        aliasAccepted = parts.aliasAccepted,
+                    )
+                }
+                // 与生产同一排序：得分降序 → |Δ时长| 升序 → 原顺序。
+                val order = CandidateMatcher.rankByScoreAndDuration(
                     track,
-                    outcome.candidates.map {
-                        it to scoreMerged(track, it, outcome.aliasByCandidate[candidateKey(it)])
-                    },
-                )
+                    hits.map { it.candidate to it.score },
+                ).map { candidateKey(it.first) }
+                val byKey = hits.associateBy { candidateKey(it.candidate) }
+                order.mapNotNull { byKey[it] }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -789,8 +834,11 @@ object LyricRepository {
      * 注意 [awaitAll] 不会因为某个协程失败而取消其余协程 ——
      * 异常已在下面各自的 try里消化掉，这里拿到的都是正常返回值。
      */
-    private suspend fun LyricSource.searchMerged(track: TrackInfo): SearchOutcome {
-        val variants = searchVariants(track, this)
+    private suspend fun LyricSource.searchMerged(
+        track: TrackInfo,
+        userAliases: Map<String, List<String>>,
+    ): SearchOutcome {
+        val variants = searchVariants(track, this, userAliases)
         // 单变体（歌名本就是简体 / 纯英文）时不必付coroutineScope 的开销，
         // 直接走原路径，行为与并发版完全一致。
         if (variants.size == 1) {
@@ -888,7 +936,11 @@ object LyricRepository {
      * 会造出「這個世界|Eric周興哲」这种永远不发的组合 —— 白占位。
      * 这个 bug 是验证脚本的断言打回来的，读代码时看不出来。
      */
-    private fun searchVariants(track: TrackInfo, source: LyricSource): List<SearchVariant> {
+    private fun searchVariants(
+        track: TrackInfo,
+        source: LyricSource,
+        userAliases: Map<String, List<String>>,
+    ): List<SearchVariant> {
         // v1.20.4：每个变体带上「来源别名」。原词/简体变体 alias = null。
         //
         // 为什么需要：合并候选后，候选来自原名那路还是别名那路已经看不出来；
@@ -917,7 +969,7 @@ object LyricRepository {
         // 用带其他歌手的 artist 去比会被包含关系压回 0.95。
         for (base in bases) {
             if (out.size >= MAX_SEARCH_VARIANTS) break
-            for (hit in ArtistAliases.variantsWithAlias(base.artist)) {
+            for (hit in ArtistAliases.variantsWithAlias(base.artist, userAliases)) {
                 if (out.size >= MAX_SEARCH_VARIANTS) break
                 val v = ArtistAliases.variantOf(base, hit.artist)
                 // 按 key 去重：不同别名可能指向同一首歌（SongKey 含歌名+歌手）
@@ -1003,7 +1055,11 @@ object LyricRepository {
      * 酷狗有 0.75 就直接用，网易云有 0.99 根本不看。
      * 现在的规则是「全局最高分优先，同分时靠前的源优先」。
      */
-    private suspend fun fetchFromNetwork(track: TrackInfo, order: List<String>): LyricResult {
+    private suspend fun fetchFromNetwork(
+        track: TrackInfo,
+        order: List<String>,
+        userAliases: Map<String, List<String>>,
+    ): LyricResult {
         val attempts = ArrayList<SourceAttempt>()
         val sources = order.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
 
@@ -1024,7 +1080,7 @@ object LyricRepository {
                     // 一个源挂掉不该影响另外两个的结果。
                     // v1.12.1：取消必须放出去，否则用户切歌后旧歌仍在占着 IO 线程。
                     val outcome = try {
-                        source.searchMerged(track)
+                        source.searchMerged(track, userAliases)
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
                         null

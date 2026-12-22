@@ -164,4 +164,16 @@ class ArtistAliasVariantsTest {
         )
         assertTrue(ArtistAliases.artistSegments("   ").isEmpty())
     }
+    @Test
+    fun `legacy key saved with old ascii-only punctuation still matches after unicode fold`() {
+        // 旧版 PUNCT 只折 ASCII，含「·」的歌手名在键里保留「·」；
+        // 新 normalize 把「·」折成空格，查表需回退按现行规则重比旧键。
+        val legacy = mapOf("艾尔肯·阿布都拉" to listOf("Aierken"))
+        val hits = ArtistAliases.variantsWithAlias("艾尔肯·阿布都拉", legacy)
+        assertEquals(
+            listOf(ArtistAliases.AliasVariant("Aierken", "Aierken")),
+            hits,
+        )
+    }
+
 }

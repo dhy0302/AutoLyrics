@@ -133,7 +133,7 @@ class ArtistAliasGuardTest {
     }
 
     @Test
-    fun `guard allows both unknown durations and rejects one-sided unknown`() {
+    fun `guard allows both unknown durations and one-sided unknown only for exact alias`() {
         assertTrue(
             CandidateMatcher.aliasGuardMatches(
                 track = track(durationMs = 0L),
@@ -141,18 +141,45 @@ class ArtistAliasGuardTest {
                 alias = "Jay Chou",
             ),
         )
-        assertFalse(
+        // v1.20.5：单边未知 + 候选歌手归一化后就是别名 → 放行
+        assertTrue(
             CandidateMatcher.aliasGuardMatches(
                 track = track(durationMs = 0L),
                 c = cand(durationMs = 269_000L),
                 alias = "Jay Chou",
             ),
         )
-        assertFalse(
+        assertTrue(
             CandidateMatcher.aliasGuardMatches(
                 track = track(durationMs = 269_000L),
                 c = cand(durationMs = 0L),
                 alias = "Jay Chou",
+            ),
+        )
+        // 单边未知 + 只是包含关系（别名 Jay vs 候选 Jay Chou）→ 仍拒
+        assertFalse(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(durationMs = 0L),
+                c = cand(durationMs = 269_000L),
+                alias = "Jay",
+            ),
+        )
+        assertFalse(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(durationMs = 269_000L),
+                c = cand(durationMs = 0L),
+                alias = "Jay",
+            ),
+        )
+    }
+
+    @Test
+    fun `guard one-sided unknown accepts exact segment of multi-artist candidate`() {
+        assertTrue(
+            CandidateMatcher.aliasGuardMatches(
+                track = track(title = "你，好不好", artist = "周兴哲/张三", durationMs = 300_000L),
+                c = cand(title = "你，好不好", artist = "张三 / Eric周兴哲", durationMs = 0L),
+                alias = "Eric周兴哲",
             ),
         )
     }
@@ -389,6 +416,33 @@ class ArtistAliasGuardTest {
         )
         // 两者 |Δ|=2s 相同 → 保持传入顺序
         assertEquals(listOf("first", "second"), ranked.map { it.first.id })
+    }
+
+    // ---------------- v1.20.5：scoreParts（调试页拆解） ----------------
+
+    @Test
+    fun `scoreParts total matches score and exposes components`() {
+        val t = track(title = "我们的爱", artist = "飞儿乐团", durationMs = 287_000L)
+        val c = cand(title = "我们的爱", artist = "F.I.R.飞儿乐团", durationMs = 287_000L)
+        val parts = CandidateMatcher.scoreParts(t, c, viaAlias = "F.I.R.飞儿乐团")
+        assertEquals(CandidateMatcher.score(t, c, viaAlias = "F.I.R.飞儿乐团"), parts.total, 1e-12)
+        assertEquals(1.0, parts.titleSim, 1e-9)
+        assertEquals(1.0, parts.artistSim, 1e-9)
+        assertEquals(1.0, parts.durationSim, 1e-9)
+        assertTrue(parts.durationKnown)
+        assertTrue(parts.aliasAccepted)
+    }
+
+    @Test
+    fun `scoreParts renormalized weights when duration unknown`() {
+        val t = track(artist = "周杰伦", durationMs = 0L)
+        val c = cand(artist = "Jay Chou", durationMs = 0L)
+        val parts = CandidateMatcher.scoreParts(t, c, viaAlias = "Jay Chou")
+        assertEquals(CandidateMatcher.score(t, c, viaAlias = "Jay Chou"), parts.total, 1e-12)
+        assertFalse(parts.durationKnown)
+        assertEquals(0.5, parts.durationSim, 1e-9)
+        // 0.6875×1 + 0.3125×1 = 1.0
+        assertEquals(1.0, parts.total, 1e-9)
     }
 
 }

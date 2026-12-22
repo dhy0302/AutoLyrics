@@ -64,12 +64,16 @@ object ArtistAliases {
      * 键用**归一化后**的形式（见 [keyOf]），不是原样歌名 ——
      * 查表前必须先归一化，否则大小写/全角/繁简差异会让查找直接落空。
      */
-    private val BUILT_IN: Map<String, List<String>> = mapOf(
+    private val BUILT_IN_RAW: Map<String, List<String>> = mapOf(
         // 酷狗把周兴哲标成「Eric周兴哲」，实测：只搜「周兴哲」在酷狗扑空
-        keyOf("周兴哲") to listOf("Eric周兴哲"),
+        "周兴哲" to listOf("Eric周兴哲"),
         // 酷狗把福禄寿标成「福禄寿FloruitShow」，实测同上
-        keyOf("福禄寿") to listOf("福禄寿FloruitShow"),
+        "福禄寿" to listOf("福禄寿FloruitShow"),
     )
+
+    /** v1.20.5：由 [BUILT_IN_RAW] 派生，查表键统一走 [keyOf]，不再维护两份硬编码。 */
+    private val BUILT_IN: Map<String, List<String>> =
+        BUILT_IN_RAW.mapKeys { keyOf(it.key) }
 
     /**
      * 查表键：归一化后的播报歌手名。
@@ -139,8 +143,17 @@ object ArtistAliases {
     private fun lookupAliases(key: String, userAliases: Map<String, List<String>>): List<String> {
         if (key.isBlank()) return emptyList()
         val out = ArrayList<String>()
-        userAliases[key].orEmpty().forEach { out += it }
-        BUILT_IN[key].orEmpty().forEach { out += it }
+        val direct = userAliases[key]
+        if (direct != null) {
+            out += direct
+        } else if (userAliases.isNotEmpty()) {
+            // v1.20.5：兼容旧版归一化存下的用户键（如含「·」未折叠的旧键，
+            // 或手改 settings.json 的未归一化键）——按现行 keyOf 重比一次。
+            for ((k, v) in userAliases) {
+                if (k != key && keyOf(k) == key) out += v
+            }
+        }
+        out += BUILT_IN[key].orEmpty()
         return out
     }
 
@@ -188,10 +201,6 @@ object ArtistAliases {
         return out.toList()
     }
 
-    /** 读全局设置版本的 [variantsWithAlias]。 */
-    internal fun variantsWithAlias(artist: String): List<AliasVariant> =
-        variantsWithAlias(artist, SettingsStore.current().artistAliases)
-
     /**
      * 取某个播报歌手的全部别名（用户 + 内置，取并集，用户在前）。
      *
@@ -230,13 +239,7 @@ object ArtistAliases {
      * 返回归一化前的原始写法（便于用户看懂），
      * 所以这里反查回显示用的键。
      */
-    fun builtInForDisplay(): Map<String, List<String>> {
-        val raw = mapOf(
-            "周兴哲" to listOf("Eric周兴哲"),
-            "福禄寿" to listOf("福禄寿FloruitShow"),
-        )
-        return raw
-    }
+    fun builtInForDisplay(): Map<String, List<String>> = BUILT_IN_RAW
 
     /*
      * v1.19.192：`hasAlias(artist)` 已删除。

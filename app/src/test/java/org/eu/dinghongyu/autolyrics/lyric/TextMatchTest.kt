@@ -101,6 +101,22 @@ class TextMatchTest {
         assertEquals("x y", TextMatch.normalize("  x   y  "))
     }
 
+    /**
+     * v1.20.5：Unicode 标点 / 符号（`·`、`—`、《》、`★` 等）也要折叠成空格。
+     *
+     * 旧实现 `[\p{Punct}\p{Space}]` 只是 ASCII POSIX 类 —— 「F·I·R」不会
+     * 与「F.I.R」归一化成同一串，导致别名 key 落空、相似度被无谓拉低。
+     */
+    @Test
+    fun `unicode punctuation and symbols collapse to single spaces`() {
+        assertEquals("f i r", TextMatch.normalize("F·I·R"))
+        assertEquals(TextMatch.normalize("F.I.R"), TextMatch.normalize("F·I·R"))
+        assertEquals("晴天", TextMatch.normalize("《晴天》"))
+        assertEquals("a b", TextMatch.normalize("A—B"))
+        assertEquals("a b", TextMatch.normalize("A＋B"))
+        assertEquals("a b", TextMatch.normalize("A★B"))
+    }
+
     /** 空串归一化后仍是空串，不应抛异常。 */
     @Test
     fun `empty input is safe`() {

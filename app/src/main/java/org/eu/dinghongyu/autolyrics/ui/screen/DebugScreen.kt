@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.eu.dinghongyu.autolyrics.data.TrackInfo
-import org.eu.dinghongyu.autolyrics.lyric.Candidate
 import org.eu.dinghongyu.autolyrics.lyric.LyricEngine
 import org.eu.dinghongyu.autolyrics.lyric.LyricRepository
 import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
@@ -93,7 +92,7 @@ fun DebugScreen(modifier: Modifier = Modifier) {
     var durationSec by remember { mutableStateOf(((track?.durationMs ?: 0L) / 1000).toString()) }
     var sourceId by remember { mutableStateOf(LyricRepository.allSources.first().id) }
     var loading by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<Pair<Candidate, Double>>>(emptyList()) }
+    var results by remember { mutableStateOf<List<LyricRepository.DebugSearchHit>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     // 播放中的歌变化时，把查询框同步成当前曲目，省去手输
@@ -301,11 +300,10 @@ fun DebugScreen(modifier: Modifier = Modifier) {
                 .heightIn(max = 420.dp)
                 .padding(top = 6.dp)
         ) {
-            itemsIndexed(results) { _, pair ->
-                val (candidate, score) = pair
+            itemsIndexed(results) { _, hit ->
+                val candidate = hit.candidate
                 CandidateCard(
-                    candidate = candidate,
-                    score = score,
+                    hit = hit,
                     onUseCandidate = { applyOverride(trackKey, candidate.sourceId, candidate.id) },
                 )
             }
@@ -412,10 +410,11 @@ fun DebugScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun CandidateCard(
-    candidate: Candidate,
-    score: Double,
+    hit: LyricRepository.DebugSearchHit,
     onUseCandidate: () -> Unit,
 ) {
+    val candidate = hit.candidate
+    val score = hit.score
     // v1.13.8：门槛从 0.55 改为读 LyricRepository.minAcceptScore（0.70）——
     // 它同时是「进候选池」的底线与八轮递降的最后一档，两者必须一致。
     val good = score >= LyricRepository.minAcceptScore
@@ -457,6 +456,43 @@ private fun CandidateCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // v1.20.5：评分拆解（与 CandidateMatcher.scoreParts 同源，显示的就是真实总分公式）
+        val breakdown = if (hit.durationKnown) {
+            tr(
+                "拆解：歌名 %.2f×0.55 + 歌手 %.2f×0.25 + 时长 %.2f×0.20（差 %.1fs）",
+                "Breakdown: title %.2f×0.55 + artist %.2f×0.25 + duration %.2f×0.20 (Δ%.1fs)",
+                "拆解：歌名 %.2f×0.55 + 歌手 %.2f×0.25 + 時長 %.2f×0.20（差 %.1fs）",
+            ).format(
+                hit.titleSim,
+                hit.artistSim,
+                hit.durationSim,
+                (hit.durationDiffMs ?: 0L) / 1000.0,
+            )
+        } else {
+            tr(
+                "拆解：歌名 %.2f×0.6875 + 歌手 %.2f×0.3125（时长未知，权重归一）",
+                "Breakdown: title %.2f×0.6875 + artist %.2f×0.3125 (duration unknown, weights renormalized)",
+                "拆解：歌名 %.2f×0.6875 + 歌手 %.2f×0.3125（時長未知，權重歸一）",
+            ).format(hit.titleSim, hit.artistSim)
+        }
+        Text(
+            breakdown,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        )
+        hit.viaAlias?.let { alias ->
+            val guardState = if (hit.aliasAccepted) {
+                tr("护栏通过", "guard passed", "護欄通過")
+            } else {
+                tr("护栏未过，按原名", "guard failed, scored by original", "護欄未過，按原名")
+            }
+            Text(
+                tr("别名召回：$alias · $guardState", "Via alias: $alias · $guardState", "別名召回：$alias · $guardState"),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hit.aliasAccepted) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("得分 %.3f", "Score %.3f", "分數 %.3f").format(score),

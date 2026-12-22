@@ -46,8 +46,11 @@ import org.eu.dinghongyu.autolyrics.util.TextMatch
  * 1. `viaAlias` 非空（该候选确实是由这个别名变体召回的）；
  * 2. 候选歌手的归一化名与别名的归一化名相等或互为包含（候选为多艺人时
  *    任一段匹配也算，见 [aliasGuardMatches]）；
- * 3. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99），且时长两边都有并差 ≤ [ALIAS_DURATION_TOLERANCE_MS]
- *    或两边都没有时长。
+ * 3. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99），且时长满足以下之一：
+ *    - 两边都有时长且差 ≤ [ALIAS_DURATION_TOLERANCE_MS]（2 秒）；
+ *    - 两边都没有时长；
+ *    - v1.20.5：只有一边有时长，但候选歌手（或其中一段）归一化后与别名**完全相等**
+ *      （真正同一个人，缺失时长不作为拒绝理由；仅包含关系不放行）。
  *
  * 抬分算法（v1.20.5 修正）：
  *
@@ -97,7 +100,8 @@ object CandidateMatcher {
      *    证明这个候选确实与用户填的那个别名对得上，而不是碰巧搜到；
      * 2. 歌名相似度 ≥ [ALIAS_TITLE_MIN]（0.99）：基本要求一字不差；
      * 3. 时长：两边都已知时差 ≤ [ALIAS_DURATION_TOLERANCE_MS]（2 秒），
-     *    或两边都未知。只有一边未知 → 不放行（没有可核对的信息）。
+     *    或两边都未知。v1.20.5：只有一边未知时，仅当候选歌手（或其中一段）
+     *    归一化后与别名完全相等才放行（缺时长又只靠包含关系，信息不足）。
      *
      * 单独暴露成 internal 纯函数，是为了让测试直接锁住每一条护栏的边界
      * （尤其是「任一条不满足必须拒」——只用总分断言会漏掉互相抵消）。
@@ -125,7 +129,22 @@ object CandidateMatcher {
         return when {
             bothKnown -> kotlin.math.abs(track.durationMs - c.durationMs) <= ALIAS_DURATION_TOLERANCE_MS
             bothUnknown -> true
-            else -> false
+            // v1.20.5：只有一边有时长 —— 只有候选歌手确实就是别名（或其中一段）
+            // 才放行；仅包含关系不接受（没有时长可核对，证据不足）。
+            else -> aliasIsExactSinger(aliasN, candN, c)
+        }
+    }
+
+    /**
+     * v1.20.5：候选歌手是否**完全就是**别名。
+     *
+     * 整串归一化相等，或多艺人候选的某一段归一化相等（如候选
+     * 「Eric周兴哲 / 张三」的段「Eric周兴哲」）。只做相等，不做包含。
+     */
+    private fun aliasIsExactSinger(aliasN: String, candN: String, c: Candidate): Boolean {
+        if (aliasN == candN) return true
+        return ArtistAliases.artistSegments(c.artist).any { seg ->
+            TextMatch.normalize(seg, isArtist = true) == aliasN
         }
     }
 
@@ -143,6 +162,22 @@ object CandidateMatcher {
         )
 
     /**
+     * v1.20.5：一次评分的拆解（调试页展示用）。
+     *
+     * [durationKnown] 为 false 表示任一方时长缺失：此时 `durationSim` 只是
+     * `durationScore` 的中性 0.5，不参与加权（权重归一到歌名/歌手）。
+     * [artistSim] 是**已包含别名通道结果**的最终歌手项（不是原始直接相似度）。
+     */
+    internal data class ScoreParts(
+        val titleSim: Double,
+        val artistSim: Double,
+        val durationSim: Double,
+        val durationKnown: Boolean,
+        val aliasAccepted: Boolean,
+        val total: Double,
+    )
+
+    /**
      * 综合匹配度：标题权重最高，歌手次之，时长做校验。
      *
      * @param viaAlias v1.20.4：该候选由哪个别名变体召回（`null` / 默认 = 普通路径）。
@@ -150,7 +185,16 @@ object CandidateMatcher {
      *   （`max(直接相似度, 0.95, 别名与候选歌手相似度)`；归一化相等时为 1.0）；
      *   其余情况行为与改前完全一致。
      */
-    fun score(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double {
+    fun score(track: TrackInfo, c: Candidate, viaAlias: String? = null): Double =
+        scoreParts(track, c, viaAlias).total
+
+    /**
+     * v1.20.5：[score] 的唯一实现，同时产出拆解数据（调试页显示分数来源）。
+     *
+     * 拆成一份而不是「score 一套、拆解再写一套」：两份逻辑一旦漂移，
+     * 调试页会展示一个与真实选择不一致的公式 —— 那比没有拆解更误导。
+     */
+    internal fun scoreParts(track: TrackInfo, c: Candidate, viaAlias: String? = null): ScoreParts {
         val title = TextMatch.similarity(
             TextMatch.normalize(track.title),
             TextMatch.normalize(c.title),
@@ -159,11 +203,12 @@ object CandidateMatcher {
             TextMatch.normalize(track.artist, isArtist = true),
             TextMatch.normalize(c.artist, isArtist = true),
         )
-        val artist = if (viaAlias != null && aliasGuardMatches(track, c, viaAlias)) {
+        var artist = directArtist
+        var aliasAccepted = false
+        if (viaAlias != null && aliasGuardMatches(track, c, viaAlias)) {
+            aliasAccepted = true
             // v1.20.5：候选歌手 == 别名（归一化相等）给满分 1.0；包含关系仍由 0.95 兜底。
-            maxOf(directArtist, ALIAS_ARTIST_FLOOR, aliasArtistSimilarity(viaAlias, c))
-        } else {
-            directArtist
+            artist = maxOf(directArtist, ALIAS_ARTIST_FLOOR, aliasArtistSimilarity(viaAlias, c))
         }
         val duration = TextMatch.durationScore(track.durationMs, c.durationMs)
         // ⭐ v1.19.72（第四阶段·时长缺失修复）：时长未知时**重新归一化权重**。
@@ -191,11 +236,20 @@ object CandidateMatcher {
         //
         // 「有时长但不匹配」的情况**不变**——那是有信息的负面证据，必须扣分。
         val durationKnown = track.durationMs > 0 && c.durationMs > 0
-        if (!durationKnown) {
+        val total = if (!durationKnown) {
             val denom = W_TITLE + W_ARTIST
-            return (W_TITLE / denom) * title + (W_ARTIST / denom) * artist
+            (W_TITLE / denom) * title + (W_ARTIST / denom) * artist
+        } else {
+            W_TITLE * title + W_ARTIST * artist + W_DURATION * duration
         }
-        return W_TITLE * title + W_ARTIST * artist + W_DURATION * duration
+        return ScoreParts(
+            titleSim = title,
+            artistSim = artist,
+            durationSim = duration,
+            durationKnown = durationKnown,
+            aliasAccepted = aliasAccepted,
+            total = total,
+        )
     }
 
     /**
