@@ -85,8 +85,9 @@ class ArtistAliasVariantsTest {
             ArtistAliases.variantsWithAlias("A，周兴哲", userAlias)
                 .single().artist,
         )
+        // 原串没有空格：替换只动命中段，不额外补空格
         assertEquals(
-            "Eric周兴哲 & 张三",
+            "Eric周兴哲&张三",
             ArtistAliases.variantsWithAlias("周兴哲&张三", userAlias)
                 .single().artist,
         )
