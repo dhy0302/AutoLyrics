@@ -29,6 +29,53 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.10 · build301
+
+### Line-lyric score −0.01, debug-page lyric kind labels, 1.5 s drag hold / 逐行歌词扣 0.01 分、调试页标注逐字/逐行、拖动松手后 1.5 秒再跳回
+
+**English**
+
+- **Scoring**: word-by-word lyrics keep the existing score; line-by-line lyrics
+  now lose 0.01 from their raw candidate score (`CandidateMatcher.finalScore`).
+  The final score drives both the score ladder and same-round competition:
+  a 1.00 line candidate falls to 0.99 and yields to a 1.00 word candidate (or a
+  0.99 word candidate in the next band); ties go to the word candidate. Fetched
+  line results are cached in the pool so deferring never re-fetches, and a
+  0.70 floor line candidate is not penalized (0.69 would drop out of the last
+  band and could never match). Hit notes and the debug page show only the final
+  score — no penalty explanation is shown.
+- **Debug page**: each search-result card now shows whether that candidate's
+  fetched lyrics are word-by-word / line-by-line (or plain text / no lyrics /
+  fetch failed), and its score is the final score (line candidates −0.01).
+- **Lyric page scroll**: after dragging and releasing (without tapping), the
+  list stays where the user left it for 1.5 s and then jumps straight back to
+  the currently playing line — even if playback entered the next line during
+  those 1.5 s. Tapping a line jumps to it immediately and is not bound by the
+  1.5 s hold. The old 350 ms snap-back and 3 s suppression were removed.
+- Tests: new selector cases cover 1.00 line vs 1.00 word in one round, 1.00 line
+  vs 0.99 word across rounds, sole line candidate hitting in the next band with
+  a 0.99 final-score note and no re-fetch, and the 0.70 floor exemption. Existing
+  tests that asserted a line LRC hit at 1.00 were updated to the new rule.
+
+**中文**
+
+- **打分**：逐字歌词打分规则不变；逐行歌词在原候选分上减 0.01
+  （`CandidateMatcher.finalScore`）。最终分同时用于阈值轮次与同轮竞争：
+  1.00 的逐行扣成 0.99 后让位给 1.00 的逐字（以及下一档 0.99 的逐字），同分归
+  逐字。逐行取词结果缓存在候选池里，延后一轮不重复请求；入池底线 0.70 的
+  逐行不扣（0.69 会掉出最后一档导致永远取不到）。命中记录与调试页只显示最终
+  分，不显示扣分原因。
+- **调试页**：搜索结果卡片标出该候选实际取到的歌词是逐字 / 整行（或纯文本 /
+  无歌词 / 取词失败），显示的分数即最终分（逐行已减 0.01）。
+- **歌词页滚动**：拖动歌词并松手（未点击）后 1.5 秒内停在用户拖到的位置；
+  即使这 1.5 秒内播放进入下一句也不动，1.5 秒到立即跳回正在播放行。点击某行
+  立即跳过去，不受 1.5 秒约束。原 350ms 松手回位与 3 秒抑制已移除。
+- **测试**：新增用例覆盖同轮 1.00 逐行 vs 1.00 逐字、跨轮 1.00 逐行 vs 0.99
+  逐字、仅逐行在下一档命中（记录显示 0.99 且不重复取词）、0.70 底线豁免；原有
+  「逐行 LRC 在 1.00 档命中」的断言按新规则更新。
+
+---
+
 ## v1.20.9 · build300
 
 ### Match line-mode active lyric brightness to sung karaoke words in both themes / 逐行当前行亮度与颜色对齐逐字已擦过的字（白天/夜间均适用）

@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,9 +102,17 @@ import org.eu.dinghongyu.autolyrics.ui.theme.resolveSolidLyricColor
 import org.eu.dinghongyu.autolyrics.ui.theme.resolveTranslucentLyricColor
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** 手动滑动歌词后，暂停自动跟随的时长。 */
-private const val FOLLOW_RESUME_DELAY_MS = 3_000L
+/**
+ * 手动拖动歌词并松手后，暂停自动跟随、**不**跳回正在播放行的时长（v1.20.10）。
+ *
+ * 用户明确要求 1.5 秒：拖完刚放手时常常恰好进入下一句，旧版（以及更早的
+ * 松手回位）会立刻把列表拽回当前行，没有点击其它行的机会。现在松手后
+ * 1.5s 内完全停在用户拖到的位置，时间到立即跳回正在播放行。
+ * 点击某行走点击分支（见 [AppleLyricList] 的 onSeek），不受这 1.5s 约束。
+ */
+private const val DRAG_HOLD_MS = 1_500L
 
 /**
  * v1.19.42：「暂停时冻结背景动画」的确认时长。
@@ -113,16 +122,6 @@ private const val FOLLOW_RESUME_DELAY_MS = 3_000L
  * 背景在正常播放中反复卡住；真暂停 2 秒后画面停下，间隙不受影响。
  */
 private const val PAUSE_FREEZE_DELAY_MS = 2_000L
-
-/**
- * v1.10.0：松手后等多久再把当前行吸回中线。
- *
- * 必须留出这段时间——抬手瞬间 fling 惯性还在跑，
- * 这时候调 scrollToItem 会和惯性动画抢滚动控制权，
- * 结果是「刚松手就被弹一下」，比不回位还糟。
- * 350ms 是在 60Hz 触控设备上实测手感与稳定性的折中值。
- */
-private const val SETTLE_AFTER_DRAG_MS = 350L
 
 /** 当前行相对普通行的字号放大倍数，与 AppleLyricLine 里的 1.18f 必须一致。 */
 private const val ACTIVE_FONT_SCALE = 1.18f
@@ -869,7 +868,8 @@ lyricColor: Color,
  * 淡出边缘用离屏合成 + [BlendMode.DstIn] 实现（真 alpha 淡出，露出流体背景），
  * 而不是叠一层黑色渐变——黑渐变在彩色背景上会呈现为一个突兀的深色矩形。
  *
- * 跟随策略：默认平滑跟随、手动拖动即停、松手后 [FOLLOW_RESUME_DELAY_MS] 内不跟随。
+ * 跟随策略：默认平滑跟随、手动拖动即停、松手后 [DRAG_HOLD_MS]（1.5s）内不跟随，
+ * 到点立即跳回正在播放行；点击某行则立即跳过去（不受 1.5s 约束）。
  */
 @Composable
 private fun AppleLyricList(
@@ -917,12 +917,13 @@ onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
 val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     // v1.19.53 的原始设计：不在每个 item 里订阅（否则每行各建一个
     // snapshot 观察者、几十份冗余订阅）；v1.19.70 进一步把它提到
     // 父层参数，彻底去掉这里的重复订阅。
     val lyricTextAlign = if (centered) TextAlign.Center else TextAlign.Start
     val dragging by listState.interactionSource.collectIsDraggedAsState()
-    var suppressUntil by remember { mutableLongStateOf(0L) }
+    var holdUntil by remember { mutableLongStateOf(0L) }
     var wasDragging by remember { mutableStateOf(false) }
 
     /**
@@ -975,26 +976,24 @@ val listState = rememberLazyListState()
      */
     val rootViewHeight = LocalView.current.rootView.height
 
-    // v1.10.0：松手信号。松手时 +1，作为「归位 effect」的 key。
-//
-// 为什么不用 dragging 本身当 key：dragging 在**整个拖动过程中**都是 true，
-// 用它当 key 时 effect 只在拖动开始/结束各跑一次，中间无法区分；
-// 而"拖动中"恰恰是我们最不该抢滚动的时候。
-// 递增的计数器把"拖动中"整段跳过，只在松手那一帧产生一次变化。
-//
-// 为什么不用 wasDragging 直接当条件：那样正确性就依赖
-// 「谁先执行」——两个 effect 同时以 dragging 为 key 时，
-// 谁先写 wasDragging 会决定另一个读到 true 还是 false。
-// 拆成信号量后两个 effect 的 key 完全解耦，不存在这种时序耦合。
-var settleSignal by remember { mutableIntStateOf(0) }
+    // v1.20.10：松手信号。松手时 +1，作为「回位/跟随 effect」的 key。
+    //
+    // 为什么不用 dragging 本身当 key：dragging 在**整个拖动过程中**都是 true，
+    // 用它当 key 时 effect 只在拖动开始/结束各跑一次。
+    // 为什么**不**把 holdUntil 放进 key：点击某行会把 holdUntil 清 0，
+    // 若它是 key，effect 会立刻重启并先滚回旧 index；releaseSignal
+    // 只在松手这一帧变化，语义干净。
+    // 为什么不用 wasDragging 直接当条件：那样正确性就依赖两个 effect
+    // 「谁先执行」，拆成信号量后 key 完全解耦。
+    var releaseSignal by remember { mutableIntStateOf(0) }
 
-LaunchedEffect(dragging) {
-    if (wasDragging && !dragging) {
-        suppressUntil = SystemClock.elapsedRealtime() + FOLLOW_RESUME_DELAY_MS
-        settleSignal++
+    LaunchedEffect(dragging) {
+        if (wasDragging && !dragging) {
+            holdUntil = SystemClock.elapsedRealtime() + DRAG_HOLD_MS
+            releaseSignal++
+        }
+        wasDragging = dragging
     }
-    wasDragging = dragging
-}
 
 // v1.10.0：当前行滚到**屏幕垂直居中**。
 //
@@ -1172,61 +1171,43 @@ BoxWithConstraints(
      * 于是**松手那一刻没有任何东西去重新对齐**——歌词就永远停在用户拖到的位置。
      * 表现是"手动翻几句之后就再也回不到当前行了"。
      *
-     * ## 现在的做法
+     * ## v1.20.10 的做法
      *
-     * 分成两个职责清晰的 effect：
-     * 1. **松手归位**（`settleBack`）：只在 `dragging: true→false` 的瞬间跑一次，
-     *    等 [FOLLOW_RESUME_DELAY_MS] 让手势惯性停下，然后**无动画**吸附到中线。
-     *    用 scrollToItem 而非 animateScrollToItem —— 用户已经松手了，
-     *    再放一段动画会显得"还在动"。
-     * 2. **随歌跟随**（`index`/`fontSize` 变化时）：当前行变了才平滑滚过去。
-     *    拖动期间不跑（由 suppressUntil 兜底），否则会和手势打架。
+     * 合并成一个 effect，规则按用户明确要求：
+     * 1. **松手（未点击）后 1.5s（[DRAG_HOLD_MS]）内不跳回正在播放行**：
+     *    期间即使歌曲自然进入下一句，也停在用户拖到的位置；
+     * 2. **1.5s 到立刻跳回**当时正在播放的那一行（[latestIndex]）；
+     * 3. **点击某行立即跳过去**，不受 1.5s 约束 —— 点击把 holdUntil 清 0，
+     *    并在 onSeek 里直接滚到被点行（见下方 itemsIndexed）。
+     *
+     * `releaseSignal` 让松手这一帧必然重启 effect；`holdUntil` 不进 key，
+     * 避免点击清 0 时先滚回旧 index。拖动中直接让位（latestDragging），
+     * 等松手后由新的 releaseSignal 重新接管。
+     * centerTopPadding 进 key 的原因（v1.12.1）：它会因为权限卡显隐 /
+     * 精简模式切换 / 窗口尺寸变化而改变，而这些变化**不改变 index**，
+     * 若不在 key 里，contentPadding 已经偏移了、滚动位置却还停在旧目标上。
      */
-    // 1) 松手归位
-    //
-    // key 是 settleSignal 而非 index：只由松手驱动，不会被随歌跟随重启。
-    // index 用 rememberUpdatedState 读最新值而不进 key ——
-    // 进了 key 就会每行歌词推进一次都重启本 effect、重新 delay 350ms，
-    // 既拖慢归位又会跟下面的随歌跟随抢滚动。
     val latestIndex by rememberUpdatedState(index)
     val latestDragging by rememberUpdatedState(dragging)
-    LaunchedEffect(settleSignal) {
-        if (settleSignal == 0) return@LaunchedEffect
-        // 抬手后等 fling 惯性彻底停下再吸附，否则会和惯性动画抢滚动。
-        delay(SETTLE_AFTER_DRAG_MS)
-        // 这 350ms 里用户可能又开始拖了，那就别抢。
-        if (latestDragging) return@LaunchedEffect
-        runCatching {
-            listState.scrollToItem(latestIndex.coerceAtLeast(0), alignOffsetPx)
-        }
-    }
-
-    // 2) 随歌跟随
-    //
-    // 依赖 `suppressUntil` 这个 key 是关键：它是**毫秒时间戳**，
-    // 每次松手都会变，于是 effect 必然重启、重新走一遍 delay，
-    // 天然实现了"松手后 3 秒内不打扰用户"。
-    // 若只把 index 当 key，松手瞬间不会有任何 effect 跑，
-    // 随歌跟随就会立刻把用户刚拖走的位置拽回去。
-    // centerTopPadding 进key 的原因（v1.12.1）：它会因为
-    // 权限卡显隐 / 精简模式切换 / 窗口尺寸变化而改变，
-    // 而这些变化**不改变 index**，若不在 key 里，
-    // contentPadding 已经偏移了、滚动位置却还停在旧目标上。
-    LaunchedEffect(index, lines.size, suppressUntil, alignOffsetPx, centerTopPadding) {
+    LaunchedEffect(index, lines.size, releaseSignal, alignOffsetPx, centerTopPadding) {
         if (lines.isEmpty() || index < 0) return@LaunchedEffect
         // 拖动中直接让位。判据用 latestDragging 而不是启动瞬间的 dragging，
-        // 因为 effect 启动到真正执行 scroll 之间可能隔着好几百毫秒。
+        // 因为 effect 启动到真正执行 scroll 之间可能隔着等待时间。
         if (latestDragging) return@LaunchedEffect
-        val wait = suppressUntil - SystemClock.elapsedRealtime()
+        val deadline = holdUntil
+        val wait = deadline - SystemClock.elapsedRealtime()
         if (wait > 0) delay(wait)
-        // delay 完再查一次：等待期间用户可能已经上手拖了。
+        // delay 完再查一次：等待期间用户可能又开始拖了。
         if (latestDragging) return@LaunchedEffect
+        // 点击某行（holdUntil 被清 0）或再次拖动松手（releaseSignal 换新）：
+        // 前者由 onSeek 立即滚到被点行，后者由新 effect 负责，本次作废。
+        if (holdUntil != deadline) return@LaunchedEffect
         runCatching {
             // 用框架自带的 fling+snap 动画（Compose 1.7.5 的
             // animateScrollToItem 内部就是它），切歌跨多行时初速度连续，
             // 观感上像"被磁铁吸过去"。
             listState.animateScrollToItem(
-                index = index.coerceAtLeast(0),
+                index = latestIndex.coerceAtLeast(0),
                 scrollOffset = alignOffsetPx,
             )
         }
@@ -1287,7 +1268,21 @@ BoxWithConstraints(
                 fontSize = fontSize,
                 // v1.19.53：歌词居中开关（设置 → 外观 → 歌词居中显示）
                 textAlign = lyricTextAlign,
-                onSeek = { onSeekTo(line.timeMs) },
+                onSeek = {
+                    // v1.20.10：点击某行**立即**跳过去，不受拖动松手后 1.5s 保持期约束。
+                    // 1) 清掉保持期，让随歌跟随（seek 后 index 变化）不再等待；
+                    // 2) 立刻滚到被点的那一行，不等 seek→index 更新（点当前行 тоже 生效）。
+                    holdUntil = 0L
+                    scope.launch {
+                        runCatching {
+                            listState.animateScrollToItem(
+                                index = i.coerceAtLeast(0),
+                                scrollOffset = alignOffsetPx,
+                            )
+                        }
+                    }
+                    onSeekTo(line.timeMs)
+                },
                 // v1.12.1：把当前行的真实高度报上去，供滚动对齐用。
                 // 只有当前行需要测量——非当前行永远不是对齐目标。
                 onHeightChange = if (active) {

@@ -415,6 +415,14 @@ private fun CandidateCard(
 ) {
     val candidate = hit.candidate
     val score = hit.score
+    // v1.20.10：标出该候选实际取到的歌词是逐字还是整行（取不到则如实标注）。
+    val kindText = when (hit.kind) {
+        LyricRepository.DebugLyricKind.WORD -> tr("逐字", "Word", "逐字")
+        LyricRepository.DebugLyricKind.LINE -> tr("整行", "Line", "整行")
+        LyricRepository.DebugLyricKind.PLAIN -> tr("纯文本", "Plain text", "純文字")
+        LyricRepository.DebugLyricKind.NONE -> tr("无歌词", "No lyrics", "無歌詞")
+        LyricRepository.DebugLyricKind.FAILED -> tr("取词失败", "Fetch failed", "取詞失敗")
+    }
     // v1.13.8：门槛从 0.55 改为读 LyricRepository.minAcceptScore（0.70）——
     // 它同时是「进候选池」的底线与八轮递降的最后一档，两者必须一致。
     val good = score >= LyricRepository.minAcceptScore
@@ -451,8 +459,9 @@ private fun CandidateCard(
         }
         Spacer(Modifier.height(3.dp))
         Text(
-            if (candidate.durationMs > 0) tr("时长 ${candidate.durationMs / 1000}s · id=${candidate.id}", "${candidate.durationMs / 1000}s · id=${candidate.id}", "時長 ${candidate.durationMs / 1000}s · id=${candidate.id}")
-            else tr("时长未知 · id=${candidate.id}", "Duration unknown · id=${candidate.id}", "時長未知 · id=${candidate.id}"),
+            (if (candidate.durationMs > 0) tr("时长 ${candidate.durationMs / 1000}s · id=${candidate.id}", "${candidate.durationMs / 1000}s · id=${candidate.id}", "時長 ${candidate.durationMs / 1000}s · id=${candidate.id}")
+            else tr("时长未知 · id=${candidate.id}", "Duration unknown · id=${candidate.id}", "時長未知 · id=${candidate.id}")) +
+                " · $kindText",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

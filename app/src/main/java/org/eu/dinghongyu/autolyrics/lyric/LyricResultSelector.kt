@@ -25,8 +25,23 @@ internal class SourcePool(
     /** 已尝试过的候选 id，避免同一候选被反复取词。 */
     private val tried = HashSet<String>()
 
+    /**
+     * v1.20.10：已取到但因**逐行扣分后低于本轮阈值**而延后的歌词。
+     * 下一轮直接复用结果，不重复发网络请求。
+     */
+    private val deferredLines = HashMap<String, Lyric>()
+
     fun isUntried(c: Candidate): Boolean = c.id !in tried
     fun markTried(c: Candidate) { tried += c.id }
+
+    /**
+     * 撤销 tried —— 只用于「逐行扣 0.01 后掉出本轮阈值」：
+     * 候选本身没问题（歌词已取到并缓存在 [deferredLines]），下一轮还要参与竞争。
+     */
+    fun untry(c: Candidate) { tried -= c.id }
+
+    fun deferLine(c: Candidate, lyric: Lyric) { deferredLines[c.id] = lyric }
+    fun deferredLine(c: Candidate): Lyric? = deferredLines[c.id]
 }
 
 /**
@@ -51,6 +66,17 @@ internal class SourcePool(
  * 3. **onFetchFailed 触发条件**：抛异常、或源自己报 `failed`
  * 4. **占位歌词**继续试下一个候选，不算命中
  * 5. **取消透传**：`CancellationException` 必须重抛
+ *
+ * ## v1.20.10：逐行歌词在原分上减 0.01
+ *
+ * 逐字歌词打分规则不变；逐行（有时间轴、无逐字）最终分 = 原分 − 0.01
+ * （见 [CandidateMatcher.finalScore]）。它决定两件事：
+ *  - **阈值轮次**：逐行 1.00 扣成 0.99 后不满足 1.00 档，延后到下一档；
+ *    取词结果缓存在 [SourcePool] 里、撤销 tried，下一轮直接复用不重取。
+ *  - **同轮择优**：逐行命中时，若本轮后面还有原分 ≥ 其最终分的候选，
+ *    先不返回、继续扫描，让同分/更高分的逐字候选先胜出；同分归逐字。
+ *  - 命中记录（attempts）与 `DebugSearchHit` 只显示最终分，不解释扣分。
+ *  - 入池底线 0.70 的逐行不扣 0.01（否则 0.69 会掉出最后一档导致永远取不到）。
  *
  * ## 不负责什么
  *
@@ -141,21 +167,40 @@ internal class LyricResultSelector(
         onFetchFailed: () -> Unit,
         onPlainText: (LyricResult) -> Unit,
     ): LyricResult? {
-
+        // v1.20.10：本轮所有可用候选先按「源顺序 → 池内 ranked 顺序」展平。
+        // 逐行扣分后是否能命中，要看队列**后面**还有没有可能胜出的候选，
+        // 所以必须能访问后缀，不能再像旧版那样两层循环里直接 return。
+        val queue = ArrayList<RoundCandidate>()
         for (pool in pools) {
-            val source = pool.source
-            // 本轮只考虑达到本档、且前面几轮没试过的候选。
-            val usable = pool.ranked.filter { it.second >= threshold && pool.isUntried(it.first) }
-            if (usable.isEmpty()) continue
+            for ((cand, sc) in pool.ranked) {
+                if (sc >= threshold && pool.isUntried(cand)) {
+                    queue += RoundCandidate(pool, cand, sc)
+                }
+            }
+        }
+        if (queue.isEmpty()) return null
 
-            for ((cand, sc) in usable) {
+        // 本轮暂存的逐行候选（最终分最高者）。逐字候选一旦出现，只有
+        // 严格更高分的逐行才会胜过它；同分归逐字（避免选中逐行）。
+        var lineBest: PendingHit? = null
+
+        for (idx in queue.indices) {
+            val item = queue[idx]
+            val pool = item.pool
+            val cand = item.candidate
+            val sc = item.score
+            if (!pool.isUntried(cand)) continue
+
+            // 上一轮因逐行扣分掉档而延后的结果：直接复用，不重复发网络请求。
+            var resolved: Lyric? = pool.deferredLine(cand)
+            if (resolved == null) {
                 // 注意：标记必须在取词**之前**。若放在之后，
                 // 取词中途抛异常就会导致同一候选在后续轮次被反复重试，
                 // 每轮都发一次请求——那正是 v1.12.1 修过的浪费。
                 pool.markTried(cand)
 
                 val fetched = try {
-                    source.fetch(cand)
+                    pool.source.fetch(cand)
                 } catch (t: Throwable) {
                     // 取消必须放出去，否则切歌后旧歌仍占着 IO。
                     if (t is CancellationException) throw t
@@ -163,7 +208,7 @@ internal class LyricResultSelector(
                     // 「没歌词」写进负缓存三天。
                     onFetchFailed()
                     attempts += failed(
-                        source,
+                        pool.source,
                         tr(
                             "取词失败(${cand.title})：${t.message}",
                             "Fetch failed (${cand.title}): ${t.message}",
@@ -178,7 +223,7 @@ internal class LyricResultSelector(
                 if (fetched.failed) {
                     onFetchFailed()
                     attempts += failed(
-                        source,
+                        pool.source,
                         tr(
                             "《${cand.title}》取词请求失败",
                             "Fetch request failed for ${cand.title}",
@@ -191,7 +236,7 @@ internal class LyricResultSelector(
                 val raw = fetched.lyric
                 if (raw == null) {
                     attempts += failed(
-                        source,
+                        pool.source,
                         tr(
                             "《${cand.title}》无歌词",
                             "No lyrics for ${cand.title}",
@@ -201,20 +246,20 @@ internal class LyricResultSelector(
                     continue
                 }
 
-                val lyric = parseRaw(raw, source.id)
+                val parsed = parseRawLyric(raw, pool.source.id)
 
                 // v1.19.72（P0-1）：分三种情况处理
                 //
                 // 1. 有**纯文本但无时间轴** → 存为降级候选，继续找更好的
                 // 2. 真占位（暂无歌词 / 纯音乐 / 空） → 跳过
-                // 3. 有时间轴的正常歌词 → 返回（走下面的成功分支）
-                if (lyric.plainText.isNullOrBlank().not()) {
+                // 3. 有时间轴的正常歌词 → 走下面的命中/竞争分支
+                if (parsed.plainText.isNullOrBlank().not()) {
                     // ⭐ v1.19.72 第三轮：纯文本**只回调、不返回**。
                     // 调用方（八轮循环）负责跨轮暂存，保证所有时间轴候选
                     // 都有机会被尝试后才降级。
-                    onPlainText(LyricResult(lyric, source.id, attempts))
+                    onPlainText(LyricResult(parsed, pool.source.id, attempts))
                     attempts += failed(
-                        source,
+                        pool.source,
                         tr(
                             "《${cand.title}》仅纯文本(无时间轴)，暂存为降级",
                             "${cand.title} is plain text (no timeline), kept as fallback",
@@ -225,9 +270,9 @@ internal class LyricResultSelector(
                 }
 
                 // 占位歌词（暂无歌词 / 纯音乐）不算命中，继续试下一个候选
-                if (isPlaceholder(lyric)) {
+                if (isPlaceholder(parsed)) {
                     attempts += failed(
-                        source,
+                        pool.source,
                         tr(
                             "《${cand.title}》仅占位歌词",
                             "${cand.title} only has placeholder lyrics",
@@ -236,47 +281,118 @@ internal class LyricResultSelector(
                     )
                     continue
                 }
+                resolved = parsed
+            }
 
-                val kind = if (lyric.wordLevel) {
-                    tr("逐字", "Word", "逐字")
+            // 显式收窄：Kotlin 不对可空 var 做智能转换。
+            val lyric = resolved ?: continue
+            val wordLevel = lyric.wordLevel
+            val finalScore = CandidateMatcher.finalScore(sc, wordLevel)
+
+            // v1.20.10：逐行扣 0.01 后不够本轮阈值 ⇒ 本轮不算命中。
+            // 结果缓存在池里、撤销 tried，下一轮（阈值更低时）再参与竞争：
+            // 不重新取词、也不算失败（不写 attempts 的 ✗ 记录）。
+            if (!wordLevel && finalScore < threshold) {
+                pool.untry(cand)
+                pool.deferLine(cand, lyric)
+                continue
+            }
+
+            // 队列后面若没有「原分 ≥ 本候选最终分」的候选，就不可能再有胜者。
+            val laterCanBeat = queue.asSequence()
+                .drop(idx + 1)
+                .any { it.score >= finalScore }
+
+            val hit = PendingHit(pool.source, cand, lyric, wordLevel, finalScore)
+            if (wordLevel) {
+                // 逐字：打分规则不变。只有之前暂存的逐行最终分**严格更高**才输给它；
+                // 同分时逐字胜。
+                val best = lineBest
+                return if (best != null && best.finalScore > finalScore) {
+                    finish(best, roundNo, threshold, attempts)
                 } else {
-                    tr("整行", "Line", "整行")
+                    finish(hit, roundNo, threshold, attempts)
                 }
-                attempts += SourceAttempt(
-                    sourceId = source.id,
-                    displayName = source.displayName,
-                    ok = true,
-                    note = tr(
-                        "$kind · 第$roundNo 轮(≥%.2f)命中《${cand.title}》得分 %.2f",
-                        "$kind · round $roundNo (≥%.2f) hit ${cand.title}, score %.2f",
-                        "$kind · 第 $roundNo 輪(≥%.2f)命中《${cand.title}》分數 %.2f",
-                    ).format(threshold, sc),
-                )
-                return LyricResult(lyric, source.id, attempts)
+            }
+
+            // 逐行且本轮达阈值：后面若有能胜过它的候选（例如同为 1.00 的逐字），
+            // 先记下继续扫描；否则它就是本轮最佳，直接命中。
+            if (!laterCanBeat) {
+                val best = lineBest
+                return if (best != null && best.finalScore > finalScore) {
+                    finish(best, roundNo, threshold, attempts)
+                } else {
+                    finish(hit, roundNo, threshold, attempts)
+                }
+            }
+            val bestSoFar = lineBest
+            if (bestSoFar == null || finalScore > bestSoFar.finalScore) {
+                lineBest = hit
             }
         }
-        // 本轮的池与候选都试完，没有时间轴命中。
-        // 纯文本已通过 onPlainText 交给调用方暂存，这里返回 null 表示"本轮无命中"。
-        return null
+
+        val best = lineBest ?: return null
+        return finish(best, roundNo, threshold, attempts)
     }
 
-    /**
-     * 按源声明的原始格式选择解析器。
-     *
-     * 这些格式常量必须用字面量（`RawFormat.QRC` 等），
-     * 不能用 `.name`——R8 混淆后 name 会变。
-     */
-    private fun parseRaw(raw: RawLyric, sourceId: String): Lyric = when (raw.format) {
-        RawFormat.QRC -> org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
-            .parse(raw.main, raw.translation, sourceId)
-        RawFormat.YRC -> org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
-            .parse(raw.main, raw.translation, sourceId)
-        RawFormat.KRC -> org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
-            .parse(raw.main, raw.translation, sourceId)
-        RawFormat.LRC -> org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
-            .parse(raw.main, raw.translation, sourceId)
+    /** 本轮队列里的一项（池 + 候选 + 候选原分）。 */
+    private class RoundCandidate(
+        val pool: SourcePool,
+        val candidate: Candidate,
+        val score: Double,
+    )
+
+    /** 已确定可命中、尚未写入 attempts 的候选（分数为最终分）。 */
+    private class PendingHit(
+        val source: LyricSource,
+        val candidate: Candidate,
+        val lyric: Lyric,
+        val wordLevel: Boolean,
+        val finalScore: Double,
+    )
+
+    /** 追加命中诊断记录（显示**最终分**，不解释扣分原因）并返回结果。 */
+    private fun finish(
+        hit: PendingHit,
+        roundNo: Int,
+        threshold: Double,
+        attempts: MutableList<SourceAttempt>,
+    ): LyricResult {
+        val kind = if (hit.wordLevel) {
+            tr("逐字", "Word", "逐字")
+        } else {
+            tr("整行", "Line", "整行")
+        }
+        attempts += SourceAttempt(
+            sourceId = hit.source.id,
+            displayName = hit.source.displayName,
+            ok = true,
+            note = tr(
+                "$kind · 第$roundNo 轮(≥%.2f)命中《${hit.candidate.title}》得分 %.2f",
+                "$kind · round $roundNo (≥%.2f) hit ${hit.candidate.title}, score %.2f",
+                "$kind · 第 $roundNo 輪(≥%.2f)命中《${hit.candidate.title}》分數 %.2f",
+            ).format(threshold, hit.finalScore),
+        )
+        return LyricResult(hit.lyric, hit.source.id, attempts)
     }
 
     private fun failed(source: LyricSource, reason: String) =
         SourceAttempt(source.id, source.displayName, false, reason)
+}
+
+/**
+ * 按源声明的原始格式选择解析器（生产取词与调试页共用，避免两处规则漂移）。
+ *
+ * 这些格式常量必须用字面量（`RawFormat.QRC` 等），
+ * 不能用 `.name`——R8 混淆后 name 会变。
+ */
+internal fun parseRawLyric(raw: RawLyric, sourceId: String): Lyric = when (raw.format) {
+    RawFormat.QRC -> org.eu.dinghongyu.autolyrics.lyric.parser.QrcParser
+        .parse(raw.main, raw.translation, sourceId)
+    RawFormat.YRC -> org.eu.dinghongyu.autolyrics.lyric.parser.YrcParser
+        .parse(raw.main, raw.translation, sourceId)
+    RawFormat.KRC -> org.eu.dinghongyu.autolyrics.lyric.parser.KrcParser
+        .parse(raw.main, raw.translation, sourceId)
+    RawFormat.LRC -> org.eu.dinghongyu.autolyrics.lyric.parser.LyricParser
+        .parse(raw.main, raw.translation, sourceId)
 }

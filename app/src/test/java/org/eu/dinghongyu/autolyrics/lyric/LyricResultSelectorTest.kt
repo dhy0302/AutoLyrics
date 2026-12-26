@@ -76,18 +76,22 @@ class LyricResultSelectorTest {
     private fun pool(source: LyricSource, vararg pairs: Pair<String, Double>) =
         SourcePool(source, pairs.map { (id, score) -> cand(id) to score })
 
-    /** 简单可用的 LRC 内容（解析后至少一行）。 */
+    /** 简单可用的 LRC 内容（解析后至少一行，逐行）。 */
     private fun okRaw(text: String = "第一行"): RawLyric =
         RawLyric(format = RawFormat.LRC, main = "[00:01.00]$text", translation = null)
+
+    /** 简单可用的逐字（KRC）内容：逐字分不受 v1.20.10 逐行扣分影响。 */
+    private fun wordRaw(text: String = "第一行"): RawLyric =
+        RawLyric(format = RawFormat.KRC, main = "[1000,2000]<0,500,0>$text", translation = null)
 
     private fun selector() = LyricResultSelector(isPlaceholder = { it.instrumental })
 
     // ---------------- 基本命中 ----------------
 
-    /** 单个候选达到阈值应被取到。 */
+    /** 单个候选达到阈值应被取到（逐字：打分规则不变，1.0 档直接命中）。 */
     @Test
     fun `picks candidate meeting threshold`() = runBlocking {
-        val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
+        val src = FakeLyricSource("s1", responses = mapOf("1" to wordRaw()))
         val pools = listOf(pool(src, "1" to 1.0))
 
         val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
@@ -116,8 +120,8 @@ class LyricResultSelectorTest {
      */
     @Test
     fun `earlier pool wins`() = runBlocking {
-        val first = FakeLyricSource("s1", responses = mapOf("1" to okRaw("A")))
-        val second = FakeLyricSource("s2", responses = mapOf("2" to okRaw("B")))
+        val first = FakeLyricSource("s1", responses = mapOf("1" to wordRaw("A")))
+        val second = FakeLyricSource("s2", responses = mapOf("2" to wordRaw("B")))
         val pools = listOf(pool(first, "1" to 1.0), pool(second, "2" to 1.0))
 
         val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
@@ -269,5 +273,86 @@ class LyricResultSelectorTest {
         val pools = listOf(SourcePool(src, emptyList()))
         assertNull(selector().selectWithFallback(pools, 0.70, 1, mutableListOf<SourceAttempt>()) {}.hit)
         assertTrue("不应发起取词", src.fetched.isEmpty())
+    }
+
+    // ---------------- v1.20.10：逐行扣 0.01、同分优先逐字 ----------------
+
+    /** 最终分：逐字不变；逐行减 0.01；入池底线 0.70 不扣。 */
+    @Test
+    fun `finalScore keeps word score and subtracts 0_01 for line lyrics`() {
+        assertEquals("逐字打分规则不变", 1.0, CandidateMatcher.finalScore(1.0, wordLevel = true), 0.0)
+        assertEquals("逐行原分 1.00 → 0.99", 0.99, CandidateMatcher.finalScore(1.0, wordLevel = false), 1e-9)
+        assertEquals("逐行原分 0.71 → 0.70", 0.70, CandidateMatcher.finalScore(0.71, wordLevel = false), 1e-9)
+        assertEquals(
+            "入池底线 0.70 的逐行不扣（扣成 0.69 会掉出最后一档导致永远取不到）",
+            0.70,
+            CandidateMatcher.finalScore(0.70, wordLevel = false),
+            1e-9,
+        )
+    }
+
+    /** 同源两个 1.00 候选：逐行排前也必须让位给同轮后面的逐字。 */
+    @Test
+    fun `same round line lyric yields to word lyric of equal score`() = runBlocking {
+        val src = FakeLyricSource(
+            "s1",
+            responses = mapOf("line" to okRaw("整行"), "word" to wordRaw("逐字")),
+        )
+        // 刻意让逐行排在同分列前面
+        val pools = listOf(pool(src, "line" to 1.0, "word" to 1.0))
+
+        val r = selector().selectWithFallback(pools, 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        assertNotNull("应命中", r)
+        assertTrue("1.00 档同分时必须选逐字（实际取到整行）", r!!.lyric?.wordLevel == true)
+        assertEquals("应先试逐行（掉档）再试逐字", listOf("line", "word"), src.fetched)
+    }
+
+    /** 逐行 1.00 扣到 0.99：1.00 档不命中、不重复取词，下一档 0.97 优先逐字 0.99。 */
+    @Test
+    fun `line lyric 1_00 is deferred and word lyric 0_99 wins next round`() = runBlocking {
+        val src = FakeLyricSource(
+            "s1",
+            responses = mapOf("line" to okRaw("整行"), "word" to wordRaw("逐字")),
+        )
+        val pools = listOf(pool(src, "line" to 1.0, "word" to 0.99))
+        val sel = selector()
+        val attempts = mutableListOf<SourceAttempt>()
+
+        val round1 = sel.selectWithFallback(pools, 1.0, 1, attempts) {}.hit
+        assertNull("逐行 1.00 扣 0.01 = 0.99 < 1.00，本轮不应命中", round1)
+
+        val round2 = sel.selectWithFallback(pools, 0.97, 2, attempts) {}.hit
+        assertNotNull("下一档应命中", round2)
+        assertTrue("与逐行 0.99 同分时应选逐字", round2!!.lyric?.wordLevel == true)
+        assertEquals("逐行结果应复用缓存，不重复取词", listOf("line", "word"), src.fetched)
+    }
+
+    /** 只有逐行候选时最终仍能命中，且 attempts 显示最终分 0.99。 */
+    @Test
+    fun `only line lyric still hits later with final score`() = runBlocking {
+        val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
+        val pools = listOf(pool(src, "1" to 1.0))
+        val sel = selector()
+        val attempts = mutableListOf<SourceAttempt>()
+
+        assertNull("1.00 档不命中", sel.selectWithFallback(pools, 1.0, 1, attempts) {}.hit)
+        val r = sel.selectWithFallback(pools, 0.97, 2, attempts) {}.hit
+        assertNotNull("0.97 档应命中逐行", r)
+        assertTrue("取到的是整行", r!!.lyric?.wordLevel == false)
+        assertEquals("只取词一次（第二轮用缓存）", listOf("1"), src.fetched)
+        val lastNote = attempts.lastOrNull()?.note.orEmpty()
+        assertTrue("命中记录应显示最终分 0.99：$lastNote", lastNote.contains("0.99"))
+        assertTrue("不应显示扣分原因：$lastNote", !lastNote.contains("扣"))
+    }
+
+    /** 入池底线 0.70 的逐行：不能因扣 0.01 变成 0.69 而永远取不到。 */
+    @Test
+    fun `line lyric at floor 0_70 is still accepted`() = runBlocking {
+        val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
+        val pools = listOf(pool(src, "1" to 0.70))
+
+        val r = selector().selectWithFallback(pools, 0.70, 8, mutableListOf<SourceAttempt>()) {}.hit
+        assertNotNull("底线逐行应仍可命中", r)
+        assertTrue("取到的是整行", r!!.lyric?.wordLevel == false)
     }
 }

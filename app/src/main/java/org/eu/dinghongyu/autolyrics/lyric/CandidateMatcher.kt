@@ -84,6 +84,38 @@ object CandidateMatcher {
     /** 每个源最多留下几个候选。 */
     const val MAX_CANDIDATES_PER_SOURCE: Int = 3
 
+    /**
+     * 逐行（整行）歌词在候选原分上的扣分（v1.20.10）。
+     *
+     * ## 为什么
+     *
+     * 同一首歌常常同时存在「逐字」与「逐行」两份都完全匹配（1.00）的歌词：
+     * 候选匹配分在取词前算，完全看不出格式差异，于是同分时只看源顺序/源
+     * 返回顺序，可能选中逐行 —— 用户看到的是「本来能逐字，却只有整行」。
+     *
+     * 规则：逐字歌词打分不变；逐行歌词（含有时间轴但无逐字时间）最终分
+     * 在原分上减 0.01。1.00 的逐行落到 0.99，会在 1.00 档被延后，
+     * 让同为 1.00 的逐字候选（或下一档 0.99 的逐字）先被选中。
+     */
+    const val LINE_LYRIC_PENALTY: Double = 0.01
+
+    /**
+     * 按歌词格式修正后的**最终分**（v1.20.10）。
+     *
+     * - 逐字：原分不变；
+     * - 逐行：原分 − [LINE_LYRIC_PENALTY]；
+     * - 原分已经等于入池底线（[MIN_ACCEPT_SCORE] = 0.70）的逐行**不再扣**：
+     *   0.70 是最后一档阈值，扣成 0.69 会掉出入池线，让本来可用的歌词
+     *   永远取不到（会被写成负缓存）。0.71 的逐行扣到 0.70 仍能在最后一档命中。
+     *
+     * 只做 `> MIN_ACCEPT_SCORE` 才扣的边界判断，不涉及浮点相等：
+     * 入池分数来自本对象的权重和，0.70 与 `MIN_ACCEPT_SCORE` 同源。
+     */
+    fun finalScore(rawScore: Double, wordLevel: Boolean): Double {
+        if (wordLevel) return rawScore
+        return if (rawScore > MIN_ACCEPT_SCORE) rawScore - LINE_LYRIC_PENALTY else rawScore
+    }
+
     private const val W_TITLE = 0.55
     private const val W_ARTIST = 0.25
     private const val W_DURATION = 0.20

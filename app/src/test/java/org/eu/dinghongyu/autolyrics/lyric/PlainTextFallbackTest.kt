@@ -77,13 +77,13 @@ class PlainTextFallbackTest {
     private fun pool(source: LyricSource, vararg ids: String) =
         SourcePool(source, ids.map { cand(it) to 1.0 })
 
-    /** 有时间轴、行数足够的正常歌词。 */
+    /** 有时间轴、行数足够的正常歌词（逐字：1.00 档即可命中，见 v1.20.10 逐行扣分）。 */
     private fun timelineRaw(): RawLyric = RawLyric(
-        format = RawFormat.LRC,
+        format = RawFormat.KRC,
         main = buildString {
-            appendLine("[00:01.00]第一行歌词")
-            appendLine("[00:05.00]第二行歌词")
-            appendLine("[00:09.00]第三行歌词")
+            appendLine("[1000,3000]<0,1000,0>第一行歌词")
+            appendLine("[5000,3000]<0,1000,0>第二行歌词")
+            appendLine("[9000,3000]<0,1000,0>第三行歌词")
         },
         translation = null,
     )
@@ -258,7 +258,8 @@ class PlainTextFallbackTest {
                 translation = null,
             ),
         ))
-        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        // 逐行原分 1.00 扣 0.01 后为 0.99，在 0.97 档命中（v1.20.10）。
+        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 0.97, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("两行时间轴歌词应命中", result)
         assertEquals(2, result!!.lyric?.lines?.size)
@@ -287,7 +288,8 @@ class PlainTextFallbackTest {
                 translation = null,
             ),
         ))
-        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 1.0, 1, mutableListOf<SourceAttempt>()) {}.hit
+        // 逐行原分 1.00 扣 0.01 后为 0.99，在 0.97 档命中（v1.20.10）。
+        val result = selector().selectWithFallback(listOf(pool(src, "c1")), 0.97, 1, mutableListOf<SourceAttempt>()) {}.hit
 
         assertNotNull("单行非占位文字是有效内容，应命中", result)
         assertEquals("应有一行", 1, result!!.lyric?.lines?.size)

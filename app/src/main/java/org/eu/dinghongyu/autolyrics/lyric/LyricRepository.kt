@@ -755,13 +755,28 @@ object LyricRepository {
         return LyricResult(lyric, source.id, attempts)
     }
 
-    /** 调试页候选：候选本身与它的最终得分。 */
+    /** 调试页候选的歌词形态（对候选实际取词后判定）。 */
+    enum class DebugLyricKind { WORD, LINE, PLAIN, NONE, FAILED }
+
+    /**
+     * 调试页候选：候选本身、它的**最终得分**与歌词形态（v1.20.10）。
+     *
+     * `score` 已按 [CandidateMatcher.finalScore] 修正：逐字不变，逐行 − 0.01；
+     * 卡片只显示最终分，不解释扣分原因。
+     */
     data class DebugSearchHit(
         val candidate: Candidate,
         val score: Double,
+        val kind: DebugLyricKind = DebugLyricKind.NONE,
     )
 
-    /** 调试页用：列出某个源的候选与得分（同时用繁体原词与简体变体检索）。 */
+    /**
+     * 调试页用：列出某个源的候选、最终得分与歌词形态（同时用繁体原词与简体变体检索）。
+     *
+     * v1.20.10：对每个候选实际取一次词来判断「逐字 / 整行 / 纯文本」，
+     * 逐行按规则在原分上减 0.01 后再排序与展示。调试页是手动操作，
+     * 多几次取词换来与生产一致的最终分（取词失败/无歌词的候选不扣分）。
+     */
     suspend fun debugSearch(track: TrackInfo, sourceId: String): List<DebugSearchHit> {
         val source = allSources.firstOrNull { it.id == sourceId } ?: return emptyList()
         // v1.20.5：与生产同一份设置快照（别名表不再直读全局 SettingsStore）。
@@ -771,9 +786,17 @@ object LyricRepository {
                 val outcome = source.searchMerged(track, userAliases)
                 val hits = outcome.candidates.map { c ->
                     val via = outcome.aliasByCandidate[candidateKey(c)]
-                    DebugSearchHit(candidate = c, score = scoreMerged(track, c, via))
+                    val rawScore = scoreMerged(track, c, via)
+                    val kind = probeLyricKind(source, c)
+                    val finalScore = when (kind) {
+                        DebugLyricKind.WORD -> rawScore
+                        DebugLyricKind.LINE -> CandidateMatcher.finalScore(rawScore, wordLevel = false)
+                        // 纯文本 / 无歌词 / 取词失败不是逐行时间轴歌词，不扣分。
+                        else -> rawScore
+                    }
+                    DebugSearchHit(candidate = c, score = finalScore, kind = kind)
                 }
-                // 与生产同一排序：得分降序 → |Δ时长| 升序 → 原顺序。
+                // 与生产同一排序：最终得分降序 → |Δ时长| 升序 → 原顺序。
                 val order = CandidateMatcher.rankByScoreAndDuration(
                     track,
                     hits.map { it.candidate to it.score },
@@ -785,6 +808,29 @@ object LyricRepository {
             } catch (_: Throwable) {
                 emptyList()
             }
+        }
+    }
+
+    /**
+     * 判定一条候选的歌词形态：复用生产的 [parseRawLyric] 与 [LyricQuality]，
+     * 不另写一套解析规则。取消必须透传（否则调试页搜索无法取消）。
+     */
+    private suspend fun probeLyricKind(source: LyricSource, c: Candidate): DebugLyricKind {
+        val fetched = try {
+            source.fetch(c)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return DebugLyricKind.FAILED
+        }
+        if (fetched.failed) return DebugLyricKind.FAILED
+        val raw = fetched.lyric ?: return DebugLyricKind.NONE
+        val lyric = parseRawLyric(raw, source.id)
+        return when {
+            LyricQuality.isPlaceholder(lyric) -> DebugLyricKind.NONE
+            LyricQuality.isPlainTextFallback(lyric) -> DebugLyricKind.PLAIN
+            lyric.wordLevel -> DebugLyricKind.WORD
+            else -> DebugLyricKind.LINE
         }
     }
 
