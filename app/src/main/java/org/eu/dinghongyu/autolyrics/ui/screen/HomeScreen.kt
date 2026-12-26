@@ -95,6 +95,7 @@ import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumColors
 import org.eu.dinghongyu.autolyrics.ui.components.rememberAlbumCover
 import org.eu.dinghongyu.autolyrics.util.Permissions
 import org.eu.dinghongyu.autolyrics.ui.theme.LYRIC_DIM_ALPHA
+import org.eu.dinghongyu.autolyrics.ui.theme.activeLineAlphaMatchingSungWords
 import org.eu.dinghongyu.autolyrics.ui.theme.resolveGlassColor
 import org.eu.dinghongyu.autolyrics.ui.theme.resolveSolidLyricColor
 import org.eu.dinghongyu.autolyrics.ui.theme.resolveTranslucentLyricColor
@@ -1415,8 +1416,14 @@ LaunchedEffect(isActive) {
 //
 // 逐字路径不经过这里：它自己在 [LyricText] 里用 `highlightColor` 与
 // `dimColor` 区分行内已唱/未唱（见下方 karaoke 分支）。
-val baseColor = if (isActive) highlightColor
-    else highlightColor.copy(alpha = highlightColor.alpha * LYRIC_DIM_ALPHA)
+// v1.20.9：整行当前行对齐「逐字已擦过的字」。
+// 逐字路径在 dimColor 底层上再叠一层 highlightColor，等效 alpha 见
+// activeLineAlphaMatchingSungWords；非当前行仍走原来的 dim × 整行 alpha。
+val baseColor = if (isActive) {
+    highlightColor.copy(alpha = activeLineAlphaMatchingSungWords(highlightColor.alpha))
+} else {
+    highlightColor.copy(alpha = highlightColor.alpha * LYRIC_DIM_ALPHA)
+}
 val lineHeight = (lineFontSize.value * 1.30f).sp
 val karaoke = wordByWord && isActive && line.words.isNotEmpty()
 

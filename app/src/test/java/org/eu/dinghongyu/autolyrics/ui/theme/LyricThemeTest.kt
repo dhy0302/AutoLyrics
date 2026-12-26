@@ -466,4 +466,80 @@ class LyricThemeTest {
             luminance(light) < luminance(dark),
         )
     }
+
+    // ==================== v1.20.9：整行当前行对齐逐字已擦过的字 ====================
+
+    /**
+     * ⭐⭐ 整行当前行的等效 alpha 必须等于「dimColor 底层 + highlightColor 上层」
+     * 的源-over 合成 alpha，且白天/夜间两套模式都成立。
+     *
+     * 逐字路径在 `LyricText` 里画两层同 RGB 半透明文字；整行原本只画一层
+     * `highlightColor`，所以看起来偏淡。改前本函数若不存在（直接用 a），
+     * 这条断言会立刻失败（a < a + a×0.45×(1−a)）。
+     */
+    @Test
+    fun `active line alpha equals two-layer sung words composite`() {
+        for (a in listOf(0f, 0.25f, 0.5f, 0.6f, 0.75f, 1f)) {
+            val expected = a + (a * LYRIC_DIM_ALPHA) * (1f - a)
+            assertEquals(
+                "alpha=$a：应等于两层源-over 合成",
+                expected,
+                activeLineAlphaMatchingSungWords(a),
+                0.00001f,
+            )
+            assertTrue(
+                "alpha=$a：增强后不能比原 alpha 更淡",
+                activeLineAlphaMatchingSungWords(a) >= a - 0.00001f,
+            )
+        }
+        assertEquals(0f, activeLineAlphaMatchingSungWords(0f), 0.00001f)
+        assertEquals(1f, activeLineAlphaMatchingSungWords(1f), 0.00001f)
+    }
+
+    /**
+     * ⭐⭐⭐ 真实像素等价：把「单层增强色」和「双层叠加」都合成到同一背景上，
+     * 白天（亮底黑字）与夜间（暗底白字）逐通道差必须 ≤2（仅整数取整误差）。
+     *
+     * 这条能区分"只把 alpha 设成 1"之类的错误修法：那种修法在暗底白字上
+     * 会过亮、在亮底黑字上会过硬，与逐字已擦过的字并不等价。
+     */
+    @Test
+    fun `active line matches sung words on both light and dark backgrounds`() {
+        val cases = listOf(
+            "夜间（暗棕）" to 0xFF5A4528.toInt(),
+            "夜间（暗蓝）" to 0xFF173A5C.toInt(),
+            "白天（亮米白）" to 0xFFF2EFEA.toInt(),
+            "白天（亮灰）" to 0xFFD8DDE2.toInt(),
+        )
+        for ((label, bg) in cases) {
+            val t = resolveTranslucentLyricColor(bg, isDarkTheme = label.startsWith("夜间"))
+            val rgb = t and 0x00FFFFFF
+            val hiA = (t ushr 24) and 0xFF
+            val dimA = (hiA * LYRIC_DIM_ALPHA).toInt()
+            val outA = (activeLineAlphaMatchingSungWords(hiA / 255f) * 255f).toInt()
+            val bgArr = intArrayOf((bg shr 16) and 0xFF, (bg shr 8) and 0xFF, bg and 0xFF)
+
+            // 逐字已擦过的字：底层 dimColor + 上层 highlightColor
+            val under = ContrastColor.compositeOver(rgb, dimA, bgArr)
+            val twoLayer = ContrastColor.compositeOver(
+                rgb, hiA,
+                intArrayOf((under shr 16) and 0xFF, (under shr 8) and 0xFF, under and 0xFF),
+            )
+            // 整行当前行：单层等效色
+            val oneLayer = ContrastColor.compositeOver(rgb, outA, bgArr)
+
+            for ((name, shift) in listOf("R" to 16, "G" to 8, "B" to 0)) {
+                val a = (twoLayer shr shift) and 0xFF
+                val b = (oneLayer shr shift) and 0xFF
+                assertTrue(
+                    "$label $name 通道不等价：双层=$a，单层增强=$b",
+                    kotlin.math.abs(a - b) <= 2,
+                )
+            }
+            assertTrue(
+                "$label：整行增强后应比原来的单层 highlightColor 更浓（hi=$hiA, out=$outA）",
+                outA > hiA,
+            )
+        }
+    }
 }

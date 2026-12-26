@@ -29,6 +29,42 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.9 · build300
+
+### Match line-mode active lyric brightness to sung karaoke words in both themes / 逐行当前行亮度与颜色对齐逐字已擦过的字（白天/夜间均适用）
+
+**English**
+
+- In word-by-word mode, `LyricText` draws two translucent layers of the same RGB
+  (a full-line `dimColor` base plus a clipped `highlightColor` layer over sung
+  words). Line-by-line lyrics drew only a single `highlightColor` layer, so the
+  active line looked dimmer / less saturated than already-sung karaoke words.
+- Added `activeLineAlphaMatchingSungWords` (`a + a × 0.45 × (1 − a)`), the exact
+  source-over equivalent of those two layers, and applied it to the active
+  line-only path in both the in-app lyric page (`HomeScreen`) and the floating
+  overlay (`OverlayContent`). The word-by-word path and inactive rows are
+  untouched, so no extra draw layers or per-frame cost are added.
+- Because the formula depends only on alpha, it aligns both themes
+  automatically: translucent white on dark backgrounds and translucent black on
+  light backgrounds, as well as user-picked custom text colors. Two new unit
+  tests verify pixel equivalence against the two-layer composite on both dark
+  and light backgrounds.
+
+**中文**
+
+- 逐字模式下 `LyricText` 是两层同 RGB 半透明文字叠加（底层铺满 `dimColor`，
+  已擦过区域再叠一层 `highlightColor`）；逐行歌词原来只画单层 `highlightColor`，
+  因此当前行比逐字已擦过的字偏淡、色彩偏弱。
+- 新增 `activeLineAlphaMatchingSungWords`（`a + a × 0.45 × (1 − a)`），即两层
+  源-over 合成的等效 alpha，应用于 App 内歌词页（`HomeScreen`）与桌面悬浮歌词
+  （`OverlayContent`）的「整行当前行」分支。逐字路径与非当前行不变，不增加绘制
+  层数或额外开销。
+- 公式只依赖 alpha，故白天（亮底半透明黑）与夜间（暗底半透明白）以及用户自选
+  字色都能自动与逐字已擦过的字对齐；新增两条单测在亮/暗两类背景上逐通道验证
+  与双层叠加的像素等价性。
+
+---
+
 ## v1.20.8 · build299
 
 ### Fix Kuwo candidate duration unit (seconds → milliseconds) / 修酷我候选时长单位（秒 → 毫秒）

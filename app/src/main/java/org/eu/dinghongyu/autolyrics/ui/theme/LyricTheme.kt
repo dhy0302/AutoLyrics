@@ -138,6 +138,33 @@ internal fun resolveGlassColor(isDarkTheme: Boolean): Long = if (isDarkTheme) {
 internal const val LYRIC_DIM_ALPHA = 0.45f
 
 /**
+ * 整行（非逐字）当前行要画出的 alpha，使其与「逐字已擦过的字」亮度、颜色完全一致。
+ *
+ * ## 为什么会不一致（v1.20.9 修）
+ *
+ * `LyricText` 的逐字路径是**两层同 RGB 半透明文字叠加**：
+ * 底层铺满 `dimColor = highlightColor × LYRIC_DIM_ALPHA`，
+ * 已擦过区域再在其上画一层 `highlightColor`（`drawBehindSoftEdge` 裁剪）。
+ * 源-over 合成后，已擦过字的等效 alpha 是：
+ *
+ * ```
+ * a_out = a_hi + a_dim × (1 − a_hi)
+ *       = a_hi + (a_hi × LYRIC_DIM_ALPHA) × (1 − a_hi)
+ * ```
+ *
+ * 而整行当前行原本只画单层 `highlightColor`，少了底下那层 dimColor，
+ * 因此看起来比逐字已擦过的字淡（夜间白字不够亮、白天黑字不够浓）。
+ *
+ * 两层同色半透明叠加在数学上等价于一层 `a_out` 的纯色，所以这里直接
+ * 返回等效 alpha：不增加绘制层数、不改动逐字路径、不改变背景透出效果。
+ * 公式只依赖 alpha，不依赖 RGB 或主题方向，因此夜间（半透明白）、
+ * 白天（半透明黑）以及用户自选色全部自动对齐。
+ */
+internal fun activeLineAlphaMatchingSungWords(highlightAlpha: Float): Float =
+    (highlightAlpha + highlightAlpha * LYRIC_DIM_ALPHA * (1f - highlightAlpha))
+        .coerceIn(0f, 1f)
+
+/**
  * 判断主题是否为深色。
  *
  * 提取成一个具名函数而不是直接读 `playerTheme.isDarkTheme`，

@@ -57,6 +57,7 @@ import org.eu.dinghongyu.autolyrics.media.PlaybackMonitor
 import org.eu.dinghongyu.autolyrics.ui.components.ColorWheel
 import org.eu.dinghongyu.autolyrics.ui.components.LyricText
 import org.eu.dinghongyu.autolyrics.ui.components.rememberKaraokeClock
+import org.eu.dinghongyu.autolyrics.ui.theme.activeLineAlphaMatchingSungWords
 import org.eu.dinghongyu.autolyrics.util.CustomFont
 import org.eu.dinghongyu.autolyrics.util.SettingsStore
 
@@ -774,13 +775,21 @@ private fun OverlayLine(
 ) {
     if (line == null) return
     val scaled = if (isCurrent) fontSize else (fontSize.value * 0.8f).sp
+    // v1.20.9：整行当前行对齐「逐字已擦过的字」的两层叠加亮度；
+    // 逐字路径仍由 LyricText 自己叠 dimColor 底层，不能重复增强。
+    val wordLevel = wordByWord && isCurrent
+    val currentHighlight = if (isCurrent && !wordLevel) {
+        highlightColor.copy(alpha = activeLineAlphaMatchingSungWords(highlightColor.alpha))
+    } else {
+        highlightColor
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         LyricText(
             words = line.words,
             plainText = line.text,
             positionMs = positionMs,
-            wordByWord = wordByWord && isCurrent,
-            highlightColor = if (isCurrent) highlightColor else dimColor,
+            wordByWord = wordLevel,
+            highlightColor = if (isCurrent) currentHighlight else dimColor,
             dimColor = if (isCurrent) dimColor else dimColor,
             fontSize = scaled,
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
