@@ -75,26 +75,7 @@ object KuwoSource : LyricSource {
             ?: return@withContext SearchOutcome.failed()
 
         val out = try {
-            val arr = JSONObject(body).optJSONArray("abslist")
-                ?: return@withContext SearchOutcome.failed()
-            val list = ArrayList<Candidate>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                // DC_TARGETID 与 MUSICRID 都出现过；只取数字，歌词接口要纯数字 id
-                val rawId = o.optString("DC_TARGETID").ifBlank { o.optString("MUSICRID") }
-                val musicId = rawId.filter { it.isDigit() }
-                val title = o.optString("SONGNAME").ifBlank { o.optString("NAME") }.trim()
-                if (musicId.isEmpty() || title.isEmpty()) continue
-                list += Candidate(
-                    sourceId = id,
-                    id = musicId,
-                    title = title,
-                    artist = o.optString("ARTIST").replace('&', '/').trim(),
-                    album = o.optString("ALBUM").trim(),
-                    durationMs = runCatching { o.optLong("DURATION") }.getOrDefault(0L),
-                )
-            }
-            list
+            parseSearchCandidates(body)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -102,6 +83,36 @@ object KuwoSource : LyricSource {
             return@withContext SearchOutcome.failed()
         }
         SearchOutcome.of(out)
+    }
+
+    /**
+     * 把 `search.kuwo.cn/r.s` 的 `abslist` 解成候选；结构异常抛错，由 [search] 判为失败。
+     *
+     * ⚠️ `DURATION` 是**秒**（例如夜曲 226 = 3 分 46 秒），必须乘 1000 才符合
+     * [Candidate.durationMs] 的毫秒口径（与 QQ 的 `interval`、酷狗的 `Duration` 一致）。
+     * 漏乘时酷我候选时长恒为 0~几百毫秒：调试页显示「时长 0s」、时长打分 20% 恒丢、
+     * 别名护栏的双边时长判定因差值远超 2 秒而一律拒掉酷我候选。
+     */
+    internal fun parseSearchCandidates(body: String): List<Candidate> {
+        val arr = JSONObject(body).optJSONArray("abslist") ?: error("missing abslist")
+        val list = ArrayList<Candidate>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            // DC_TARGETID 与 MUSICRID 都出现过；只取数字，歌词接口要纯数字 id
+            val rawId = o.optString("DC_TARGETID").ifBlank { o.optString("MUSICRID") }
+            val musicId = rawId.filter { it.isDigit() }
+            val title = o.optString("SONGNAME").ifBlank { o.optString("NAME") }.trim()
+            if (musicId.isEmpty() || title.isEmpty()) continue
+            list += Candidate(
+                sourceId = id,
+                id = musicId,
+                title = title,
+                artist = o.optString("ARTIST").replace('&', '/').trim(),
+                album = o.optString("ALBUM").trim(),
+                durationMs = runCatching { o.optLong("DURATION", 0L) * 1000L }.getOrDefault(0L),
+            )
+        }
+        return list
     }
 
     override suspend fun fetch(candidate: Candidate): FetchOutcome = withContext(Dispatchers.IO) {

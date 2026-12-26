@@ -351,4 +351,34 @@ class NewSourcesTest {
             lyric.lines[0].text,
         )
     }
+
+    /**
+     * ⭐ 酷我搜索返回的 `DURATION` 是**秒**，必须乘 1000 才符合 Candidate.durationMs 的毫秒口径。
+     *
+     * 改前直接写 226（毫秒）：调试页候选卡片显示「时长 0s」，
+     * `TextMatch.durationScore(226000, 226)` 恒为 0.0（20% 时长权重全丢），
+     * 且别名护栏的双边时长判定差值 225.774s ≫ 2s，把酷我候选一律拒掉。
+     * 这里直接调生产解析函数，用真实响应形态锁住单位与字段映射。
+     */
+    @Test
+    fun kuwoSearchDurationIsMilliseconds() {
+        val body = "{\"abslist\":[" +
+            "{\"DC_TARGETID\":\"118980\",\"SONGNAME\":\"夜曲\",\"ARTIST\":\"周杰伦\"," +
+            "\"ALBUM\":\"十一月的萧邦\",\"DURATION\":\"226\"}," +
+            "{\"MUSICRID\":\"MUSIC_999\",\"NAME\":\"无时长\",\"ARTIST\":\"张三\",\"DURATION\":\"\"}" +
+            "]}"
+        val list = KuwoSource.parseSearchCandidates(body)
+        assertEquals(2, list.size)
+        assertEquals("118980", list[0].id)
+        assertEquals("夜曲", list[0].title)
+        assertEquals("周杰伦", list[0].artist)
+        assertEquals("十一月的萧邦", list[0].album)
+        assertEquals(226_000L, list[0].durationMs)
+        assertEquals(
+            1.0,
+            org.eu.dinghongyu.autolyrics.util.TextMatch.durationScore(226_000L, list[0].durationMs),
+            0.0001,
+        )
+        assertEquals(0L, list[1].durationMs)
+    }
 }

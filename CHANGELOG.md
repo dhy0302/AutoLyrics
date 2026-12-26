@@ -29,6 +29,36 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.8 · build299
+
+### Fix Kuwo candidate duration unit (seconds → milliseconds) / 修酷我候选时长单位（秒 → 毫秒）
+
+**English**
+
+- `search.kuwo.cn/r.s` returns `DURATION` in seconds (e.g. `226` = 3:46), but
+  `KuwoSource.search` stored it directly in `Candidate.durationMs`, which is
+  milliseconds. Kuwo candidates therefore showed `0s` on the debug page, lost
+  the entire 20% duration weight in `TextMatch.durationScore`, and were always
+  rejected by the v1.20.5 alias duration guard (225 s difference ≫ 2 s).
+- Extracted `KuwoSource.parseSearchCandidates(body)` and multiplied `DURATION`
+  by `1000L`, matching QQ (`interval`), Kugou (`Duration`) and Lrclib.
+  Added `kuwoSearchDurationIsMilliseconds` to lock the real response shape
+  and the resulting score / duration against regression. Lyric timestamps from
+  both Kuwo channels were verified against live responses and needed no change.
+
+**中文**
+
+- `search.kuwo.cn/r.s` 的 `DURATION` 是秒（如 `226` = 3 分 46 秒），而
+  `KuwoSource.search` 直接写进了毫秒口径的 `Candidate.durationMs`：调试页候选
+  时长显示 `0s`、时长打分 20% 权重全丢、v1.20.5 的别名时长护栏因差值 225 秒
+  远超 2 秒而一律拒掉酷我候选。
+- 抽出 `KuwoSource.parseSearchCandidates(body)`，`DURATION` 乘 `1000L`，
+  与 QQ（`interval`）、酷狗（`Duration`）、Lrclib 的口径一致；新增
+  `kuwoSearchDurationIsMilliseconds` 用真实响应形态锁住单位与打分回归。
+  实测酷我加密与明文两条通道的歌词时间戳均正常，无需改动。
+
+---
+
 ## v1.20.7 · build298
 
 ### Debug page cleanup: hide score breakdown and alias source, shorten button / 调试页精简：移除分数拆解与别名来源展示，「用此候选」改为「选用」
