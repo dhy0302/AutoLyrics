@@ -275,16 +275,16 @@ class LyricResultSelectorTest {
         assertTrue("不应发起取词", src.fetched.isEmpty())
     }
 
-    // ---------------- v1.20.10：逐行扣 0.01、同分优先逐字 ----------------
+    // ---------------- v1.20.10/11：逐行扣 0.001、同分优先逐字 ----------------
 
-    /** 最终分：逐字不变；逐行减 0.01；入池底线 0.70 不扣。 */
+    /** 最终分：逐字不变；逐行减 0.001；入池底线 0.70 不扣。 */
     @Test
-    fun `finalScore keeps word score and subtracts 0_01 for line lyrics`() {
+    fun `finalScore keeps word score and subtracts 0_001 for line lyrics`() {
         assertEquals("逐字打分规则不变", 1.0, CandidateMatcher.finalScore(1.0, wordLevel = true), 0.0)
-        assertEquals("逐行原分 1.00 → 0.99", 0.99, CandidateMatcher.finalScore(1.0, wordLevel = false), 1e-9)
-        assertEquals("逐行原分 0.71 → 0.70", 0.70, CandidateMatcher.finalScore(0.71, wordLevel = false), 1e-9)
+        assertEquals("逐行原分 1.00 → 0.999", 0.999, CandidateMatcher.finalScore(1.0, wordLevel = false), 1e-9)
+        assertEquals("逐行原分 0.701 → 0.700", 0.700, CandidateMatcher.finalScore(0.701, wordLevel = false), 1e-9)
         assertEquals(
-            "入池底线 0.70 的逐行不扣（扣成 0.69 会掉出最后一档导致永远取不到）",
+            "入池底线 0.70 的逐行不扣（扣成 0.699 会掉出最后一档导致永远取不到）",
             0.70,
             CandidateMatcher.finalScore(0.70, wordLevel = false),
             1e-9,
@@ -307,9 +307,12 @@ class LyricResultSelectorTest {
         assertEquals("应先试逐行（掉档）再试逐字", listOf("line", "word"), src.fetched)
     }
 
-    /** 逐行 1.00 扣到 0.99：1.00 档不命中、不重复取词，下一档 0.97 优先逐字 0.99。 */
+    /**
+     * 逐行 1.00 扣到 0.999：1.00 档不命中、延后一档；0.97 档时 0.999 仍高于
+     * 逐字 0.99，所以命中逐行且不重复取词（0.001 的扣分只让同分逐字优先）。
+     */
     @Test
-    fun `line lyric 1_00 is deferred and word lyric 0_99 wins next round`() = runBlocking {
+    fun `line lyric 1_00 is deferred and still beats word lyric 0_99`() = runBlocking {
         val src = FakeLyricSource(
             "s1",
             responses = mapOf("line" to okRaw("整行"), "word" to wordRaw("逐字")),
@@ -319,15 +322,15 @@ class LyricResultSelectorTest {
         val attempts = mutableListOf<SourceAttempt>()
 
         val round1 = sel.selectWithFallback(pools, 1.0, 1, attempts) {}.hit
-        assertNull("逐行 1.00 扣 0.01 = 0.99 < 1.00，本轮不应命中", round1)
+        assertNull("逐行 1.00 扣 0.001 = 0.999 < 1.00，本轮不应命中", round1)
 
         val round2 = sel.selectWithFallback(pools, 0.97, 2, attempts) {}.hit
         assertNotNull("下一档应命中", round2)
-        assertTrue("与逐行 0.99 同分时应选逐字", round2!!.lyric?.wordLevel == true)
-        assertEquals("逐行结果应复用缓存，不重复取词", listOf("line", "word"), src.fetched)
+        assertTrue("0.999 高于逐字 0.99，应命中逐行", round2!!.lyric?.wordLevel == false)
+        assertEquals("逐行结果复用缓存，逐字 0.99 不必再取词", listOf("line"), src.fetched)
     }
 
-    /** 只有逐行候选时最终仍能命中，且 attempts 显示最终分 0.99。 */
+    /** 只有逐行候选时最终仍能命中，且 attempts 显示最终分 0.999。 */
     @Test
     fun `only line lyric still hits later with final score`() = runBlocking {
         val src = FakeLyricSource("s1", responses = mapOf("1" to okRaw()))
@@ -341,7 +344,7 @@ class LyricResultSelectorTest {
         assertTrue("取到的是整行", r!!.lyric?.wordLevel == false)
         assertEquals("只取词一次（第二轮用缓存）", listOf("1"), src.fetched)
         val lastNote = attempts.lastOrNull()?.note.orEmpty()
-        assertTrue("命中记录应显示最终分 0.99：$lastNote", lastNote.contains("0.99"))
+        assertTrue("命中记录应显示最终分 0.999：$lastNote", lastNote.contains("0.999"))
         assertTrue("不应显示扣分原因：$lastNote", !lastNote.contains("扣"))
     }
 

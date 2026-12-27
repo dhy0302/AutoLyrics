@@ -29,6 +29,38 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.11 · build302
+
+### Line-lyric penalty 0.01 → 0.001 / 逐行歌词扣分由 0.01 调整为 0.001
+
+**English**
+
+- `CandidateMatcher.LINE_LYRIC_PENALTY` changed from `0.01` to `0.001`:
+  word-by-word lyrics are still unchanged, line-by-line lyrics now score
+  `raw − 0.001` (1.00 → 0.999). A 1.00 line candidate still drops out of the
+  1.00 band and yields to a 1.00 word candidate (ties go to word), but it is no
+  longer pulled below a 0.99 word candidate — 0.999 stays the highest final
+  score. The 0.70 pool-floor exemption is unchanged.
+- The hit note in fetch attempts now prints three decimals (`%.3f`) so the
+  final score 0.999 is visible instead of rounding to 1.00; the debug-page card
+  already shows three decimals.
+- Tests updated accordingly (0.999 final score, 0.701 → 0.700, and the
+  1.00 line vs 0.99 word case now asserting the line candidate wins with no
+  extra fetch).
+
+**中文**
+
+- `CandidateMatcher.LINE_LYRIC_PENALTY` 由 `0.01` 改为 `0.001`：逐字歌词打分
+  不变，逐行歌词最终分为 `原分 − 0.001`（1.00 → 0.999）。1.00 的逐行仍会在
+  1.00 档掉档并让位给同分 1.00 的逐字（同分归逐字），但不再被拉到 0.99 逐字
+  以下 —— 0.999 仍是最高最终分。0.70 入池底线豁免不变。
+- 取词命中记录（上次自动取词过程）的得分改为三位小数显示（`%.3f`），
+  这样 0.999 不会四舍五入成 1.00；调试页卡片原本就是三位小数。
+- 同步更新测试（0.999 最终分、0.701 → 0.700，以及 1.00 逐行 vs 0.99 逐字
+  一轮延后后由逐行胜出且不额外取词）。
+
+---
+
 ## v1.20.10 · build301
 
 ### Line-lyric score −0.01, debug-page lyric kind labels, 1.5 s drag hold / 逐行歌词扣 0.01 分、调试页标注逐字/逐行、拖动松手后 1.5 秒再跳回

@@ -67,16 +67,16 @@ internal class SourcePool(
  * 4. **占位歌词**继续试下一个候选，不算命中
  * 5. **取消透传**：`CancellationException` 必须重抛
  *
- * ## v1.20.10：逐行歌词在原分上减 0.01
+ * ## v1.20.10：逐行歌词在原分上减 0.001（v1.20.11 由 0.01 调整）
  *
- * 逐字歌词打分规则不变；逐行（有时间轴、无逐字）最终分 = 原分 − 0.01
+ * 逐字歌词打分规则不变；逐行（有时间轴、无逐字）最终分 = 原分 − 0.001
  * （见 [CandidateMatcher.finalScore]）。它决定两件事：
- *  - **阈值轮次**：逐行 1.00 扣成 0.99 后不满足 1.00 档，延后到下一档；
+ *  - **阈值轮次**：逐行 1.00 扣成 0.999 后不满足 1.00 档，延后到下一档；
  *    取词结果缓存在 [SourcePool] 里、撤销 tried，下一轮直接复用不重取。
  *  - **同轮择优**：逐行命中时，若本轮后面还有原分 ≥ 其最终分的候选，
  *    先不返回、继续扫描，让同分/更高分的逐字候选先胜出；同分归逐字。
  *  - 命中记录（attempts）与 `DebugSearchHit` 只显示最终分，不解释扣分。
- *  - 入池底线 0.70 的逐行不扣 0.01（否则 0.69 会掉出最后一档导致永远取不到）。
+ *  - 入池底线 0.70 的逐行不扣（否则 0.699 会掉出最后一档导致永远取不到）。
  *
  * ## 不负责什么
  *
@@ -368,9 +368,9 @@ internal class LyricResultSelector(
             displayName = hit.source.displayName,
             ok = true,
             note = tr(
-                "$kind · 第$roundNo 轮(≥%.2f)命中《${hit.candidate.title}》得分 %.2f",
-                "$kind · round $roundNo (≥%.2f) hit ${hit.candidate.title}, score %.2f",
-                "$kind · 第 $roundNo 輪(≥%.2f)命中《${hit.candidate.title}》分數 %.2f",
+                "$kind · 第$roundNo 轮(≥%.2f)命中《${hit.candidate.title}》得分 %.3f",
+                "$kind · round $roundNo (≥%.2f) hit ${hit.candidate.title}, score %.3f",
+                "$kind · 第 $roundNo 輪(≥%.2f)命中《${hit.candidate.title}》分數 %.3f",
             ).format(threshold, hit.finalScore),
         )
         return LyricResult(hit.lyric, hit.source.id, attempts)
