@@ -29,6 +29,41 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.15 · build306
+
+### Open-source licenses become a real sub-page of About / 开源许可改为关于页的正式二级子页
+
+**English**
+
+- The Open-source licenses screen used to be an in-place boolean swap inside
+  `AboutPage`: the shell title bar kept showing "About" while the page drew its
+  own "‹ Open-source licenses" header (two titles at once), and its back button
+  bypassed the navigation stack so transitions disagreed with every other
+  sub-page.
+- It is now `SettingsPage.LICENSES`, opened from the About row via
+  `openSettings(LICENSES, from = ABOUT)` like any other sub-page: the shell
+  shows only "Open-source licenses", back returns to About first and then to
+  the Settings directory, and forward/back animations reuse the standard
+  sub-page transition. It is filtered out of the Settings top-level list (the
+  About row stays its only entry). The old in-page `BackHeader` was removed.
+- Added a navigation test asserting About → Licenses → About → Settings
+  directory (both `peekBack` and `back`).
+
+**中文**
+
+- 开源许可原先是在 `AboutPage` 内部用布尔状态直接替换内容：外层标题栏仍画
+  着「关于」，页面里又自绘一个「‹ 开源许可」，两个标题并存；返回只改局部
+  状态、不经过导航栈，转场也与其它二级页不一致。
+- 现改为 `SettingsPage.LICENSES`，由关于页那一行经
+  `openSettings(LICENSES, from = ABOUT)` 进入，与其它二级页同一套机制：
+  标题栏只显示「开源许可」，返回到「关于」再退到设置目录，前进/返回复用
+  标准二级页转场；该页不进设置一级目录（入口仍只有关于页那一行）。
+  旧的页内 `BackHeader` 已删除。
+- 新增导航单测：关于 → 开源许可 → 返回关于 → 返回设置一级页
+  （同时验证 `peekBack` 与 `back`）。
+
+---
+
 ## v1.20.14 · build305
 
 ### Remove redundant "Open"/"Copy" labels from About rows / 关于页去掉行尾「打开」「复制」文字

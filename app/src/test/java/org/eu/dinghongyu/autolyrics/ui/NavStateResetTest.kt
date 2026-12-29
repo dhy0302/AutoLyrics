@@ -183,4 +183,35 @@ class NavStateResetTest {
             nav.subPageOrigin,
         )
     }
+
+    /**
+     * ⭐ v1.20.15：开源许可从「关于」进入、返回必须回到「关于」，再返回才回设置一级页。
+     *
+     * 修复前许可页是 AboutPage 内部的布尔切换：外壳标题栏仍是「关于」，
+     * 页面内又自绘「‹ 开源许可」，返回只改局部状态、不经过 NavState 栈。
+     * 现在它走 `openSettings(LICENSES, from = ABOUT)`，层级和返回路径与
+     * 其它二级页一致。
+     */
+    @Test
+    fun `licenses opened from about returns to about first`() {
+        val nav = NavState()
+        nav.openSettingsDirectory()
+        nav.openSettings(SettingsPage.ABOUT)             // 设置 → 关于
+        nav.openSettings(SettingsPage.LICENSES)          // 关于 → 开源许可（from 默认当前子页）
+
+        assertEquals("许可页来源应是「关于」", SettingsPage.ABOUT, nav.subPageOrigin)
+        assertEquals(
+            "返回预览应落到「关于」而不是设置一级页",
+            ShellTarget.Sub(SettingsPage.ABOUT),
+            nav.peekBack(),
+        )
+
+        assertTrue("第一次返回应被消费", nav.back())
+        assertEquals("第一次返回回到「关于」", SettingsPage.ABOUT, nav.subPage)
+        assertNull("回到「关于」后来源清空", nav.subPageOrigin)
+
+        assertTrue("第二次返回回到设置一级页", nav.back())
+        assertNull("二级页已清空", nav.subPage)
+        assertEquals("仍停留在设置覆盖层", Overlay.SETTINGS, nav.overlay)
+    }
 }

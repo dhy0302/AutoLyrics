@@ -155,6 +155,29 @@ enum class SettingsPage(
         icon = R.drawable.ic_cat_about,
         titleEn = "About",
     ),
+    /**
+     * v1.20.15：开源许可从「关于」内部的局部布尔切换改为真正的二级子页。
+     *
+     * ## 为什么必须改
+     *
+     * 旧实现是在 AboutPage 里 `var showLicenses` 直接替换内容 —— 外层壳体的
+     * 标题栏仍画着「关于」，页面内又自己画了一个「‹ 开源许可」，出现两个标题
+     * 并存（用户截图实测）；而且返回只改了那个局部状态，不经过 NavState 的
+     * 返回栈，系统返回手势/动画与其它二级页不一致。
+     *
+     * 现在它和 LYRIC_PAGE / OVERLAY 一样走 `openSettings(LICENSES, from = ABOUT)`：
+     *  · 标题栏只显示「开源许可」；
+     *  · 返回时 `NavState.back()` 沿 `subPageOrigin` 回到「关于」；
+     *  · 转场动画复用二级页的前进/返回轨迹。
+     *
+     * 它**不在一级目录出现**（与 LYRIC_PAGE 等一样被过滤），入口只有关于页那一行。
+     */
+    LICENSES(
+        titleZh = "开源许可",
+        icon = R.drawable.ic_about_license,
+        titleEn = "Open-source licenses",
+        titleZhTw = "開源授權",
+    ),
     ;
 
     /**
@@ -247,7 +270,9 @@ fun SettingsScreen(
                             it != SettingsPage.OVERLAY &&
                             it != SettingsPage.THEME &&
                             it != SettingsPage.TYPE_LANGUAGE &&
-                            it != SettingsPage.DISPLAY
+                            it != SettingsPage.DISPLAY &&
+                            // v1.20.15：开源许可只是「关于」的下级页，不在目录出现
+                            it != SettingsPage.LICENSES
                     }
                 }
                 topPages.forEachIndexed { index, page ->
@@ -439,6 +464,9 @@ private fun summaryOf(
     // 副标题直接给版本号：这一页最想被用户确认的就是「我装的是哪一版」，
     // 挂在目录页上比点进去再看更省事（v1.11.0 移除液态玻璃时就是这么用的）。
     SettingsPage.ABOUT -> resolveAppVersionName(ctx)
+
+    // v1.20.15：开源许可不在目录里出现，摘要只作穷尽 when 的兜底。
+    SettingsPage.LICENSES -> tr("开源许可", "Open-source licenses", "開源授權")
 }
 
 /**
@@ -483,7 +511,9 @@ private fun PageBody(page: SettingsPage, permTick: Int, onOpenPage: (SettingsPag
             SettingsPage.ENGINE -> EngineSettings()
             SettingsPage.ADVANCED -> AdvancedPage()
             // v1.19.203：`SettingsPage.LAB -> MusicHapticsPage()` 已删除。
-            SettingsPage.ABOUT -> AboutPage()
+            SettingsPage.ABOUT -> AboutPage(onOpenPage = onOpenPage)
+            // v1.20.15：开源许可现在是真正的二级子页（从关于页进入，返回回关于页）。
+            SettingsPage.LICENSES -> OssLicensesPage()
         }
     }
 }

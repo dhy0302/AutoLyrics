@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -137,9 +136,8 @@ internal fun resolveAppVersionName(ctx: Context): String = try {
 }
 
 @Composable
-fun AboutPage() {
+fun AboutPage(onOpenPage: (SettingsPage) -> Unit = {}) {
     val ctx = LocalContext.current
-    var showLicenses by rememberSaveable { mutableStateOf(false) }
 
     // v1.13.6：检测更新。
     //
@@ -150,13 +148,10 @@ fun AboutPage() {
     val repoUrl = stringResource(R.string.repo_url)
     val scope = rememberCoroutineScope()
 
-    // 许可页是这一页的下级：自己管一份布尔状态而不是塞进 SettingsPage 枚举，
-    // 因为它是**从关于页内部**进去的，不在设置一级目录里，
-    // 放进枚举会让主页多出一行「开源许可」入口，和用户要求的层级不符。
-    if (showLicenses) {
-        OssLicensesPage(onBack = { showLicenses = false })
-        return
-    }
+    // v1.20.15：开源许可不再是本页内部的局部布尔切换，而是真正的二级子页
+    // （SettingsPage.LICENSES，经 NavState 的返回栈从关于页进入/返回）。
+    // 旧实现会让外壳标题栏的「关于」与本页自绘的「‹ 开源许可」同时出现，
+    // 且返回不经过导航栈，与其它二级页的转场动画不一致。
 
     Column {
         AboutHeader()
@@ -222,7 +217,7 @@ fun AboutPage() {
                 title = tr("开源许可", "Open-source licenses", "開源授權"),
                 subtitle = "${ossLibs().size + ossReferences().size} 个开源项目",
                 icon = R.drawable.ic_about_license,
-                onClick = { showLicenses = true },
+                onClick = { onOpenPage(SettingsPage.LICENSES) },
             )
         }
 
@@ -570,13 +565,17 @@ private fun CopyableRow(
 }
 
 /**
- * 开源许可列表。
+ * 开源许可列表（v1.20.15 起是独立的设置二级页 `SettingsPage.LICENSES`）。
  *
  * 每条都可点击跳到该项目的仓库——只列名字等于让用户自己去搜，
  * 那这份清单就没起到「署名」的作用。
+ *
+ * 标题栏由外层 `SettingsShell` 统一提供（返回箭头 + 「开源许可」），
+ * 本页**不再**自己画 `BackHeader` —— 旧实现那样会在「关于」的壳里
+ * 再叠一个标题，出现两个标题并存且返回不经过导航栈。
  */
 @Composable
-fun OssLicensesPage(onBack: () -> Unit) {
+fun OssLicensesPage() {
     val ctx = LocalContext.current
     val libs = ossLibs()
     // 与上方「应用版本」用同一个来源，避免两处显示不一致。
@@ -585,7 +584,6 @@ fun OssLicensesPage(onBack: () -> Unit) {
     val repoUrl = stringResource(R.string.repo_url)
 
     Column {
-        BackHeader(tr("开源许可", "Open-source licenses", "開源授權"), onBack)
         GroupHeader(tr("本应用", "This app", "本應用程式"))
         SettingCard {
             OssRow(
@@ -674,31 +672,6 @@ private fun OssRow(lib: OssLib, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-        )
-    }
-}
-
-/** 子页返回行。只在「关于」内部使用（许可页不属于设置一级目录）。 */
-@Composable
-private fun BackHeader(title: String, onBack: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onBack)
-            .padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_back),
-            contentDescription = tr("返回", "Back", "返回"),
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
