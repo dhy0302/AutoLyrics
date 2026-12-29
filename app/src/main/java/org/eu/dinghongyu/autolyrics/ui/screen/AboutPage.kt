@@ -90,6 +90,12 @@ private const val EMAIL = "dhy_0302@foxmail.com"
 private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 
 /**
+ * 软件官网。与作者博客同一交互：单击系统浏览器打开，长按复制。
+ * v1.20.13：放在「应用」分组的 GitHub 行下方。
+ */
+private const val WEBSITE_URL = "https://autolyrics.dinghongyu.eu.org/"
+
+/**
  * 「检测到更新」弹窗里「前往下载」按钮打开的地址（用户指定）。
  *
  * GitHub 会把 `releases/latest` 302 到最新一版 Release 页面，用户直接看到
@@ -193,6 +199,17 @@ fun AboutPage() {
                 subtitle = repoUrl,
                 icon = R.drawable.ic_about_github,
                 onClick = { openUrl(ctx, repoUrl) },
+            )
+            SettingDivider()
+            LinkCopyRow(
+                icon = R.drawable.ic_about_website,
+                title = tr("软件官网", "Official website", "軟體官網"),
+                value = WEBSITE_URL,
+                onOpen = { openUrl(ctx, WEBSITE_URL) },
+                onLongCopy = {
+                    copyToClipboard(ctx, tr("Auto Lyrics 官网", "Auto Lyrics website", "Auto Lyrics 官網"), WEBSITE_URL)
+                    Toast.makeText(ctx, tr("已复制官网地址", "Website URL copied", "已複製官網網址"), Toast.LENGTH_SHORT).show()
+                },
             )
         }
 

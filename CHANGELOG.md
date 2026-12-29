@@ -29,6 +29,28 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.13 · build304
+
+### Official website row on the About page / 关于页新增「软件官网」入口
+
+**English**
+
+- Added an "Official website" row under the GitHub row in the About page's
+  App card, pointing to `https://autolyrics.dinghongyu.eu.org/`. It reuses the
+  same open-on-tap / copy-on-long-press row as the author blog row, with a new
+  line-style website icon (`ic_about_website`), so it follows both appearance
+  themes automatically (colors come from `MaterialTheme.colorScheme`).
+
+**中文**
+
+- 关于页「应用」分组 GitHub 行下方新增「软件官网」入口，指向
+  `https://autolyrics.dinghongyu.eu.org/`。复用与作者博客相同的
+  `LinkCopyRow`（单击打开、长按复制），并新增线稿风格网站图标
+  `ic_about_website`；颜色全部取自 `MaterialTheme.colorScheme`，两套外观主题
+  自动一致。
+
+---
+
 ## v1.20.12 · build303
 
 ### Update dialog "Download" opens the latest release page / 更新弹窗「前往下载」直达最新 Release

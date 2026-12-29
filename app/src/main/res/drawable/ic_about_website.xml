@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24"
+    android:tint="?android:attr/colorControlNormal">
+    <!-- 软件官网：圆角窗口 + 浏览器地址栏横线 + 右上角圆点（线稿风格，与关于页其余图标一致） -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4.5,5.6 L19.5,5.6 C20.5,5.6 21.2,6.3 21.2,7.3 L21.2,16.7 C21.2,17.7 20.5,18.4 19.5,18.4 L4.5,18.4 C3.5,18.4 2.8,17.7 2.8,16.7 L2.8,7.3 C2.8,6.3 3.5,5.6 4.5,5.6 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M3,9.1 L21,9.1" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M5.6,7.35 A0.95,0.95 0 1,0 7.5,7.35 A0.95,0.95 0 1,0 5.6,7.35 Z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M8.3,7.35 A0.95,0.95 0 1,0 10.2,7.35 A0.95,0.95 0 1,0 8.3,7.35 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M6.4,12.2 L17.6,12.2 M6.4,15.1 L13.4,15.1" />
+</vector>
