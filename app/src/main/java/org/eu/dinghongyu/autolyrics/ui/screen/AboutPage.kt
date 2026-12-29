@@ -90,6 +90,15 @@ private const val EMAIL = "dhy_0302@foxmail.com"
 private const val BLOG_URL = "https://blog.dinghongyu.eu.org/"
 
 /**
+ * 「检测到更新」弹窗里「前往下载」按钮打开的地址（用户指定）。
+ *
+ * GitHub 会把 `releases/latest` 302 到最新一版 Release 页面，用户直接看到
+ * 最新 APK 列表；检测更新用的也是同一路径的 API。不要改成仓库首页
+ * （`R.string.repo_url`）—— 那个页面找不到直接下载入口。
+ */
+private const val LATEST_RELEASE_URL = "https://github.com/dhy0302/AutoLyrics/releases/latest"
+
+/**
  * 读安装包里的版本号，显示为 `versionName(versionCode)`。
  *
  * 例：`1.12.0(29)`。
@@ -239,12 +248,12 @@ fun AboutPage() {
 
     // 放在 Column 之外：对话框是浮层，不参与页面的纵向排版。
     //
-    // 注意这里用上面已取好的 repoUrl，而不是再调一次 stringResource ——
+    // 注意这里直接用常量 LATEST_RELEASE_URL，而不是在回调里调 stringResource ——
     // 回调 lambda 不是 @Composable 上下文，在里面调 @Composable 函数编译不过。
     dialogResult?.let { result ->
         UpdateResultDialog(
             result = result,
-            onOpenReleases = { openUrl(ctx, repoUrl) },
+            onOpenReleases = { openUrl(ctx, LATEST_RELEASE_URL) },
             onDismiss = { dialogResult = null },
         )
     }

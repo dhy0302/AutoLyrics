@@ -29,6 +29,27 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.12 · build303
+
+### Update dialog "Download" opens the latest release page / 更新弹窗「前往下载」直达最新 Release
+
+**English**
+
+- The "Download" button in the About page's "new version available" dialog
+  previously opened the repository home page (`repo_url`). It now opens
+  `https://github.com/dhy0302/AutoLyrics/releases/latest`, which redirects to
+  the newest Release page so the APK assets are one tap away. Other links on
+  the About page (GitHub row, license entries) are unchanged.
+
+**中文**
+
+- 关于页「检测到新版本」弹窗里的「前往下载」按钮原先打开的是仓库首页
+  （`repo_url`），现改为 `https://github.com/dhy0302/AutoLyrics/releases/latest`，
+  GitHub 会自动重定向到最新一版 Release 页面，一眼就能看到 APK 资产。
+  关于页其它链接（GitHub 行、开源许可条目）不变。
+
+---
+
 ## v1.20.11 · build302
 
 ### Line-lyric penalty 0.01 → 0.001 / 逐行歌词扣分由 0.01 调整为 0.001
