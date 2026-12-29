@@ -29,6 +29,26 @@ GitHub Release 页面，缺条目就会显示成「本次未记录更新」。
 
 ---
 
+## v1.20.14 · build305
+
+### Remove redundant "Open"/"Copy" labels from About rows / 关于页去掉行尾「打开」「复制」文字
+
+**English**
+
+- Removed the trailing "Open" label from the Official website and Author blog
+  rows and the trailing "Copy" label from the Email row on the About page —
+  the whole row is already tappable (tap to open, long-press to copy for links;
+  tap to copy for email, with a Toast), so the text labels were redundant.
+  Gestures and Toast feedback are unchanged.
+
+**中文**
+
+- 关于页「软件官网」「作者博客」两行去掉行尾「打开」，「联系邮箱」行去掉行尾
+  「复制」——整行本来就可点（链接行单击打开、长按复制；邮箱行点击复制并
+  Toast 反馈），文字标签属于冗余提示。点击/长按手势与 Toast 反馈均不变。
+
+---
+
 ## v1.20.13 · build304
 
 ### Official website row on the About page / 关于页新增「软件官网」入口

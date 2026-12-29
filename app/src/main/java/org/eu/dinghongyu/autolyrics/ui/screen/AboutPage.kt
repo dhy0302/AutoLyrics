@@ -460,8 +460,9 @@ private fun AboutHeader() {
  * `combinedClickable` 同时提供 onClick / onLongClick，且保留水波纹；
  * 用 `pointerInput + detectTapGestures` 虽然不用实验 API，但没有点击反馈。
  *
- * 右端写「打开」而不是「›」：明确告诉用户单击会发生跳转，
- * 长按复制是补充动作（成功后 Toast 会确认，不必在界面上预先说明）。
+ * v1.20.14：**去掉了右端「打开」文字**（用户指出整行点击就会跳转，
+ * 多一个「打开」按钮是冗余提示）。整行 `combinedClickable` 不变：
+ * 单击打开、长按复制，成功后的 Toast 会给出反馈。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -508,24 +509,19 @@ private fun LinkCopyRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = tr("打开", "Open", "開啟"),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
     }
 }
 
 /**
- * 可复制行：左图标 + 标题 + 值，右端一枚「复制」。
+ * 可复制行：左图标 + 标题 + 值，整行点击即复制。
  *
  * 单独写而不用 [NavigationRow]：那个组件右侧固定带「›」，
  * 暗示「点进去还有一层」；而这两个条目（QQ 群、邮箱）是**原地复制**，
- * 不跳转，带箭头会误导。所以右端换成动作提示，点击后立刻 Toast 反馈。
+ * 不跳转，带箭头会误导。
  *
- * 抽成通用组件而不是复制两份：QQ 群和邮箱的交互完全一致，
- * 两份样式日后必然分叉（改了一处忘了另一处，就是那种最难查的不一致）。
+ * v1.20.14：**去掉了右端「复制」文字**（用户指出整行点击就会复制，
+ * 多一个「复制」按钮是冗余提示）。整行 `clickable` 不变，点击后
+ * 立刻 Toast 反馈。
  */
 @Composable
 private fun CopyableRow(
@@ -570,12 +566,6 @@ private fun CopyableRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = tr("复制", "Copy", "複製"),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
     }
 }
 
